@@ -7,7 +7,7 @@ import struct
 from fileset_emit import (Emit, ChainReader, decode, chain_word, PAGE, MASK64,
                           LC_SEGMENT_64, LC_SYMTAB, LC_DYLD_CHAINED_FIXUPS,
                           LC_FILESET_ENTRY, LC_UNIXTHREAD, MH_DYLIB_IN_CACHE)
-from fileset_layout import Layout, relocate_native, encode_uleb, align
+from fileset_layout import Layout, relocate_native, relocate_original_stubs, encode_uleb, align
 from kc_image import Image, scan, signed
 from fileset_emit import inline_data_ranges, inside
 
@@ -32,17 +32,28 @@ class SegmentedEmit(Emit):
         return self.layout.translate(native)
 
     def place_kernel(self):
-        self.layout = Layout(self.cache, self.native, self.closure)
+        self.layout = Layout(self.cache, self.native, self.closure, page_size=getattr(self, 'page_size', None))
+        self.report['page_size'] = self.layout.page_size
         self.report['segment_layout'] = self.layout.describe()
         self.fileoff = self.layout.placements['__TEXT'] - self.cache.base
         self.data.extend(bytes(self.layout.size - len(self.data)))
+        ro = getattr(self.layout, 'text_rodata', None)
         for segment in self.native.segments:
             if not segment['size']:
                 continue
             at = self.layout.placements[segment['name']] - self.cache.base
-            self.data[at:at + segment['size']] = bytes(segment['size'])
-            source, size = segment['fileoff'], segment['filesize']
-            self.data[at:at + size] = self.native.data[source:source + size]
+            span = self.layout.span(segment['name'])   # __TEXT stops below the next retained segment
+            self.data[at:at + span] = bytes(span)
+            if ro is not None and segment['name'] == '__TEXT':
+                hdr_len = min(ro['header_end'], segment['filesize'], span)
+                self.data[at:at + hdr_len] = self.native.data[segment['fileoff']:segment['fileoff'] + hdr_len]
+                ro_at = ro['fileoff']
+                self.data[ro_at:ro_at + ro['filesize']] = bytes(ro['filesize'])
+                dst = ro_at + ro['copy_off']
+                self.data[dst:dst + ro['copy_len']] = self.native.data[ro['old_fileoff']:ro['old_fileoff'] + ro['copy_len']]
+            else:
+                source, size = segment['fileoff'], min(segment['filesize'], span)
+                self.data[at:at + size] = self.native.data[source:source + size]
         old_info = next(s for s in self.cache.segments if s['name'] == '__PRELINK_INFO')
         new_info = self.layout.roots['__PRELINK_INFO']
         self.data[new_info['fileoff']:new_info['fileoff'] + new_info['filesize']] = \
@@ -59,127 +70,10 @@ class SegmentedEmit(Emit):
 
     def rewrite_native_chains(self):
         self.native_pointers, counts = relocate_native(self.data, self.layout)
-        self.bind_peridot_power()
-        self.bind_peridot_display()
+        self.original_branches = relocate_original_stubs(self.data, self.layout)
+        self.report['native_original_branches_rebound'] = len(self.original_branches)
         self.report['native_split_relocations'] = dict(counts)
         self.report['native_chain_sites'] = len(self.native_pointers)
-
-    def bind_peridot_power(self):
-        # Unlike a flat slide, the final __TEXT_EXEC placement is determined
-        # only after all native archives have been linked. Resolve forward
-        # imports here, before encoding the collection's authenticated chains.
-        if b'__ZTV12PeridotPower\0' not in self.native.data:
-            return
-        symbols = {name: self.layout.translate(pc) for pc, names in self.native.symbols().items()
-                   for name in names if name in ('__ZTV12PeridotPower', '__ZN9ApplePMGRC2EPK11OSMetaClass',
-                                                 '__ZN9ApplePMGRD2Ev', '_peridot_pmgr_nub_create')}
-        owner = 'com.apple.driver.ApplePMGR'
-        if not self.in_closure(0xfffffff008f7a928) or self.owner(0xfffffff008f7a928) != owner:
-            raise ValueError('PeridotPower needs the D17AP 24A446 ApplePMGR image')
-        driver = Image(self.cache.data, self.cache.entries[owner][1])
-        starts = set(driver.function_starts())
-        for name, target in [('__ZN9ApplePMGRC2EPK11OSMetaClass', 0xfffffff008f2867c),
-                             ('__ZN9ApplePMGRD2Ev', 0xfffffff008f2884c),
-                             ('_peridot_pmgr_nub_create', 0xfffffff008f7a928)]:
-            address = symbols[name]
-            at = address - self.cache.base
-            delta = target - address - 4
-            if (self.data[at:at+8] != bytes.fromhex('5f2403d5200020d4') or target not in starts or
-                    delta % 4 or not -(1 << 27) <= delta < 1 << 27):
-                raise ValueError(f'Unexpected PeridotPower import {name}')
-            struct.pack_into('<I', self.data, at+4, 0x14000000 | ((delta >> 2) & 0x3ffffff))
-        original = self.cache.fixups()
-        table = symbols['__ZTV12PeridotPower'] + 16
-        inherited = {266: 0xfffffff008f68a3c, 280: 0xfffffff008f68a98, 281: 0xfffffff008f68aa4}
-        if table + 439 * 8 in self.native_pointers:
-            raise ValueError('Unexpected PeridotPower vtable size')
-        for index in range(439):
-            site = table + index * 8
-            target, auth, key, diversity, addrdiv = self.native_pointers[site]
-            old = original[0xfffffff007e85af8 + 16 + index * 8]
-            if (auth, key, addrdiv) != (1, 0, 1) or (index < 177 and diversity != old[3]):
-                raise ValueError(f'PeridotPower inherited slot mismatch at {index}')
-            if index in inherited:
-                if old[0] != inherited[index] or old[0] not in starts:
-                    raise ValueError(f'Unexpected ApplePMGR method {index}')
-                target = old[0]
-            # The C++ compiler knows the public IOPMGR methods. Private
-            # extension slots use the original declaring class's ABI metadata.
-            self.native_pointers[site] = (target,) + old[1:]
-        self.report['peridot_power_slots'] = 439
-        self.report['peridot_power_imports'] = len(inherited) + 3
-
-    def bind_peridot_display(self):
-        if b'__ZTV19NativeLegacyDisplay\0' not in self.native.data:
-            return
-        names = {name: pc for pc, aliases in self.native.symbols().items() for name in aliases}
-        table = self.layout.translate(names['__ZTV19NativeLegacyDisplay']) + 16
-        original = self.cache.fixups()
-        base = 0xfffffff008023970
-        meta = 0xfffffff00af0c258
-        getter = original[base + 7*8][0]
-        if (getter != 0xfffffff009a8c034 or
-                scan(self.cache.read(getter, 16), getter)[1] != [(getter+8, meta, 'add')]):
-            raise ValueError('Unexpected D17AP Legacy framebuffer class')
-        drivers = ('com.apple.iokit.IOMobileGraphicsFamily', 'com.apple.iokit.IOSurface')
-        starts = {key: set(Image(self.cache.data, self.cache.entries[key][1]).function_starts())
-                  for key in drivers}
-        imports = {}
-        for name, pc in names.items():
-            if not ('25IOMobileFramebufferLegacy' in name or name.startswith('_native_legacy_')):
-                continue
-            if (self.native.section(pc) or {}).get('name') != '__text':
-                continue
-            code = self.native.read(pc, 12)
-            if code[:8] != bytes.fromhex('5f2403d5200020d4'):
-                continue
-            site = self.layout.translate(pc)
-            target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
-            owner = drivers[int(name.startswith('_native_legacy_surface_'))]
-            delta = target - site - 4
-            if (target not in starts[owner] or not self.in_closure(target) or self.owner(target) != owner
-                    or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
-                raise ValueError(f'Invalid Legacy display import {name} -> {target:#x}')
-            struct.pack_into('<I', self.data, site + 4 - self.cache.base,
-                             0x14000000 | ((delta >> 2) & 0x3ffffff))
-            imports[site] = target
-        inherited = 0
-        # The imported iPadOS fixture records the pure-virtual vtable entry's
-        # own diversity. Original callers authenticate these overridden slots
-        # with different strings, so the owned vtable must carry the caller's
-        # PAC value rather than the __cxa_pure_virtual entry's value.
-        caller_diversity = {214: 0xb486, 216: 0xbd70, 257: 0x358b}
-        for i in range(379):
-            new = self.native_pointers[table + 8*i]
-            old = original[base + 8*i]
-            expected_diversity = caller_diversity.get(i, old[3])
-            if (new[1], new[2], new[4]) != (old[1], old[2], old[4]) or new[3] != expected_diversity:
-                raise ValueError(f'Legacy display slot {i} differs from the original ABI')
-            if new[0] in imports and imports[new[0]] != old[0]:
-                raise ValueError(f'Legacy display slot {i} differs from the original ABI')
-            inherited += new[0] in imports
-        if len(imports) != 213 or inherited != 201 or table + 379*8 in self.native_pointers:
-            raise ValueError('Rebuild the D17AP Legacy display archive for segmented prelink')
-
-        # ld emits absolute imports without chained fixups. Only the two GOT
-        # entries and the derived class superClass reference are data imports.
-        got, = [s for s in self.native.sections if s['name'] == '__got']
-        refs = {names['__ZN19NativeLegacyDisplay10superClassE']: meta}
-        for target in (meta, base - 16):
-            word = struct.pack('<Q', target)
-            blob = self.native.read(got['va'], got['size'])
-            if blob.count(word) != 1 or blob.index(word) % 8:
-                raise ValueError(f'Unexpected Legacy display GOT target {target:#x}')
-            refs[got['va'] + blob.index(word)] = target
-        for pc, target in refs.items():
-            site = self.layout.translate(pc)
-            if (site in self.native_pointers or not self.in_closure(target) or
-                    self.native.read(pc, 8) != struct.pack('<Q', target)):
-                raise ValueError(f'Unexpected Legacy display data import {pc:#x}')
-            self.native_pointers[site] = (target, 0, 0, 0, 0)
-        self.report['peridot_display_imports'] = len(imports)
-        self.report['peridot_display_data'] = len(refs)
-        self.report['peridot_display_slots'] = 379
 
     def rebuild_linkedit(self):
         # Read original chains before any native bytes were placed in vacated
@@ -337,6 +231,7 @@ class SegmentedEmit(Emit):
     def patch_entry_header(self):
         rebuilt = []
         section_index = 0
+        ro = getattr(self.layout, 'text_rodata', None)
         for command, offset, length in self.native.commands:
             blob = bytearray(self.native.data[offset:offset+length])
             if command in (LC_DYLD_CHAINED_FIXUPS, 0x1d):
@@ -347,6 +242,10 @@ class SegmentedEmit(Emit):
                 address = self.layout.placements[name]
                 struct.pack_into('<Q', blob, 24, address)
                 struct.pack_into('<Q', blob, 40, address-self.cache.base if segment['filesize'] else 0)
+                span = self.layout.span(name)
+                if span < segment['size']:   # __TEXT mapped below the next retained segment: its command says what is mapped
+                    struct.pack_into('<Q', blob, 32, span)
+                    struct.pack_into('<Q', blob, 48, min(segment['filesize'], span))
                 if name == '__LINKEDIT':
                     size = self.layout.table_end - (address-self.cache.base)
                     struct.pack_into('<Q', blob, 32, size)
@@ -360,6 +259,21 @@ class SegmentedEmit(Emit):
                         value, = struct.unpack_from('<I', blob, s+field)
                         if value:
                             struct.pack_into('<I', blob, s+field, self.layout.file(value))
+                if ro is not None and name == '__TEXT' and count:
+                    # Keep the Mach-O header in __TEXT (nsects=0) and move relocated read-only
+                    # section_64 entries into an inner __NATIVE_RODATA segment so Mach-O tools
+                    # (llvm-nm, nm, otool) never see sections extending past __TEXT's shrunk span.
+                    moved_secs = bytes(blob[72:])
+                    text_hdr = bytearray(blob[:72])
+                    struct.pack_into('<I', text_hdr, 4, 72)
+                    struct.pack_into('<I', text_hdr, 64, 0)
+                    rebuilt.append(text_hdr)
+                    ro_hdr = struct.pack('<II16sQQQQIIII', LC_SEGMENT_64, 72 + len(moved_secs),
+                                         b'__NATIVE_RODATA'.ljust(16, b'\0'),
+                                         ro['va'], ro['size'], ro['fileoff'], ro['filesize'],
+                                         1, 1, count, 0)
+                    rebuilt.append(bytearray(ro_hdr + moved_secs))
+                    continue
             elif command == LC_SYMTAB:
                 symoff, nsyms, stroff, strsize = struct.unpack_from('<4I', blob, 8)
                 at = self.layout.file(symoff, nsyms*16)
@@ -396,9 +310,11 @@ class SegmentedEmit(Emit):
             rebuilt.append(blob)
         commands = b''.join(rebuilt)
         oldsize, = struct.unpack_from('<I', self.native.data, 20)
-        if len(commands) > oldsize:
+        available = max(oldsize, min(ro['split_off'], self.layout.span('__TEXT')) - 32) if ro is not None else oldsize
+        if len(commands) > available:
             raise ValueError('Native load commands exceed available header space')
-        self.data[self.fileoff+32:self.fileoff+32+oldsize] = commands + bytes(oldsize-len(commands))
+        write_len = max(oldsize, len(commands))
+        self.data[self.fileoff+32:self.fileoff+32+write_len] = commands + bytes(write_len-len(commands))
         struct.pack_into('<II', self.data, self.fileoff+16, len(rebuilt), len(commands))
         flags, = struct.unpack_from('<I', self.data, self.fileoff+24)
         struct.pack_into('<I', self.data, self.fileoff+24, flags | MH_DYLIB_IN_CACHE)
@@ -451,18 +367,11 @@ class SegmentedEmit(Emit):
                     continue
                 segment = self.layout.roots[name]
                 old_address, = struct.unpack_from('<Q', blob, 24)
-                old_size, = struct.unpack_from('<Q', blob, 32)
                 struct.pack_into('<4Q', blob, 24, segment['va'], segment['size'], segment['fileoff'], segment['filesize'])
                 count, = struct.unpack_from('<I', blob, 64)
                 for index in range(count):
                     s = 72 + index*80
                     address, = struct.unpack_from('<Q', blob, s+32)
-                    if name == '__PRELINK_TEXT' and segment['size'] < old_size:
-                        section_size, = struct.unpack_from('<Q', blob, s+40)
-                        if address == old_address and section_size == old_size:
-                            struct.pack_into('<Q', blob, s+40, segment['size'])
-                        elif address + section_size > old_address + segment['size']:
-                            raise ValueError('Retained prelink section would exceed its mapping')
                     fileoff, = struct.unpack_from('<I', blob, s+48)
                     delta = segment['va'] - old_address
                     struct.pack_into('<Q', blob, s+32, address+delta)
@@ -487,8 +396,11 @@ class SegmentedEmit(Emit):
         for name, segment in self.layout.roots.items():
             if name in original_names:
                 continue
-            source = self.layout.segment(name)
-            maxprot, initprot = struct.unpack_from('<II', self.native.data, source['command_offset']+56)
+            if 'maxprot' in segment and 'initprot' in segment:
+                maxprot, initprot = segment['maxprot'], segment['initprot']
+            else:
+                source = self.layout.segment('__DATA' if name == '__NATIVE_DATA' else name)
+                maxprot, initprot = struct.unpack_from('<II', self.native.data, source['command_offset']+56)
             rebuilt.append(struct.pack('<II16sQQQQIIII', LC_SEGMENT_64, 72, name.encode().ljust(16,b'\0'),
                                        segment['va'], segment['size'], segment['fileoff'], segment['filesize'],
                                        maxprot, initprot, 0, 0))

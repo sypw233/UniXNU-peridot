@@ -31,7 +31,8 @@ class Image:
                     s = offset + 72 + 80 * index
                     sect, seg = (data[s + i:s + i + 16].rstrip(b'\0').decode() for i in (0, 16))
                     va_s, size_s = struct.unpack_from('<QQ', data, s + 32)
-                    self.sections.append({'segment': seg, 'name': sect, 'va': va_s, 'size': size_s})
+                    flags_s, = struct.unpack_from('<I', data, s + 64)
+                    self.sections.append({'segment': seg, 'name': sect, 'va': va_s, 'size': size_s, 'flags': flags_s})
             elif command == LC_FILESET_ENTRY:
                 va, fileoff, name_at = struct.unpack_from('<QQI', data, offset + 8)
                 end = data.index(b'\0', offset + name_at)
@@ -88,6 +89,24 @@ class Image:
                 continue
             end = self.data.index(b'\0', stroff + strx)
             result.setdefault(value, []).append(self.data[stroff + strx:end].decode())
+        return result
+
+    def absolute_symbols(self):
+        """Named N_ABS values; unlike section symbols these do not move with code."""
+        found = self.command(LC_SYMTAB)
+        result = {}
+        if not found:
+            return result
+        symoff, count, stroff, _ = struct.unpack_from('<4I', self.data, found[0] + 8)
+        for index in range(count):
+            strx, kind, _, _, value = struct.unpack_from('<IBBHQ', self.data, symoff + 16 * index)
+            if kind & 0xe0 or kind & 0x0e != 0x02:
+                continue
+            end = self.data.index(b'\0', stroff + strx)
+            name = self.data[stroff + strx:end].decode()
+            if name in result and result[name] != value:
+                raise ValueError(f'Conflicting absolute symbol {name}')
+            result[name] = value
         return result
 
     def function_starts(self):

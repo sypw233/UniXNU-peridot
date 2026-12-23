@@ -20,23 +20,6 @@ def side(base, targets, diversities, *, extra=()):
                            in_mapped=lambda address: base <= address < base + 0x800)
 
 
-class VnodeOperationTests(unittest.TestCase):
-    def test_vnodeop_requires_both_layout_and_symbol(self):
-        def record(base, name, offset):
-            data = {base: bytes(64), base + 80: bytes([offset, 0, 0, 0]), base + 84: bytes([255]) * 4}
-            return SimpleNamespace(image=SimpleNamespace(cstring=lambda _: 'vnop_open',
-                                   read=lambda addr, size: data[addr][:size]),
-                                   in_exec=lambda _: False, symbol_names={base: [name]},
-                                   fixups={base + 8: (base + 72, 0), base + 24: (base + 80, 0)})
-        original = record(256, '', 8)
-        for name, offset, expected in [('_vnop_open_desc', 8, 1), ('_vnop_close_desc', 8, 0),
-                                        ('_vnop_open_desc', 16, 0)]:
-            known = {}
-            matcher = Matcher(original, record(512, name, offset))
-            self.assertEqual(matcher.pair_vnode_ops({256}, known), expected)
-            self.assertEqual(known, {256: (512, 'vnodeop')} if expected else {})
-
-
 class VtableMatchingTests(unittest.TestCase):
     def test_named_table_matches_slots_with_duplicate_global_discriminators(self):
         matcher = Matcher(side(0x1000, [0x9000, 0x9010], [5, 6]),

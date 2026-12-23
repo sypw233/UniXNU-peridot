@@ -9,9 +9,7 @@ from kc_image import scan, signed
 
 def checked_shape(code, pc):
     words = list(struct.unpack('<' + 'I' * (len(code) // 4), code))
-    # D17AP emits BTI c on indirect call entries. Compare only the body,
-    # retaining raw offsets and declining normalization for branches into BTI.
-    removed = {0} if len(words) > 1 and words[0] == 0xd503245f else set()
+    removed = set()
     for i in range(len(words)):
         # mov x17,x16; xpac[di] x17; cmp x16,x17; b.eq +8;
         # brk #0xc47[02]. Only accept the complete compiler sequence.

@@ -9,16 +9,6 @@ def shape(words):
 
 
 class CheckedShapeTests(unittest.TestCase):
-    def test_bti_c_only_at_entry(self):
-        body = [0x90000000, 0x91000400, 0xd65f03c0]
-        tagged = shape([0xd503245f, *body])
-        self.assertEqual(tagged[0], shape(body)[0])
-        self.assertEqual(tagged[1], {4: 0, 8: 4, 12: 8})
-        self.assertEqual(tagged[3][0][0], 0x10008)
-        self.assertEqual(len(shape([0xd503249f, *body])[0]), 4)
-        self.assertEqual(len(shape([body[0], 0xd503245f, *body])[0]), 5)
-        self.assertEqual(len(shape([0xd503245f, 0x17ffffff])[0]), 2)
-
     def test_authentication_check_preserves_branch_geometry_and_reference_sites(self):
         # cbz x1,end; autda x16,x17; [check]; mov x0,x16; ret
         check = [0xaa1003f1,0xdac147f1,0xeb11021f,0x54000040,0xd4388e40]
