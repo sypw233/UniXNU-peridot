@@ -42,7 +42,7 @@
 
 ## 构建与验证
 
-本仓库采用格式 2 设备模型。命令在与设备仓库并列的 UniXNU 检出中执行。配套的核心检出是个人 fork [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，固定提交 `c4fa069eb446fe6b7ae8b3d704bceed696e8dc80`；[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) 始终作为只读上游。该分支提供 iOS 27.0.1 `24A446` arm64e OS profile、共享 `patches/xnu-12377/` 更新和 peridot `unixnu` 钩子，本仓库提供板级层和修改过的组件快照。
+本仓库采用格式 2 设备模型。命令在与设备仓库并列的 UniXNU 检出中执行。配套的核心检出是个人 fork [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，固定提交 `b9ce261e28fb696816e49a01a4e57ab3ee2cc415`；[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) 始终作为只读上游。该分支提供 iOS 27.0.1 `24A446` arm64e OS profile、共享 `patches/xnu-12377/` 更新、peridot `unixnu` 钩子、Linux/WSL 工具链复用修复和 Mu-Silicium BootShim 打包兼容修复，本仓库提供板级层和修改过的组件快照。
 
 ```sh
 ./unixnu defconfig peridot_defconfig -D ../UniXNU-peridot
@@ -57,14 +57,17 @@ python3 scripts/porting-record.py check --device ../UniXNU-peridot
 ```sh
 scripts/package.sh --dry-run --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v
 scripts/package.sh --check --os ios-27.0.1-24A446
+UNIXNU_UNIQUE_CHIP_ID=00000001 \
 scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v \
-  --uefi ../Mu-Silicium --target RELEASE
+  --uefi ../Mu-Silicium --data-ramdisk /path/to/peridot-24A446.dbr --target RELEASE
 ```
 
 完整命令在最终并列目录的
 `../UniXNU/out/peridot/ios-27.0.1-24A446/peridot/` 下生成
 `boot/boot.img`、`payload/payload.img`、`kernel/kernel.macho` 和
-`package.manifest.json`。package 工作流执行同一个脚本，只上传保留一天的
+`package.manifest.json`。`00000001` 是用于可复现主机出包的占位芯片 ID；
+生成面向真机的镜像时，需要替换为目标设备真实的 8 位十六进制唯一芯片 ID。
+package 工作流执行同一个脚本，只上传保留一天的
 Actions artifact。工作流只有仓库只读权限，不创建 GitHub Release。
 
 共享边界、配套核心提交和组件快照来源列在 [docs/upstreaming.md](docs/upstreaming.md)。未修改的官方 `UniXNU/UniXNU` `main` 不包含 peridot 分支改动，无法单独还原完整镜像。
@@ -74,6 +77,7 @@ Actions artifact。工作流只有仓库只读权限，不创建 GitHub Release�
 - 官方 iOS 27.0.1 `24A446` IPSW 输入。`/chosen/system-volume-auth-blob` 使用官方 `SystemVolume` root-hash 输入中的 208 字节 payload，SHA-256 为 `aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148`。
 - 完整 Mu-Silicium 固件卷需要本地合法取得的厂商 DXE 归档 `scripts/firmware/Binaries/peridot.tar.gz`。该文件由 Git 忽略，并记录在 [proprietary-files.txt](proprietary-files.txt)。
 - 准备好的 Mu-Silicium 检出。执行 `scripts/apply-peridot-firmware.py --uefi ../Mu-Silicium` 以写入 peridot 平台描述和 SEC 补丁。
+- 通过 `--data-ramdisk` 指定的 peridot Data seed，固定 SHA-256 为 `20539044d8b972f8a1afd83a3a885d01a434a9860218cfb483e561d73660666a`。该 seed 由 Git 忽略，CI 通过短期 Secret 提供。
 
 主机检查：
 

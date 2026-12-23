@@ -2,6 +2,13 @@
 
 本文件适用于整个仓库。先阅读 `README.md`、`docs/upstreaming.md` 和 UniXNU 的 `docs/`。
 
+## 工作区
+
+- 最终本地布局是并列的 `../UniXNU/`（个人核心 fork）和本目录 `../UniXNU-peridot/`（唯一设备仓库）。
+- 官方 `UniXNU/UniXNU` 只作为个人 fork 的只读 `upstream` remote，不在官方仓库工作树开发。
+- `scripts/package.sh` 必须与核心仓库 `templates/package.sh` 逐字一致。板级差异只写入 `board.toml`。
+- `.github/workflows/package.yml` 只上传短期 Actions artifact，不创建 GitHub Release，不提交 `out/`、`release/` 或 `dist/`。
+
 ## 仓库边界
 
 - 板级策略、SM8635/Cliffs 板级代码、设备补丁和适配记录属于本仓库。

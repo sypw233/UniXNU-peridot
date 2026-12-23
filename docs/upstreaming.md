@@ -1,6 +1,17 @@
 # 上游边界、配套核心分支与组件快照
 
-本仓库只发布 peridot 设备层。官方 `UniXNU/UniXNU` 始终作为只读上游，不修改也不推送。peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支，当前固定提交为 `c4fa069eb446fe6b7ae8b3d704bceed696e8dc80`，基于官方 `main` 的 `6a8a3639b16b2bae452034e3701b03d8d9a4b111`。
+本仓库只发布 peridot 设备层。官方 `UniXNU/UniXNU` 始终作为只读上游，不修改也不推送。peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支，当前固定提交为 `b9ce261e28fb696816e49a01a4e57ab3ee2cc415`，基于官方 `main` 的 `6a8a3639b16b2bae452034e3701b03d8d9a4b111`。
+
+本地工作区保持两个仓库并列：
+
+```text
+F:\other_project\
+  UniXNU\           # sypw233/UniXNU，个人 fork
+  UniXNU-peridot\   # sypw233/UniXNU-peridot，唯一设备仓库
+```
+
+个人 fork 的 `main` 镜像 `UniXNU/UniXNU/main`。设备共享适配只提交到
+`peridot/ios27`，不把设备改动写入 `main`。
 
 ## 个人核心分支 `sypw233/UniXNU` `peridot/ios27`
 
@@ -10,9 +21,27 @@
 - `profiles/arch/arm64e/patches/xnu/series` 中的 43 位用户 VA 与共享区条目，以及 `patches/xnu-12377/` 中的共享补丁更新。
 - `scripts/unixnu/` 的 peridot 钩子：`bootimg.py` 的 v0 initrd 同步、`devicetree.py` 的 root-hash 输入检查与 `manifest-properties` 替换、`kernel.py` 的 arm64e 工具链参数、`patches.py` 的 Linux peridot 补丁、`payload.py` 的 PMGR 参数与探针选项、`userdata.py` 的布局检查。
 - `scripts/linux/` 的 Linux 工具链补丁、`scripts/dual_sys/` 更新和 `package/UniXNPkg/Driver/AdvancedLogDxe/` 通用日志改动。
+- `UNIXNU_XCRUN`、`UNIXNU_PLUTIL` 和 `UNIXNU_CODESIGN` 覆盖，使 Linux/WSL 可以在没有 `/usr/bin` 写权限时使用仓库内 shim。
 - `docs/zh/porting/peridot-*.md` 等 peridot 适配文档。
 
 这些改动可以直接使用个人分支，也可以在后续整理后分别回流官方 UniXNU 或对应组件仓库。在回流之前，干净构建必须固定到上述核心提交。
+
+## 同步官方上游
+
+在个人核心检出目录执行：
+
+```sh
+git switch main
+git fetch upstream
+git merge --ff-only upstream/main
+git push origin main
+
+git switch peridot/ios27
+git merge main
+```
+
+解决共享接口冲突并运行核心测试后推送 `peridot/ios27`。设备仓库通过
+`[package] unixnu` 和 CI 的 `core_ref` 选择该分支；发版记录固定到验证过的完整提交。
 
 ## 组件快照与 SoC 固定
 
@@ -24,7 +53,7 @@
 | `drivers/AdrenoMetal/` | UniXNU/AdrenoMetal `68c292a533f10e10342b73b18da6a78baa68b244` 之上的 peridot 提交 `fb184d517b292021b2543b8b3802cbfd63b32e04` |
 | `drivers/GopFramebuffer/` | Allenwdk/GopFramebuffer main `2848d67262707487eabdfc2eca4a84da49348bd2` |
 | `drivers/DarwinBoot/` | peridot 源码快照，包含 arm64e v0 MH_FILESET 成员解析修正 |
-| `kits/XnuPrelink/` | UniXNU/XnuPrelink 之上的 peridot 提交 `3079fb8429ed301eaa1b77d8d58d2a841be275c3` |
+| `kits/XnuPrelink/` | UniXNU/XnuPrelink `0ac4483f0ae82dda136c6fb831e43ddeb7924c30`，另保留 D17AP 24A446 fixture |
 
 SM8635 目前继续通过 [feeds.toml](../feeds.toml) 固定官方 `UniXNU-sm8550-common` 提交 `a9f45dc60c035084b95463781538380f4c3606c9`。`components.toml` 保持官方目录，不注册新的共享组件；SM8635 板级代码位于本仓库的 `package/`，在构建树中链接为 `kits/peridot/`。
 
@@ -32,6 +61,14 @@ SM8635 目前继续通过 [feeds.toml](../feeds.toml) 固定官方 `UniXNU-sm855
 
 - `scripts/firmware/Binaries/peridot.tar.gz` 是本地厂商 DXE 归档，已从仓库排除并写入 `.gitignore`。没有该归档时，`scripts/apply-peridot-firmware.py` 只复制平台描述并打补丁，不会提供缺失的厂商 DXE。
 - Apple IPSW、kernelcache、root 镜像、Data seed、厂商固件和真机采集目录都不进入设备仓库。
+
+## 发版与仓库边界
+
+- `scripts/package.sh` 必须与核心仓库 `templates/package.sh` 逐字一致，板级差异只写入 `board.toml`。
+- `.github/workflows/package.yml` 只上传短期 Actions artifact，不创建 GitHub Release，不提交 `out/`、`release/`、`dist/` 或构建镜像。
+- 工作流从 `sypw233/UniXNU` 的 `peridot/ios27` 检出共享适配，从官方 `Project-Silicium/Mu-Silicium` 固定固件提交。
+- 厂商 DXE 归档和本地 Data seed 分别通过仓库 Secret `PERIDOT_VENDOR_ARCHIVE_URL`、`PERIDOT_DATA_SEED_URL` 在运行时下载并校验 SHA-256。归档和 Apple 输入都不进入公开仓库。
+- 远程 `LICENSE` 和组件快照附带的许可证是源码再分发所必需的文件，不属于发布的二进制素材。
 
 ## 合并后的验证
 
@@ -43,6 +80,8 @@ SM8635 目前继续通过 [feeds.toml](../feeds.toml) 固定官方 `UniXNU-sm855
 ./unixnu status --json -D ../UniXNU-peridot
 ./unixnu tree -D ../UniXNU-peridot
 python3 scripts/porting-record.py check --device ../UniXNU-peridot
+scripts/package.sh --check --os ios-27.0.1-24A446
+scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v --uefi ../Mu-Silicium
 ```
 
 在得到新的主机和设备结果之前，`porting.toml` 只声明源码实现范围，不把本仓库快照标为 `host-verified` 或 `device-verified`。

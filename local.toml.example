@@ -1,5 +1,7 @@
 # Copy to local.toml (ignored by Git) and point at local checkouts while developing.
 # Relative paths are resolved from this device repository.
+# Machine-specific build inputs such as the UEFI checkout belong in
+# unixnu.local.toml inside the sibling UniXNU core checkout.
 
 [[source]]
 kind = "soc"

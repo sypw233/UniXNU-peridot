@@ -42,7 +42,7 @@ The authoritative per-subsystem record, evidence and limits are in [porting.toml
 
 ## Build and validation
 
-This repository follows the format 2 device model. Commands run from a UniXNU checkout placed beside the device repository. The paired core checkout is the personal fork [sypw233/UniXNU](https://github.com/sypw233/UniXNU), branch `peridot/ios27` at commit `c4fa069eb446fe6b7ae8b3d704bceed696e8dc80`; [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) remains the read-only upstream. The branch carries the iOS 27.0.1 `24A446` arm64e OS profile, the shared `patches/xnu-12377/` updates and the peridot `unixnu` hooks, while this repository carries the board layer and the modified component snapshots.
+This repository follows the format 2 device model. Commands run from a UniXNU checkout placed beside the device repository. The paired core checkout is the personal fork [sypw233/UniXNU](https://github.com/sypw233/UniXNU), branch `peridot/ios27` at commit `b9ce261e28fb696816e49a01a4e57ab3ee2cc415`; [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) remains the read-only upstream. The branch carries the iOS 27.0.1 `24A446` arm64e OS profile, the shared `patches/xnu-12377/` updates, the peridot `unixnu` hooks, the Linux/WSL toolchain reuse fixes and the Mu-Silicium BootShim packaging compatibility fix, while this repository carries the board layer and the modified component snapshots.
 
 ```sh
 ./unixnu defconfig peridot_defconfig -D ../UniXNU-peridot
@@ -57,13 +57,16 @@ The fixed device packaging entry is:
 ```sh
 scripts/package.sh --dry-run --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v
 scripts/package.sh --check --os ios-27.0.1-24A446
+UNIXNU_UNIQUE_CHIP_ID=00000001 \
 scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v \
-  --uefi ../Mu-Silicium --target RELEASE
+  --uefi ../Mu-Silicium --data-ramdisk /path/to/peridot-24A446.dbr --target RELEASE
 ```
 
 The complete command writes `boot/boot.img`, `payload/payload.img`,
 `kernel/kernel.macho` and `package.manifest.json` under
 `../UniXNU/out/peridot/ios-27.0.1-24A446/peridot/` in the final sibling layout.
+`00000001` is the reproducible host packaging seed. Replace it with the target
+device's real 8-hex-digit unique chip ID when building a device-bound image.
 The package workflow runs the same script and uploads those files as a one-day
 Actions artifact. It has read-only repository permission and creates no GitHub
 Release.
@@ -75,6 +78,7 @@ Required local inputs:
 - Official iOS 27.0.1 `24A446` IPSW inputs. `/chosen/system-volume-auth-blob` uses the 208-byte payload of the official `SystemVolume` root-hash input with SHA-256 `aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148`.
 - A licensed vendor DXE archive at `scripts/firmware/Binaries/peridot.tar.gz` for a complete Mu-Silicium firmware volume. The file is ignored by Git and listed in [proprietary-files.txt](proprietary-files.txt).
 - A prepared Mu-Silicium checkout. Run `scripts/apply-peridot-firmware.py --uefi ../Mu-Silicium` to stage the peridot platform description and SEC patch.
+- The peridot Data seed passed with `--data-ramdisk`. Its pinned SHA-256 is `20539044d8b972f8a1afd83a3a885d01a434a9860218cfb483e561d73660666a`. The seed is ignored by Git and supplied from a short-lived CI secret.
 
 Host checks:
 
