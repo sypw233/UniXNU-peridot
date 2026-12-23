@@ -85,6 +85,7 @@ findings = [
   "The peridot platform description is tracked as source. The 2,899,125-byte vendor DXE archive is excluded by .gitignore and listed in proprietary-files.txt.",
   "apply-peridot-firmware.py tolerates a missing vendor archive and still copies the platform description, but a complete firmware build then lacks those vendor DXE binaries.",
   "Historical board bring-up recorded that header v0 with 4096-byte pages is the accepted boot image format. That observation is not revalidated by this repository snapshot.",
+  "The device DarwinBoot snapshot carries the arm64e v0 MH_FILESET member parser fix. This is a source change only; it is not yet tied to a fresh firmware build or device boot.",
 ]
 completion = [
   "A pinned Mu-Silicium checkout receives the peridot platform description and approved local firmware inputs, builds the intended FD, and the firmware publishes the framebuffer and loads DarwinBoot with documented memory handoff.",
@@ -106,6 +107,11 @@ result = "Platform staging, SEC entry patch and optional vendor archive extracti
 kind = "source"
 reference = "scripts/firmware/Platforms/Xiaomi/peridotPkg/peridot.dsc"
 result = "Peridot Mu-Silicium platform package description."
+
+[[area.evidence]]
+kind = "source"
+reference = "drivers/DarwinBoot/DarwinBootPkg/DarwinBoot.dsc"
+result = "Peridot DarwinBoot snapshot containing the arm64e v0 MH_FILESET member parser fix."
 
 [[area]]
 id = "cpu"
@@ -251,7 +257,7 @@ result = "Host-only verification metadata for the OS policy header and owner anc
 id = "display"
 status = "implemented"
 components = ["GopFramebuffer"]
-paths = ["package/LegacyDisplay*", "scripts/build-gop-legacy-display.py", "scripts/check-legacy-display-abi.py", "scripts/legacy-display-d17ap-24A446.json", "scripts/probe-native-legacy-display.py", "scripts/check-native-legacy-display.py"]
+paths = ["drivers/GopFramebuffer/**", "package/LegacyDisplay*", "scripts/build-gop-legacy-display.py", "scripts/check-legacy-display-abi.py", "scripts/legacy-display-d17ap-24A446.json", "scripts/probe-native-legacy-display.py", "scripts/check-native-legacy-display.py"]
 inputs = [
   "UEFI GOP framebuffer handoff, peridot panel and backlight resources, and the D17AP 24A446 legacy framebuffer ABI.",
   "GopFramebuffer from the official component catalog and the board display sources under package/.",
@@ -267,6 +273,7 @@ procedure = [
 ]
 findings = [
   "The board uses the legacy display path for the D17AP 24A446 ABI and a fail-closed original-binding scheme rather than patching original kext instructions.",
+  "The device GopFramebuffer snapshot comes from Allenwdk/GopFramebuffer main 2848d67262707487eabdfc2eca4a84da49348bd2 and overrides the base catalog submodule during tree assembly.",
   "Camera frames and progress grids are diagnostic outputs. A decoded frame or completed decoder process does not independently prove a kernel fault or a successful iOS boot.",
 ]
 completion = [
@@ -288,6 +295,11 @@ result = "Board legacy display archive builder for the D17AP 24A446 ABI."
 kind = "source"
 reference = "package/LegacyDisplaySupport27.cpp"
 result = "Peridot iOS 27 legacy display support implementation."
+
+[[area.evidence]]
+kind = "source"
+reference = "drivers/GopFramebuffer/LICENSE"
+result = "Device source snapshot for the peridot GopFramebuffer override."
 
 [[area]]
 id = "input"
@@ -550,6 +562,7 @@ findings = [
   "Persistent BootLog is the primary source only when attribution checks pass. Camera frames are retained for every configured test and remain available for manual replay. Votes from persistent logs, complete-frame grids and cropped grids are never combined.",
   "A completed grid decoder process only means decoding finished. It does not independently prove a kernel fault or successful iOS boot.",
   "Scripts use a caller-supplied serial or PERIDOT_SERIAL instead of a personal device serial. Recovery helpers stop after a bounded probe and do not loop commands on a stalled endpoint.",
+  "Format 2 keeps board diagnostic sources under package/. The assembled tree links that device package as kits/peridot/, so the archive build sees the existing board headers and implementations without registering a custom catalog component.",
 ]
 completion = [
   "Each claimed milestone has a reproducible host or device command, matching source and image revision, attributable persistent log or clearly separated fallback report, and an accessible result.",
