@@ -3,6 +3,10 @@
 /Build/
 /Conf/
 /out/
+/release/
+/dist/
+/artifacts/
+/build-artifacts/
 /.cache/
 /refer/
 /.local*/

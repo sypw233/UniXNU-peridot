@@ -412,9 +412,12 @@ if [ "$OWNER_CACHE_MOUNT" != 0 ] && [ "$OWNER_CACHE_MOUNT" != 1 ]; then
   exit 1
 fi
 APPLE_ROOT_AUTH_INPUT=0
-for BOARD_PATH in "$ROOT/board.toml" "$ROOT/../board.toml" "$ROOT/../../board.toml" \
+BOARD_PATHS=()
+[ -n "${UNIXNU_DEVICE:-}" ] && BOARD_PATHS+=("$UNIXNU_DEVICE/board.toml")
+BOARD_PATHS+=("$ROOT/board.toml" "$ROOT/../board.toml" "$ROOT/../../board.toml" \
     "$ROOT/../../../board.toml" "$ROOT/../../../../board.toml" "$ROOT/../../../../../board.toml" \
-    "$ROOT/../../../../../../board.toml"; do
+    "$ROOT/../../../../../../board.toml")
+for BOARD_PATH in "${BOARD_PATHS[@]}"; do
   if [ -f "$BOARD_PATH" ] && python3 "$ROOT/scripts/validate-peridot-root-auth.py" "$BOARD_PATH" >/dev/null; then
     APPLE_ROOT_AUTH_INPUT=1
     break

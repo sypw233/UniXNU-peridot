@@ -1,0 +1,152 @@
+name: package
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: "UniXNU fork ref containing the peridot shared changes"
+        type: string
+        default: "peridot/ios27"
+      uefi_ref:
+        description: "Mu-Silicium commit used for the firmware volume"
+        type: string
+        default: "08427148f2f344615b0106922aefdfaea6f1269c"
+      target:
+        description: "EDK II build target"
+        type: choice
+        options: ["RELEASE", "DEBUG"]
+        default: "RELEASE"
+      unique_chip_id:
+        description: "Optional 8-hex-digit platform seed"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+
+      - uses: actions/checkout@v4
+        with:
+          repository: sypw233/UniXNU
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
+          submodules: recursive
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Project-Silicium/Mu-Silicium
+          ref: ${{ inputs.uefi_ref }}
+          path: Mu-Silicium
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: select Xcode
+        run: |
+          XCODE_DEV=""
+          for candidate in /Applications/Xcode_26.*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer; do
+            if [ -d "$candidate" ]; then
+              XCODE_DEV="$candidate"
+              break
+            fi
+          done
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+
+      - name: install tools
+        run: |
+          brew install bison blacktop/tap/ipsw cmake dtc glslang lld llvm mtools ninja openssl@3 pkgconf unifdef zstd
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          TOOLCHAIN_DIR="$GITHUB_WORKSPACE/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "$BISON_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "CLANG_BIN=$TOOLCHAIN_DIR" >> "$GITHUB_ENV"
+
+          ok=1
+          for tool in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea \
+                      compression_tool mformat mcopy ipsw unifdef zstd; do
+            command -v "$tool" >/dev/null || { echo "missing tool: $tool"; ok=0; }
+          done
+          for tool in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$TOOLCHAIN_DIR/$tool" ] || { echo "missing LLVM tool: $tool"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: stage licensed vendor firmware
+        env:
+          VENDOR_ARCHIVE_URL: ${{ secrets.PERIDOT_VENDOR_ARCHIVE_URL }}
+          DATA_SEED_URL: ${{ secrets.PERIDOT_DATA_SEED_URL }}
+        run: |
+          [ -n "$VENDOR_ARCHIVE_URL" ] || {
+            echo "::error::Set the PERIDOT_VENDOR_ARCHIVE_URL repository secret to a licensed HTTPS firmware archive."
+            exit 1
+          }
+          [ -n "$DATA_SEED_URL" ] || {
+            echo "::error::Set the PERIDOT_DATA_SEED_URL repository secret to the pinned peridot Data seed."
+            exit 1
+          }
+          mkdir -p device/scripts/firmware/Binaries
+          curl --fail --location --retry 3 "$VENDOR_ARCHIVE_URL" \
+            --output device/scripts/firmware/Binaries/peridot.tar.gz
+          ACTUAL=$(shasum -a 256 device/scripts/firmware/Binaries/peridot.tar.gz | awk '{print $1}')
+          EXPECTED=1b461f8ad7fd8058ceb5e0b77ea9bea79e4f10f82f3f82a02da376b890cda982
+          [ "$ACTUAL" = "$EXPECTED" ] || {
+            echo "::error::Vendor firmware archive SHA-256 mismatch: $ACTUAL"
+            exit 1
+          }
+          curl --fail --location --retry 3 "$DATA_SEED_URL" \
+            --output "$RUNNER_TEMP/peridot-24A446.dbr"
+          ACTUAL=$(shasum -a 256 "$RUNNER_TEMP/peridot-24A446.dbr" | awk '{print $1}')
+          EXPECTED=20539044d8b972f8a1afd83a3a885d01a434a9860218cfb483e561d73660666a
+          [ "$ACTUAL" = "$EXPECTED" ] || {
+            echo "::error::Peridot Data seed SHA-256 mismatch: $ACTUAL"
+            exit 1
+          }
+
+      - name: package
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id || '00000001' }}
+        run: |
+          scripts/package.sh \
+            --os ios-27.0.1-24A446 \
+            --page-size 4k \
+            --gpu-backend m2v \
+            --uefi ../Mu-Silicium \
+            --data-ramdisk "$RUNNER_TEMP/peridot-24A446.dbr" \
+            --target "${{ inputs.target }}"
+
+      - name: upload flashable images
+        uses: actions/upload-artifact@v4
+        with:
+          name: peridot-ios27-${{ github.sha }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            UniXNU/out/peridot/ios-27.0.1-24A446/peridot/boot/boot.img
+            UniXNU/out/peridot/ios-27.0.1-24A446/peridot/payload/payload.img
+            UniXNU/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.macho
+            UniXNU/out/peridot/ios-27.0.1-24A446/peridot/package.manifest.json

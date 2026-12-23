@@ -6,6 +6,9 @@
     model = "Xiaomi Poco F6 / Redmi Turbo 3";
     compatible = "xiaomi,peridot", "qcom,sm8635";
 
+    reserved-memory {
+    };
+
     memory@80000000 {
         device_type = "memory";
         reg = <0x0 0x80000000 0 0x80000000>;

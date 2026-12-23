@@ -201,9 +201,25 @@ print('RELEASE reference exit',result.returncode,'log',output/f'{mode}-build.log
 # the authenticated pointer of an undefined weak symbol fails the link. The private copy stubs them: this
 # comparison kernel never runs, the prelink step reads its layout.
 build_log = (output / f'{mode}-build.log').read_text()
-stub_names = sorted(set(re.findall(r'^\s+"(_(?:native_[a-z0-9_]+|boot_log_rounds))"', build_log, re.M)))
+stub_names = sorted(set(re.findall(
+    r'^\s+"(_(?:native_[a-z0-9_]+|boot_log_rounds|'
+    r'arm64_platform_(?:idle_enter|idle_resume|sleep)_hook|'
+    r'sheng_sched_has_active_gpu_render|sheng_system_sleeping|'
+    r'ml_static_mfree_prepare))"',
+    build_log, re.M)))
 if stub_names:
-    (output / 'native-stubs.c').write_text(''.join(f'long {name[1:]};\n' for name in stub_names))   # the linker names carry the leading underscore
+    functions = {
+        'ml_static_mfree_prepare',
+        'native_ufs_store_readv',
+        'native_ufs_store_write_cached',
+        'sheng_sched_has_active_gpu_render',
+    }
+    definitions = [
+        f'int {name[1:]}(void) {{ return 0; }}\n' if name[1:] in functions
+        else f'void *{name[1:]};\n'
+        for name in stub_names
+    ]
+    (output / 'native-stubs.c').write_text(''.join(definitions))
     iphoneos = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True, env=env).strip()
     subprocess.run(['xcrun', 'clang', '-arch', 'arm64e', '-mkernel', '-isysroot', iphoneos, '-c',
                     '-o', str(output / 'native-stubs.o'), str(output / 'native-stubs.c')], env=env, check=True)

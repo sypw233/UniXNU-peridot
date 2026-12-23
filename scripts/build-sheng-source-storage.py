@@ -541,7 +541,10 @@ def main():
     if not args.policy_dir and not policies.is_dir():
         # A clean checkout ships the signed headers in the assembled tree (scripts/policies, copied
         # from the device repository); the full block tables stay a local input of the userdata image.
-        shipped = sorted(tree.glob(f'scripts/policies/*{build_id}'))
+        profile = os.environ.get('UNIXNU_OS_PROFILE')
+        exact = tree / 'scripts/policies' / Path(profile).parent.name if profile else None
+        shipped = ([exact] if exact and exact.is_dir() else
+                   sorted(tree.glob(f'scripts/policies/*{build_id}')))
         if len(shipped) != 1:
             parser.error(f'no policy directory for {build_id}: pass --policy-dir or ship scripts/policies/*{build_id}')
         policies = shipped[0]

@@ -14,6 +14,11 @@ kit = "peridot"
 soc_source = "sm8550"
 os_profile = "ios-27.0.1-24A446"
 
+[arch]
+# D17AP uses 4 KiB CPU pages. The build tree keeps the device package and
+# component snapshots outside the inherited ARM64 profile.
+page_size = 4096
+
 # Adreno 735 (SM8635, Cliffs): the GPU block is gen7_11_0 with the shared
 # A7XX GMU, so the uke A732 gen71100 kit applies. These values come from the
 # peridot DTB; no GPU memory pool is reserved yet, so the driver allocates its
@@ -82,6 +87,7 @@ archives = [
   "build-sheng-source-storage.py --peridot-firmware-ufs --policy-dir scripts/policies/ios-27.0.1-24A446",
   "build-peridot-touch.py",
   "build-peridot-power.py",
+  "build-peridot-kernel-stubs.py",
   "build-fileset-release-reference.py --tree .",
 ]
 config_fragments = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ipados.config"]
@@ -221,6 +227,14 @@ owned_memory_size = "0x80000000"
 packed_data_ramdisk = true
 persistent_data = false
 
+[package]
+# Relative to this device repository. The local layout keeps the personal
+# UniXNU fork and this repository as siblings.
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ios-27.0.1-24A446" = "peridot_defconfig"
+
 [bootimg.image]
 base = 0x80000000
 kernel_offset = 0x8000
@@ -232,6 +246,8 @@ os_version = "15.0.0"
 os_patch_level = "2025-06"
 
 [bootimg]
+# build device-tree runs beside tree/; bootimg resolves this path from tree/.
+dtb = "../device-tree/hardware.dtb"
 # The vendor FDT has stale Android initrd pointers. Compute both cells from
 # the v0 header and actual payload length, or omit them for firmware-only.
 sync_initrd = true

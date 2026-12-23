@@ -9,10 +9,17 @@
 #   drivers/GopFramebuffer  2848d67262707487eabdfc2eca4a84da49348bd2
 #                           (Allenwdk/GopFramebuffer main)
 #   drivers/DarwinBoot      peridot snapshot with the arm64e v0 fileset parser fix
-#   kits/XnuPrelink         3079fb8429ed301eaa1b77d8d58d2a841be275c3
+#   kits/XnuPrelink         0ac4483f0ae82dda136c6fb831e43ddeb7924c30
+#                           plus the peridot D17AP 24A446 symbol fixture
 
 [[source]]
 name = "sm8550"
 kind = "soc"
 git = "https://github.com/UniXNU/UniXNU-sm8550-common.git"
 commit = "a9f45dc60c035084b95463781538380f4c3606c9"
+
+[[source]]
+name = "ShengUfs"
+kind = "driver"
+git = "https://github.com/UniXNU/ShengUfs.git"
+commit = "99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0"
