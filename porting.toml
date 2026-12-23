@@ -492,7 +492,7 @@ result = "Board power archive builder."
 id = "packaging"
 status = "implemented"
 components = ["XnuPrelink"]
-paths = ["kits/XnuPrelink/**", "patches/xnu/series", "patches/xnu/peridot-fcntl-csdiag.patch", "patches/xnu/lastkerneldataconst-pad.patch", "patches/xnu/loader-return.patch", "patches/xnu/peridot-loader-return-43bit.patch", "scripts/package.sh", "scripts/build-peridot-entry.py", "scripts/build-peridot-media.sh", "scripts/build-peridot-wsl.sh", "scripts/build-peridot-root.py", "scripts/build-peridot-kernel-stubs.py", "scripts/peridot-kernel-stubs.c", "scripts/make-peridot-adt.py", "scripts/peridot-caller.S", "scripts/peridot-timer.S", "scripts/patch-xnu-entry-probe.py", "scripts/peridot-stage-symbols.py", "scripts/peridot-startup.py", "scripts/peridot-fileset-report.py", "scripts/build-fileset-release-reference.py", "scripts/build-xnu-4k-baseline.sh", "scripts/build-arm-driver.py", ".github/workflows/package.yml"]
+paths = ["kits/XnuPrelink/**", "patches/xnu/series", "patches/xnu/peridot-fcntl-csdiag.patch", "patches/xnu/lastkerneldataconst-pad.patch", "patches/xnu/loader-return.patch", "patches/xnu/peridot-loader-return-43bit.patch", "scripts/package.sh", "scripts/build-peridot-entry.py", "scripts/build-peridot-media.sh", "scripts/build-peridot-wsl.sh", "scripts/build-peridot-root.py", "scripts/build-peridot-kernel-stubs.py", "scripts/peridot-kernel-stubs.c", "scripts/make-peridot-adt.py", "scripts/peridot-caller.S", "scripts/peridot-timer.S", "scripts/patch-xnu-entry-probe.py", "scripts/peridot-stage-symbols.py", "scripts/peridot-startup.py", "scripts/peridot-fileset-report.py", "scripts/build-fileset-release-reference.py", "scripts/build-xnu-4k-baseline.sh", "scripts/build-arm-driver.py", ".github/workflows/package.yml", "docs/device-tests/**"]
 inputs = [
   "XnuPrelink, XNU source, official 24A446 kernelcache, D17AP ABI inputs, peridot device tree and the local prepared WSL or macOS toolchain.",
   "Board kernel archives, patch series and diagnostic payload options in board.toml.",
@@ -519,12 +519,13 @@ findings = [
   "The XnuPrelink snapshot was updated to the page-size-aware 0ac4483 implementation while retaining the peridot D17AP 24A446 symbol fixture.",
   "A clean RELEASE host package with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 produced boot.img (85,450,752 bytes, SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5), payload.img (83,886,080 bytes, SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38), kernel.macho (78,692,352 bytes, SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3) and package.manifest.json (14,074 bytes, SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865).",
   "The recorded build used UNIXNU_UNIQUE_CHIP_ID=00000001 as a reproducible host packaging placeholder. A device-bound image needs the target device's real 8-hex-digit unique chip ID.",
+  "Two 2026-12-23 device attempts with the exact RELEASE boot.img completed live OKAYperidot probes, image downloads and boot requests. Camera exposure -6 and, after setting Android brightness 255 and keeping the screen awake, camera exposure -2 both produced only dark frames and an unchanged BootLog. No XNU execution or desktop result is claimed. Verified non-writing fastboot reboots restored Android slot B.",
 ]
 completion = [
   "A clean pinned base builds the kernel, payload and boot image, all pinned input digests match, the bootloader accepts only the temporary boot request and attributable logs identify the expected image and source revision.",
 ]
 limits = [
-  "The clean host RELEASE package is recorded, but no device boot or real-device chip-ID build is recorded yet.",
+  "The exact RELEASE package has two device attempts with no attributable execution evidence. It remains implemented rather than device-verified.",
   "Only temporary fastboot boot validation is in scope. Flash support and persistent installation are not claimed.",
 ]
 next_action = [
@@ -554,6 +555,13 @@ reference = "scripts/package.sh"
 command = "UNIXNU_UNIQUE_CHIP_ID=00000001 scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v --unixnu ../UniXNU-fork --uefi /mnt/f/other_project/UniXNU/peridot-ios27/refer/Mu-Silicium --data-ramdisk .local-inputs/data/peridot-24A446.dbr --target RELEASE"
 revision = "014d12043345994f0026fbeb861fee49dcf4f875"
 result = "Clean RELEASE host packaging with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 succeeded in WSL/Linux: boot.img 85,450,752 bytes SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5; payload.img 83,886,080 bytes SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38; kernel.macho 78,692,352 bytes SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3; package.manifest.json 14,074 bytes SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865. Host build only; no device boot claim."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20261223-format2-release-5718e15e7b.md"
+command = "python -u out/captures/20261223-170925-5718e15e7b-bright/run_test.py"
+revision = "014d12043345994f0026fbeb861fee49dcf4f875"
+result = "The exact RELEASE boot.img completed live OKAYperidot probes, 85,450,752-byte downloads and boot requests with OKAY acknowledgements in two attempts. Camera exposure -6 and a second run at exposure -2 after setting Android brightness to 255 both produced only dark frames, ADB did not return within 120 seconds, and the post-recovery BootLog was unchanged. Verified fastboot reboots restored Android slot B. No XNU execution, root mount or desktop result is claimed."
 
 [[area.evidence]]
 kind = "source"
