@@ -1,0 +1,13 @@
+# Copy to local.toml (ignored by Git) and point at local checkouts while developing.
+# Relative paths are resolved from this device repository.
+
+[[source]]
+kind = "soc"
+name = "sm8550"
+local = "../UniXNU-sm8550-common"
+
+# A local component override has the same shape:
+# [[source]]
+# kind = "driver"
+# name = "Adreno740"
+# local = "../NativeAdreno"

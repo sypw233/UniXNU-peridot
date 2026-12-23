@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Shared SM8635 (Qualcomm "cliffs") resources for UniXNU.
+//
+// Addresses and interrupt numbers come from the peridot stock DTS
+// (dts/vendor/peridot-stock.dts in UniXNU-peridot) and the Mu-Silicium
+// peridotPkg memory map. Nodes stay disabled here; the board DTS enables the
+// ones it wires up.
+// Based on WaLymT/UniXNU-sm8635-common e5e55fc. Aff1 matches the peridot vendor DT.
+
+/ {
+    compatible = "qcom,cliffs-mtp", "qcom,cliffs", "qcom,sm8635";
+    #address-cells = <2>;
+    #size-cells = <2>;
+    interrupt-parent = <&gic>;
+
+    cpus {
+        #address-cells = <2>;
+        #size-cells = <0>;
+        timebase-frequency = <19200000>;
+
+        cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a520"; reg = <0 0x0>; };
+        cpu1: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a520"; reg = <0 0x100>; };
+        cpu2: cpu@200 { device_type = "cpu"; compatible = "arm,cortex-a520"; reg = <0 0x200>; };
+        cpu3: cpu@300 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x300>; };
+        cpu4: cpu@400 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x400>; };
+        cpu5: cpu@500 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x500>; };
+        cpu6: cpu@600 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x600>; };
+        cpu7: cpu@700 { device_type = "cpu"; compatible = "arm,cortex-x4";   reg = <0 0x700>; };
+    };
+
+    psci { compatible = "arm,psci-1.0"; method = "smc"; };
+
+    soc {
+        compatible = "simple-bus";
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        // GIC: distributor 0x17100000/0x10000, redistributors 0x17180000/0x200000,
+        // stride 0x40000. Identical to SM8550 here.
+        gic: interrupt-controller@17100000 {
+            compatible = "arm,gic-v3";
+            unixnu,adt-name = "intc";
+            reg = <0 0x17100000 0 0x10000>, <0 0x17180000 0 0x200000>;
+            #interrupt-cells = <4>;
+            #address-cells = <0>;
+            interrupt-controller;
+            redistributor-stride = <0 0x40000>;
+        };
+
+        // UFS: host and PHY keep SM8550's addresses; the PHY generation is
+        // cliffs (qmp-v4-cliffs) and the controller adds ICE and MCQ regions.
+        ufs: ufshc@1d84000 {
+            compatible = "qcom,sm8635-ufshc", "qcom,ufshc";
+            unixnu,adt-name = "ufshc";
+            reg = <0 0x1d84000 0 0x3000>, <0 0x1d88000 0 0x8000>, <0 0x1d90000 0 0x9000>,
+                  <0 0x1da5000 0 0x2000>, <0 0x1da4000 0 0x10>;
+            reg-names = "ufs_mem", "ufs_ice", "ufs_ice_hwkm", "mcq_sqd", "mcq_vs";
+            interrupts = <0 0x109 4 0>;
+            iommus = <&apps_smmu 0x60 0>;
+            status = "disabled";
+        };
+
+        ufsphy: phy@1d80000 {
+            compatible = "qcom,ufs-phy-qmp-v4-cliffs";
+            unixnu,adt-name = "ufsphy";
+            reg = <0 0x1d80000 0 0x2000>;
+            #phy-cells = <0>;
+            lanes-per-direction = <2>;
+            status = "disabled";
+        };
+
+        // GPU: Adreno 735, chip id 0x43030b00, "gen7-11-0". Not an A740:
+        // Adreno740/AdrenoMetal do not apply without adaptation.
+        // Register windows follow the stock node (peridot-stock.dts:13566-13567):
+        // kgsl_3d0_reg_memory, rscc, cx_dbgc, cx_misc. The GPU platform kit needs
+        // "rscc" (the GMU sequencer block) and "cx_misc" (the TCM retention gate);
+        // peridot names the latter cx_misc, where SM8550 names it cx_mem.
+        gpu: gpu@3d00000 {
+            compatible = "qcom,adreno-gpu-gen7-11-0", "qcom,adreno";
+            reg = <0 0x3d00000 0 0x40000>, <0 0x3d50000 0 0x10000>,
+                  <0 0x3d61000 0 0x800>, <0 0x3d9e000 0 0x1000>;
+            reg-names = "kgsl_3d0_reg_memory", "rscc", "cx_dbgc", "cx_misc";
+            interrupts = <0 0x12c 4 0>;
+            iommus = <&gpu_smmu 0 0>, <&gpu_smmu 1 0>;
+            status = "disabled";
+        };
+
+        gmu: gmu@3d68000 {
+            compatible = "qcom,gen7-gmu", "qcom,adreno-gmu";
+            reg = <0 0x3d68000 0 0x37000>, <0 0xb280000 0 0x10000>, <0 0x3d40000 0 0x10000>;
+            reg-names = "gmu", "gmu_pdc", "gmu_ao_blk_dec0";
+            interrupts = <0 0x130 4 0>, <0 0x131 4 0>;
+            interrupt-names = "hfi", "gmu";
+            iommus = <&gpu_smmu 5 0>;
+            status = "disabled";
+        };
+
+        gpu_smmu: iommu@3da0000 {
+            compatible = "qcom,sm8635-smmu-500", "qcom,adreno-smmu", "qcom,smmu-500", "arm,mmu-500";
+            reg = <0 0x3da0000 0 0x40000>;
+            #iommu-cells = <2>;
+            status = "disabled";
+        };
+
+        // Apps SMMU: 0x15000000. The UFS stream id is 0x60 (same as SM8550).
+        apps_smmu: iommu@15000000 {
+            compatible = "qcom,sm8635-smmu-500", "qcom,smmu-500", "arm,mmu-500";
+            reg = <0 0x15000000 0 0x200000>;
+            #iommu-cells = <2>;
+            status = "disabled";
+        };
+    };
+};

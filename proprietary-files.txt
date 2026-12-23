@@ -1,0 +1,8 @@
+# Required non-redistributable inputs: relative path | source | SHA-256 | consumer
+# The file below is intentionally ignored by Git. Stage it from a locally licensed
+# vendor firmware dump before building the complete Mu-Silicium firmware volume.
+scripts/firmware/Binaries/peridot.tar.gz | vendor DXE binaries for Xiaomi peridotPkg | 1b461f8ad7fd8058ceb5e0b77ea9bea79e4f10f82f3f82a02da376b890cda982 | scripts/apply-peridot-firmware.py
+
+# Official Apple inputs are fetched outside this repository and are never committed.
+# Firmware/043-69323-664.dmg.aea.root_hash -> IM4P payload, 208 bytes | iOS 27.0.1 24A446 IPSW | aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148 | board.toml [adt.chosen.bytes] system-volume-auth-blob
+# Firmware/043-70208-711.dmg.aea.root_hash -> IM4P payload | iOS 27.0.1 24A446 IPSW | see scripts/policies/ios-27.0.1-24A446/SystemOS/verification.json | SystemOS root-hash input, separate from system-volume-auth-blob

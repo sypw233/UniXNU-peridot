@@ -1,0 +1,12 @@
+# Peridot device patches. The arch and OS profiles provide their own series;
+# this one runs after both, so it must not repeat the upstream boot patch.
+device/peridot-touch-probe.patch
+lastkerneldataconst-pad.patch
+source-storage-runtime.patch
+
+# Resident UEFI fastboot: XNU log/checkpoint return path.
+loader-return.patch
+
+# Peridot hardware TTBR0 uses a 43-bit VA with a one-entry L0.  Apply after
+# loader-return.patch has created loader_return.c.
+peridot-loader-return-43bit.patch

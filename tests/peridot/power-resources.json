@@ -1,0 +1,13 @@
+{
+  "epss": [
+    {"cpus": [0, 1, 2], "reg": ["0x17d91000", 4096], "interrupt_cells": [0, 30, 4]},
+    {"cpus": [3, 4, 5, 6], "reg": ["0x17d92000", 4096], "interrupt_cells": [0, 31, 4]},
+    {"cpus": [7], "reg": ["0x17d93000", 4096], "interrupt_cells": [0, 19, 4]}
+  ],
+  "clocks": ["xo", "alternate"],
+  "apps_rsc": {
+    "drv-0": ["0x17a00000", 65536],
+    "drv-1": ["0x17a10000", 65536],
+    "drv-2": ["0x17a20000", 65536]
+  }
+}

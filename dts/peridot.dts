@@ -1,0 +1,28 @@
+/dts-v1/;
+
+/include/ "sm8635.dtsi"
+
+/ {
+    model = "Xiaomi Poco F6 / Redmi Turbo 3";
+    compatible = "xiaomi,peridot", "qcom,sm8635";
+
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0x0 0x80000000 0 0x80000000>;
+    };
+};
+
+// Keep the controllers described, but leave the storage runtime off until the
+// peridot UFS clocks and the D17 root policies have been qualified.
+&ufs { status = "okay"; };
+&ufsphy { status = "okay"; };
+&apps_smmu { status = "okay"; };
+
+&cpu0 { unixnu,cluster-type = "E"; };
+&cpu1 { unixnu,cluster-type = "E"; };
+&cpu2 { unixnu,cluster-type = "E"; };
+&cpu3 { unixnu,cluster-type = "P"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
+&cpu7 { unixnu,cluster-type = "P"; };

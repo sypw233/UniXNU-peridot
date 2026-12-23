@@ -1,0 +1,48 @@
+# Kernel configuration of the peridot image. CONFIG_XNU_<NAME> becomes XNU_<NAME> for the kernel build.
+
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_ARMVIRT_PLATFORM=n
+
+# Source-storage UFS root probe: the original IOStorageFamily/APFS come from the
+# prelinked kernelcache, while the UFS transport and owner policy runtime are built
+# from source into a separate archive.
+CONFIG_XNU_BUILD_ARCHIVES=y
+# The prelink tool matches a classic MH_EXECUTE; chained fixups are for a fileset boot.
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=n
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/sheng-source-storage/libShengSourceStorage.a"
+CONFIG_XNU_SOURCE_STORAGE=y
+CONFIG_XNU_PERIDOT_INIT_SIGNAL_LOG=y
+# Persistent UFS diagnostics (sheng-log=1). Peridot keeps the board-specific
+# GPU/HID/IPC rings at their weak defaults while BootLog and the process probes
+# record kernel messages, exits and user-space state in the unixnu tail.
+CONFIG_XNU_SOURCE_STORAGE_DIAG=y
+CONFIG_XNU_SOURCE_STORAGE_SANITIZE=n
+CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata"
+CONFIG_XNU_OWNER_ROOT_AUDIT=y
+# Apple root authentication must succeed before userspace starts. Keep the
+# owner audit enabled for diagnostics, but do not accept an Apple root-auth
+# failure through the owner fallback during temporary fastboot validation.
+CONFIG_XNU_OWNER_ROOT_TRUST=n
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+# Local 24A446 volatile Data volume, verified after unmount and packing.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="CB57576B-CA86-4AE9-960C-88E4849B7B9A"
+
+CONFIG_XNU_PERIDOT_TOUCH=y
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+
+# AMFI expects an ApplePMGR nub. The peridot power bridge publishes the
+# provider from bsd_init and is force-loaded for both the development and
+# RELEASE reference kernels.
+CONFIG_XNU_SHENG_PMGR=y
+
+CONFIG_XNU_NATIVE_ADRENO=y

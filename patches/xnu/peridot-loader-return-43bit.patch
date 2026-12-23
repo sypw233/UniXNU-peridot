@@ -1,0 +1,57 @@
+diff --git a/osfmk/arm64/loader_return.c b/osfmk/arm64/loader_return.c
+index 12904a3..f2073a5 100644
+--- a/osfmk/arm64/loader_return.c
++++ b/osfmk/arm64/loader_return.c
+@@ -26,7 +26,10 @@ uint32_t loader_log_len;
+ 
+ static bool loader_return_entered;
+ 
+-/* One L1 table and one L2 table map a single 2 MB block around the stub. */
++/* L0 (for 43-bit TTBR0), L1 and L2 map a single 2 MB block around the stub. */
++#if defined(PERIDOT_USER_VA_43BIT)
++static uint64_t loader_l0[512] __attribute__((aligned(4096)));
++#endif /* defined(PERIDOT_USER_VA_43BIT) */
+ static uint64_t loader_l1[512] __attribute__((aligned(4096)));
+ static uint64_t loader_l2[512] __attribute__((aligned(4096)));
+ 
+@@ -112,13 +115,27 @@ loader_jump(uint64_t reason, uint64_t code)
+ 
+ 	tcr = __builtin_arm_rsr64("TCR_EL1");
+ 	t0sz = tcr & 0x3f;
++#if defined(PERIDOT_USER_VA_43BIT)
++	/*
++	 * Keep the boot TCR geometry unchanged.  The stub must fit the 43-bit
++	 * hardware VA so its three table indexes remain within the page arrays.
++	 */
++	if (t0sz != TCR_T0SZ_HW_BOOT || (stub >> 43) != 0) {
++		return;
++	}
++#else /* !defined(PERIDOT_USER_VA_43BIT) */
+ 	/* The TTBR0 walk must start at L1 (1 GB per entry) and reach the stub. */
+ 	if (t0sz < 25 || t0sz > 33 || (stub >> (64 - t0sz)) != 0) {
+ 		return;
+ 	}
++#endif /* defined(PERIDOT_USER_VA_43BIT) */
+ 	loader_return_entered = true;
+ 
+-	loader_l1[stub >> 30] = static_kvtophys(loader_l2) |
++#if defined(PERIDOT_USER_VA_43BIT)
++	loader_l0[stub >> 39] = (static_kvtophys(loader_l1) & ARM_TTE_TABLE_MASK) |
++	    ARM_TTE_BOOT_TABLE;
++#endif /* defined(PERIDOT_USER_VA_43BIT) */
++	loader_l1[(stub >> 30) & 0x1ff] = static_kvtophys(loader_l2) |
+ 	    ARM_TTE_TYPE_TABLE | ARM_TTE_VALID;
+ 	loader_l2[(stub >> 21) & 0x1ff] = (stub & ~0x1fffffULL) |
+ 	    ARM_TTE_VALID | ARM_TTE_TYPE_BLOCK | ARM_TTE_BLOCK_AF |
+@@ -135,7 +152,11 @@ loader_jump(uint64_t reason, uint64_t code)
+ 	}
+ 	__asm__ volatile ("dsb sy");
+ 
++#if defined(PERIDOT_USER_VA_43BIT)
++	register uint64_t r_ttbr0 __asm__("x0") = static_kvtophys(loader_l0);
++#else /* !defined(PERIDOT_USER_VA_43BIT) */
+ 	register uint64_t r_ttbr0 __asm__("x0") = static_kvtophys(loader_l1);
++#endif /* defined(PERIDOT_USER_VA_43BIT) */
+ 	register uint64_t r_log __asm__("x2") = static_kvtophys(loader_log);
+ 	register uint64_t r_len __asm__("x3") = loader_log_len;
+ 	register uint64_t r_tcr __asm__("x4") = tcr;

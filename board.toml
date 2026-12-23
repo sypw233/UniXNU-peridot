@@ -1,0 +1,242 @@
+schema_version = 2
+
+# Board description of the Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635), read by the unixnu build driver.
+# Schema 2 uses the iPhone 13 (D17AP) iOS 27.0.1 profile for the kernel/ADT
+# source while the hardware device tree remains peridot.
+
+[board]
+name = "peridot"
+soc = "SM8635"
+description = "Xiaomi Poco F6 / Redmi Turbo 3"
+kit = "peridot"
+# Shared kernel configuration and patch source. The hardware-facing platform
+# operations are provided by the board kit in package/ and kits/peridot/.
+soc_source = "sm8550"
+os_profile = "ios-27.0.1-24A446"
+
+# Adreno 735 (SM8635, Cliffs): the GPU block is gen7_11_0 with the shared
+# A7XX GMU, so the uke A732 gen71100 kit applies. These values come from the
+# peridot DTB; no GPU memory pool is reserved yet, so the driver allocates its
+# context from the kernel VM until the ADT/UEFI pool is added.
+[gpu]
+model = "Adreno735"
+chip_id = "0x43030b00"
+compatible = "qcom,adreno-gpu-gen7-11-0"
+family = "ADRENO_7XX_GEN2"
+gpu_base = "0x3d00000"
+gpu_size = "0x40000"
+gmu_base = "0x3d68000"
+gmu_size = "0x37000"
+gmu_pdc_base = "0xb280000"
+gmu_pdc_size = "0x10000"
+gpucc_base = "0x3d90000"
+gpucc_size = "0xa000"
+gcc_base = "0x100000"
+smmu_base = "0x3da0000"
+smmu_size = "0x40000"
+smmu_actlr = "0x32b"
+sid_user = 0x00
+sid_secure = 0x02
+sid_gmu = 0x05
+gmem_bytes = "0x180000"
+gmu_chip_id = "0x70b0000"
+gmu_cgc_mode = "0x00020202"
+preempt_record_bytes = "0x225000"
+ubwc_version = 4
+ubwc_swizzle = 3
+highest_bank_bit = 16
+num_pwrlevels = 13
+initial_pwrlevel = 10
+min_pwrlevel = 12
+max_pwrlevel = 0
+firmware_sqe = ["gen71100_sqe.fw"]
+firmware_gmu = ["gen71100_gmu.bin"]
+firmware_zap = ["gen71100_zap.mbn"]
+firmware_source = "/vendor/firmware + /odm/firmware"
+
+[gpu.firmware_pins."gen71100_sqe.fw"]
+bytes = 67348
+sha256 = "eee95622aa1e487e96de55469a65c5642ce9b8c724f9da768c79fe54df760eff"
+
+[gpu.firmware_pins."gen71100_gmu.bin"]
+bytes = 80680
+sha256 = "435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864"
+
+[gpu.firmware_pins."gen71100_zap.mbn"]
+bytes = 12088
+sha256 = "6e378466c4f086fe7bc55fc48218fdfe794afbbd3bf24c528e59a4baede67c35"
+
+[kernel]
+defconfig = "peridot_defconfig"
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "build-libpthread-kernel.py",
+  "build-arm-driver.py ArmDTPlatform",
+  "build-arm-driver.py ArmCpu",
+  "build-arm-driver.py SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-adreno740-kits.py",
+  "build-adreno740-accelerator.py",
+  "build-gop-legacy-display.py",
+  "build-sheng-source-storage.py --peridot-firmware-ufs --policy-dir scripts/policies/ios-27.0.1-24A446",
+  "build-peridot-touch.py",
+  "build-peridot-power.py",
+  "build-fileset-release-reference.py --tree .",
+]
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+
+[components]
+include = [
+  "ArmDTPlatform", "ArmCpu", "SoftwareAES", "GopFramebuffer", "QcomGeniSpi",
+  "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "AirNir",
+  "ShengUfs", "RamBlock", "Adreno740", "AdrenoMetal", "AdrenoFirmware",
+  "AdrenoPM4", "ArmSmmu4K",
+]
+
+[device_tree]
+source = "device:dts/peridot.dts"
+include_dirs = ["device:dts"]
+
+[adt.chosen.u32]
+# SM8635 has no Apple CTRR. XNU requires the explicit hardware status.
+kernel-ctrr-to-be-enabled = 0
+
+[adt.chosen.bytes]
+# The iBoot-forwarded System Volume authentication input from the official
+# iOS 27.0.1 (24A446) IPSW. This is the 208-byte payload of
+# Firmware/043-69323-664.dmg.aea.root_hash, not a synthesized root hash.
+# Its source and BuildManifest binding are recorded in docs/zh/porting.
+system-volume-auth-blob = "02000000000000000100000020000000ac20f7859bd03d9ba826dbf71603e6de2547b8867b8c07e729f65dbf791700ef0000000000000000000000000000000000000000000000000000000000000000edd386bec928984b0a3932de45880c3266fc597396a3d86f2895677a1e450d8600000000000000000000000000000000000000000000000000000000000000008755374775017c66de7efbec630608224dd3bfb2859afa07c047b4dc86e482e80000000000000000000000000000000000000000000000000000000000000000"
+
+[adt.chosen.manifest-properties.bytes]
+# AppleImage4 reads BNCH during early policy setup. Keep the structural
+# property present without claiming a personalized boot nonce.
+BNCH = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+
+[adt.product]
+[adt.product.string]
+model = "xiaomi,peridot"
+artwork-display-gamut = "sRGB"
+[adt.product.u32]
+thin-bezel = 1
+[adt.defaults]
+[adt.defaults.u32]
+sleep-disabled = 1
+[adt.buttons]
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+[adt.buttons.u32]
+home-button-type = 2
+
+[firmware]
+config = "peridot"
+dsc = "Platforms/Xiaomi/peridotPkg/peridot.dsc"
+fd = "Build/peridotPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+preflight = ["scripts/apply-peridot-firmware.py"]
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+packages = [
+  "{uefi}",
+  "{uefi}/Platforms/Xiaomi",
+  "{tree}/package",
+  "{tree}/drivers/DarwinBoot",
+  "{edk2}",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  "{uefi}/Silicium-ACPI",
+  "{uefi}/Silicium-ACPI/Platforms/Xiaomi",
+  "{uefi}/Silicium-ACPI/Silicon/Qualcomm",
+]
+
+[firmware.defines]
+ENABLE_SECUREBOOT = "1"
+DEVICE_MODEL = "peridot"
+MEMORY_PROTECTION = "TRUE"
+SHIP_MODE = "FALSE"
+BUILDID_STRING = "peridot-unixnu"
+
+[payload]
+# The timed fileset probe uses ArmCpu for Qualcomm CPU nodes, as on muyu.
+native_cpu_owner = true
+volume = "PERIDOTES"
+size_mib = 80
+# No root policies in the early boot payload.
+loader = "firmware"
+title = "peridot D17AP kernel diagnostics"
+dram_size = "0x80000000"
+skip_setup_tool = "scripts/seed-data-skip-setup.py"
+panic_screen = false
+# Host-pinned identity of the real 208-byte payload configured below. The
+# payload is checked against this digest before the ADT is packaged.
+system_volume_auth_sha256 = "aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148"
+system_volume_auth_source = "Firmware/043-69323-664.dmg.aea.root_hash -> IM4P payload"
+tools = true
+trust_cache_sha256 = []
+kernel_args = [
+  "-v",
+  "serial=3",
+  "use_contiguous_hint=0",
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "offline-legacy-register=1",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "offline-hid-home=1",
+  "offline-hid-input=1",
+  "offline-legacy-phase=4",
+  "offline-mobile-graphics-client=1",
+  "offline-mobile-graphics-load=1",
+  "offline-apfs-load=1",
+  "boot-progress=2",
+  "sheng-gpu-power=9",
+  "sheng-gpu-owned-coherent=1",
+  "sheng-gpu-metal=2",
+  "sheng-gpu-addon=1",
+  "sheng-gpu-preempt=2",
+  "sheng-gpu-dcvs=1",
+  "gpu-pool=1",
+  "fb-gpu=1",
+  "sheng-fb-bgra=1",
+  "sheng-backlight=1",
+  "-apfs_shared_datavolume",
+  "offline-key-events=1",
+]
+
+[payload.adt]
+chip_id = "0x8110"
+unique_chip_id = "required"
+owned_memory_size = "0x80000000"
+packed_data_ramdisk = true
+persistent_data = false
+
+[bootimg.image]
+base = 0x80000000
+kernel_offset = 0x8000
+ramdisk_offset = 0x28000000
+tags_offset = 0x100
+pagesize = 4096
+header_version = 0
+os_version = "15.0.0"
+os_patch_level = "2025-06"
+
+[bootimg]
+# The vendor FDT has stale Android initrd pointers. Compute both cells from
+# the v0 header and actual payload length, or omit them for firmware-only.
+sync_initrd = true
+
+[[bootimg.dtb_node]]
+path = "/reserved-memory/splash_region"
+props = [
+  { name = "label", type = "s", value = "cont_splash_region" },
+  { name = "reg", type = "x", value = ["0x0", "0xe3940000", "0x0", "0x2b00000"] },
+]
