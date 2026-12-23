@@ -31,8 +31,10 @@ The authoritative per-subsystem record, evidence and limits are in [porting.toml
 | Path | Contents |
 | --- | --- |
 | `board.toml`, `configs/`, `dts/` | Board identity, component selection, kernel options, SM8635 DTSI and peridot device tree |
-| `kits/peridot/`, `package/` | SM8635 board kit, display, touch, GPU, storage, power and diagnostic sources |
-| `patches/xnu/` | Device XNU patch series |
+| `package/` | SM8635 board kit, display, touch, GPU, storage, power and diagnostic sources. In the assembled tree the device package is linked as `kits/peridot/`. |
+| `drivers/` | Peridot source snapshots for Adreno740, AdrenoMetal, GopFramebuffer and DarwinBoot; they override the base submodules of the same name |
+| `kits/XnuPrelink/` | Peridot XnuPrelink source snapshot with the D17AP 24A446 fixtures |
+| `patches/xnu/` | Device XNU patch series and diagnostic patches |
 | `scripts/` | Firmware integration, image assembly, diagnostics, evidence selection and recovery tools |
 | `scripts/policies/ios-27.0.1-24A446/` | Signed policy headers and host verification metadata |
 | `tests/peridot/` | Host unit tests and source checks |
@@ -40,7 +42,7 @@ The authoritative per-subsystem record, evidence and limits are in [porting.toml
 
 ## Build and validation
 
-This repository follows the format 2 device model. Commands run from a [UniXNU](https://github.com/UniXNU/UniXNU) checkout placed beside the device repository:
+This repository follows the format 2 device model. Commands run from a UniXNU checkout placed beside the device repository. The paired core checkout is the personal fork [sypw233/UniXNU](https://github.com/sypw233/UniXNU), branch `peridot/ios27` at commit `c4fa069eb446fe6b7ae8b3d704bceed696e8dc80`; [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) remains the read-only upstream. The branch carries the iOS 27.0.1 `24A446` arm64e OS profile, the shared `patches/xnu-12377/` updates and the peridot `unixnu` hooks, while this repository carries the board layer and the modified component snapshots.
 
 ```sh
 ./unixnu defconfig peridot_defconfig -D ../UniXNU-peridot
@@ -50,7 +52,7 @@ This repository follows the format 2 device model. Commands run from a [UniXNU](
 python3 scripts/porting-record.py check --device ../UniXNU-peridot
 ```
 
-The iOS 27.0.1 profile, catalog updates and CLI changes required for a complete peridot build are listed in [docs/upstreaming.md](docs/upstreaming.md). Until those shared changes are available in the selected UniXNU checkout or merged upstream, a clean official `main` cannot reproduce the full image.
+The shared boundary, the paired core commit and the component snapshot origins are listed in [docs/upstreaming.md](docs/upstreaming.md). An unmodified official `UniXNU/UniXNU` `main` does not contain the peridot branch changes and cannot reproduce the full image on its own.
 
 Required local inputs:
 

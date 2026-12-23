@@ -1,0 +1,88 @@
+diff --git a/crates/metal2vulkan-air/src/container/mtlb.rs b/crates/metal2vulkan-air/src/container/mtlb.rs
+index 8dcd8508adbd8633af0cfe8aaeca329920e8d02f..2094ee9293f530cdd7bc0f7644ccb763248d4fc5 100644
+--- a/crates/metal2vulkan-air/src/container/mtlb.rs
++++ b/crates/metal2vulkan-air/src/container/mtlb.rs
+@@ -373,18 +373,24 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Metallib<'_>, Error> {
+     for e in read {
+         parsed.push(e.with_bitcode(file, &header, &starts)?);
+     }
+-    // No extended header where a section starts at the last entry's end (format 2.2).
+-    let follows = [
++    // Older executable libraries place metadata directly after the function
++    // table, with no extended-header list, not even its ENDT. The section
++    // offsets delimit that optional list; never consume metadata as tags.
++    let extended_end = [
+         header.public_metadata,
+         header.private_metadata,
+         header.bitcode,
+     ]
+     .into_iter()
+-    .any(|s| s.size > 0 && s.offset == at as u64);
+-    let extended = if follows {
++    .filter(|section| section.size > 0)
++    .map(|section| section.offset)
++    .min()
++    .unwrap_or(file.len() as u64);
++    let extended_end = offset(extended_end)?;
++    let extended = if at == extended_end {
+         Vec::new()
+     } else {
+-        tags::read_list(file, at, file.len())?.0
++        tags::read_list(file, at, extended_end)?.0
+     };
+     let mut linkage = linkage(file, &extended)?;
+     if header.file_type == FILE_TYPE_DYNAMIC {
+diff --git a/crates/metal2vulkan-air/src/container/tests.rs b/crates/metal2vulkan-air/src/container/tests.rs
+index b0593f261f4f2e0b740e33539cad2cac023093eb..3e4151edb60dc738054276fc65df9f7be8e61162 100644
+--- a/crates/metal2vulkan-air/src/container/tests.rs
++++ b/crates/metal2vulkan-air/src/container/tests.rs
+@@ -1214,3 +1214,49 @@ fn format_2_2_entries_hold_their_module_to_the_next_start() {
+         "{err:?}"
+     );
+ }
++
++#[test]
++fn metadata_can_follow_function_entries_without_an_extended_header() {
++    for inclusive in [false, true] {
++        let mut builder = sample();
++        builder.version = (2, 2);
++        builder.extended.clear();
++        builder.inclusive_md_size = inclusive;
++        let with_extended = builder.build();
++        builder.extended_header = false;
++        let without_extended = builder.build();
++        let expected = metallib(&with_extended);
++        let actual = metallib(&without_extended);
++        assert!(actual.extended.is_empty());
++        assert_eq!(actual.functions, expected.functions);
++        assert_eq!(actual.linkage, expected.linkage);
++        let entries_end = actual.header.function_list.offset + 4 + actual.header.function_list.size;
++        assert_eq!(entries_end, actual.header.public_metadata.offset);
++
++        // Accepting an absent header must retain the bitcode hash check.
++        let mut corrupt = without_extended.clone();
++        let byte = actual.header.bitcode.offset as usize + 24;
++        corrupt[byte] ^= 1;
++        assert_eq!(
++            container_kind(&parse(&corrupt).unwrap_err()),
++            ContainerError::HashMismatch
++        );
++    }
++    let mut empty = Builder::new(vec![]);
++    empty.extended_header = false;
++    assert!(metallib(&empty.build()).functions.is_empty());
++}
++
++#[test]
++fn an_extended_header_cannot_read_tags_from_the_metadata_section() {
++    let builder = Builder::new(vec![FnSpec::new("kernel", 2, 7)]);
++    let mut bytes = builder.build();
++    let public = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
++    // There are four bytes for the extended-header ENDT. A non-terminating tag
++    // must fail there, even when the metadata contains a later ENDT.
++    bytes[public - 4..public].copy_from_slice(b"CNST");
++    assert_eq!(
++        container_kind(&parse(&bytes).unwrap_err()),
++        ContainerError::BadTag
++    );
++}

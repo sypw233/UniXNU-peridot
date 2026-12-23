@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef NATIVE_GPU_TRACE_H
+#define NATIVE_GPU_TRACE_H
+#include <stdint.h>
+#include <stddef.h>
+
+/* Diagnostic ABI, independent of rendering policy. All times are uptime us.
+ * Event fields and joins are documented by scripts/decode-gpu-trace.py. */
+enum { NativeGpuTraceVersion=1, NativeGpuTraceNote=3, NativeGpuTraceMethod=0x7102,
+       NativeGpuTraceCapacity=65536, NativeGpuTraceMetadata=4096 };
+enum {NativeGpuShaderBrPlan=0x4252001f}; /* BR, 31 counters; legacy marker31 was BV */
+/* v2 layout: slot 13 counts SP_STALL_CYCLES_VPC instead of LM_LOAD_INSTRUCTIONS,
+ * which never left zero on Adreno 732. A separate marker so a capture's slot
+ * names are unambiguous. */
+enum {NativeGpuShaderBrPlan2=0x4252021f};
+enum {
+    GpuTraceConfig=1, GpuTraceBuild=3,
+    GpuTraceSubmit=10, GpuTraceRetire=11,
+    GpuTraceDisplay=20, GpuTraceDisplaySurface=21, GpuTraceDisplayFence=22,
+    GpuTraceDisplayLatch=23, GpuTraceTurnipPass=36, GpuTraceTurnipGmemSide=37, GpuTraceTurnipAttachment=44,
+    GpuTraceThread=63, GpuTraceProblem=65,
+    GpuTracePerfInterval=66, GpuTracePerfValuesLow=67, GpuTracePerfValuesHigh=68,
+    GpuTracePerfShaderWaits=69, GpuTraceRecovery=70
+};
+// Scanout handoff command: surface, command generation, native fence,
+// format, width, height. The kernel supplies provenance and ring identity.
+enum {GpuTraceScanoutHandoff=71, GpuTraceScanoutReady=72};
+enum {GpuTraceSubmitRejected=73};
+struct NativeGpuScanoutFence {
+    uint64_t faults, suspends;
+    uint32_t fence, ring;
+    uint64_t connection;
+};
+struct NativeGpuTraceRecord {
+    uint64_t sequence,us;
+    uint32_t event,pid;
+    uint64_t value[12];
+};
+struct NativeGpuTraceHeader {
+    uint32_t magic,version,record_bytes,count;
+    uint64_t issued,dropped;
+};
+#ifdef __cplusplus
+static_assert(sizeof(NativeGpuTraceRecord)==120,"GPU trace record ABI");
+extern "C" {
+#endif
+#ifdef NATIVE_GPU_TRACE_OPTIONAL
+#define NATIVE_GPU_TRACE_LINK __attribute__((weak_import))
+#else
+#define NATIVE_GPU_TRACE_LINK
+#endif
+int native_gpu_trace_enabled(void) NATIVE_GPU_TRACE_LINK;
+void native_gpu_trace_record(uint32_t event,uint32_t pid,const uint64_t *values,uint32_t count) NATIVE_GPU_TRACE_LINK;
+uint32_t native_gpu_trace_snapshot(void *out,uint32_t bytes);
+uint32_t native_gpu_trace_since(uint64_t *cursor,void *out,uint32_t bytes,uint64_t *lost);
+#ifdef __cplusplus
+}
+template<typename... T> static inline void gpuTraceEvent(uint32_t event,uint32_t pid,T... args) {
+#ifdef NATIVE_GPU_TRACE_OPTIONAL
+    if(!&native_gpu_trace_record)return;
+#endif
+    const uint64_t words[]={uint64_t(args)...};
+    native_gpu_trace_record(event,pid,words,sizeof...(args));
+}
+#endif
+#undef NATIVE_GPU_TRACE_LINK
+#endif

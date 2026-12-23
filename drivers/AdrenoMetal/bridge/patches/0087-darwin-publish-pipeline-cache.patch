@@ -1,0 +1,129 @@
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index c713432ebaa7e0e631d4700dc1e811ebde632d3c..29feef7e03d85fdcbf14c7d150942110d26a92a0 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -1744,6 +1744,53 @@ impl Caches {
+         store.writable().then_some(path.as_path())
+     }
+ 
++    /// On the reaper, publish the cache for a completed worker batch.
++    pub(crate) fn publish(&self, device: &ash::Device, counters: &Counters) -> bool {
++        let Some(path) = self.blob_to_write() else { return false };
++        let Some(alone) = self.alone() else { return false };
++        let Some(current) = lock(&self.pipelines).current.clone() else { return false };
++        let bound = self.bound.load(Relaxed);
++        // SAFETY: this cache belongs to device and is exclusive under alone.
++        if unsafe { data_size(device, current.0) } > bound {
++            return false;
++        }
++        // SAFETY: this cache belongs to device, and no creation holds it under alone.
++        let Ok(data) = (unsafe { device.get_pipeline_cache_data(current.0) }) else { return false };
++        drop(alone);
++        let size = data.len() as u64;
++        if size > bound || write_whole(path, &[&frame(&data), &data]).is_err() {
++            return false;
++        }
++        counters.cache_written(24 + size);
++        lock(&self.pipelines).written = size;
++        true
++    }
++
++    /// Merge a framed blob from the consumer's qualified, read-only cache layer.
++    pub(crate) fn merge_external(&self, device: &ash::Device, file: &[u8]) -> bool {
++        let Some(header) = self.header.get() else { return false };
++        if file.len() as u64 > self.bound.load(Relaxed).saturating_add(24) {
++            return false;
++        }
++        let Some(data) = unframe(file).filter(|data| data.starts_with(header)) else { return false };
++        // SAFETY: the frame and device header match this driver.
++        let Some(source) = (unsafe { make_cache(device, data) }) else { return false };
++        let merged = self.alone().is_some_and(|_alone| {
++            let pipelines = lock(&self.pipelines);
++            !pipelines.seeding && pipelines.current.as_ref().is_some_and(|current| {
++                // SAFETY: both caches belong to this device and no creation holds them.
++                unsafe { device.merge_pipeline_caches(current.0, &[source]) }.is_ok()
++            })
++        });
++        // SAFETY: the merge is synchronous and no other thread can take source.
++        unsafe { device.destroy_pipeline_cache(source, None) };
++        if merged {
++            self.created.store(host_time(), Relaxed);
++            self.grown.store(true, SeqCst);
++        }
++        merged
++    }
++
+     /// Writes `data`, the cache's data the driver gave at size `size`, over the device's blob at
+     /// `path`, where it is within the bound; past it, the write is skipped and counted.
+     fn write(&self, path: &Path, data: &[u8], size: u64, counters: &Counters) {
+diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
+index c6ebe96769f66b92788b5057b4a46f781ee8e7a3..3aeffffe5a670d38397c7877f983c013be927ac8 100644
+--- a/crates/metal2vulkan-runtime/src/device.rs
++++ b/crates/metal2vulkan-runtime/src/device.rs
+@@ -1252,6 +1252,32 @@ impl Device {
+         self.shared.core.counters.clone()
+     }
+ 
++    /// Flush queued shader records and persist the pipeline cache for a worker batch.
++    pub fn publish_pipeline_cache(&self) -> bool {
++        let core = &self.shared.core;
++        if role(core) != Role::None {
++            return false;
++        }
++        let (send, receive) = mpsc::sync_channel(1);
++        core.reaper.give(Job::PublishCache(send));
++        receive.recv_timeout(Duration::from_secs(15)).unwrap_or(false)
++    }
++
++    /// File name expected in a compatible external pipeline cache directory.
++    pub fn pipeline_cache_blob_name(&self) -> Option<String> {
++        self.shared.core.caches.header().map(|header| cache::blob_name(&header))
++    }
++
++    /// Merge a cache file with a matching driver header while no pipeline creation holds the cache.
++    pub fn merge_external_pipeline_cache(&self, framed_blob: &[u8]) -> bool {
++        let core = &self.shared.core;
++        let merged = core.caches.merge_external(&core.device, framed_blob);
++        if merged {
++            core.reaper.poke();
++        }
++        merged
++    }
++
+     /// What lost the device: the Vulkan call and result of its first loss, a call of the
+     /// runtime's or one the consumer reported ([`Device::report_loss`]), None while it is not
+     /// lost. Metal's counterpart is the code and description of `MTLCommandBuffer.error`
+diff --git a/crates/metal2vulkan-runtime/src/reaper.rs b/crates/metal2vulkan-runtime/src/reaper.rs
+index b4e2455a447059e2969b34460a272ffe5d2b1b07..e2b4deecd9151834c621bff6a4c674f10530a89d 100644
+--- a/crates/metal2vulkan-runtime/src/reaper.rs
++++ b/crates/metal2vulkan-runtime/src/reaper.rs
+@@ -36,6 +36,7 @@ struct State {
+ 
+ pub(crate) enum Job {
+     Free(Free),
++    PublishCache(std::sync::mpsc::SyncSender<bool>),
+     /// A released texture's image, of its bytes, which an upload held past the texture: the
+     /// release is looked at under the work lock, which the texture's drop may run under
+     /// ([`Work::release`](crate::submit::Work::release)). Nothing where the image is gone.
+@@ -143,7 +144,7 @@ impl Reaper {
+         for job in jobs {
+             match job {
+                 Job::Free(object) => free(core, object),
+-                Job::Released(..) | Job::Teardown(_) => {}
++                Job::Released(..) | Job::Teardown(_) | Job::PublishCache(_) => {}
+             }
+         }
+     }
+@@ -354,6 +355,12 @@ pub(crate) fn run(core: Arc<Core>) {
+             }
+         };
+         match next {
++            Next::Job(Job::PublishCache(reply)) => {
++                while let Some((file, bytes)) = core.caches.next_write() {
++                    core.caches.write_kept(&file, &bytes, &core.counters);
++                }
++                let _ = reply.send(core.caches.publish(&core.device, &core.counters));
++            }
+             Next::Job(Job::Free(object)) => free(&core, object),
+             Next::Job(Job::Released(image, bytes)) => {
+                 if let Some(image) = image.upgrade() {

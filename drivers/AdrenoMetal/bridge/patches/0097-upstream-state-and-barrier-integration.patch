@@ -1,0 +1,2882 @@
+diff --git a/crates/metal2vulkan-runtime/src/blit.rs b/crates/metal2vulkan-runtime/src/blit.rs
+index 9a22d6611573f1ddcec9c9a639d85a4f9e4543c0..c87c2d17c925ed3728a8ce0371029da20d4da8c8 100644
+--- a/crates/metal2vulkan-runtime/src/blit.rs
++++ b/crates/metal2vulkan-runtime/src/blit.rs
+@@ -497,8 +497,18 @@ impl BlitCommandEncoder {
+         building.overs_before(overs, false)?;
+         let command = building.ordered_command()?;
+         building.overs_after(overs, false);
+-        building.record_manifest_buffer_subrange(source.object(), source_offset, size, Access::Read);
+-        building.record_manifest_buffer_subrange(destination.object(), destination_offset, size, Access::Write);
++        building.record_manifest_buffer_subrange(
++            source.object(),
++            source_offset,
++            size,
++            Access::Read,
++        );
++        building.record_manifest_buffer_subrange(
++            destination.object(),
++            destination_offset,
++            size,
++            Access::Write,
++        );
+         // Marked after `ordered_command`, as a copy into a buffer is.
+         if destination.is_shared() {
+             building.wrote_host();
+@@ -1184,7 +1194,9 @@ impl BlitCommandEncoder {
+                 ));
+             }
+             building.record_manifest_range(
+-                buffer.object().host_block_import_subrange(0, buffer.length()),
++                buffer
++                    .object()
++                    .host_block_import_subrange(0, buffer.length()),
+                 Access::Write,
+             );
+             let earlier = [memory_barrier(Reach::Commands)];
+diff --git a/crates/metal2vulkan-runtime/src/buffer.rs b/crates/metal2vulkan-runtime/src/buffer.rs
+index b414879177ac083037df3bc606501484af7f01c0..9769e907ddf3881adf1e1df80daf71410eb86814 100644
+--- a/crates/metal2vulkan-runtime/src/buffer.rs
++++ b/crates/metal2vulkan-runtime/src/buffer.rs
+@@ -133,7 +133,11 @@ impl BufferInner {
+ 
+     /// Subrange `[offset, offset + len)` within this buffer if directly backed by imported host memory.
+     #[inline(always)]
+-    pub(crate) fn host_import_subrange(&self, offset: u64, len: u64) -> Option<crate::obs3::ImportedRange> {
++    pub(crate) fn host_import_subrange(
++        &self,
++        offset: u64,
++        len: u64,
++    ) -> Option<crate::obs3::ImportedRange> {
+         let (mem, base_start, _, mem_end) = self.host_import?;
+         let start = base_start.saturating_add(offset);
+         let end = start.saturating_add(len).min(mem_end);
+@@ -141,7 +145,11 @@ impl BufferInner {
+     }
+ 
+     /// Subrange `[offset, offset + len)` of the buffer's host block (including Managed CPU block).
+-    pub(crate) fn host_block_import_subrange(&self, offset: u64, len: u64) -> Option<crate::obs3::ImportedRange> {
++    pub(crate) fn host_block_import_subrange(
++        &self,
++        offset: u64,
++        len: u64,
++    ) -> Option<crate::obs3::ImportedRange> {
+         let (mem, base, block_len) = self.block.memory.host_import_memory()?;
+         let mem_end = base.saturating_add(block_len);
+         let start = base.saturating_add(self.offset).saturating_add(offset);
+@@ -540,12 +548,15 @@ impl BufferInner {
+         let host_import = if copy.is_some() {
+             None
+         } else {
+-            block.memory.host_import_memory().map(|(mem, base, block_len)| {
+-                let mem_end = base.saturating_add(block_len);
+-                let start = base.saturating_add(offset);
+-                let end = start.saturating_add(length).min(mem_end);
+-                (mem, start, end, mem_end)
+-            })
++            block
++                .memory
++                .host_import_memory()
++                .map(|(mem, base, block_len)| {
++                    let mem_end = base.saturating_add(block_len);
++                    let start = base.saturating_add(offset);
++                    let end = start.saturating_add(length).min(mem_end);
++                    (mem, start, end, mem_end)
++                })
+         };
+         Arc::new(BufferInner {
+             core: Arc::clone(core),
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index 29feef7e03d85fdcbf14c7d150942110d26a92a0..304533e63744de68d3c6894055fec3afbd6735d6 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -1746,16 +1746,24 @@ impl Caches {
+ 
+     /// On the reaper, publish the cache for a completed worker batch.
+     pub(crate) fn publish(&self, device: &ash::Device, counters: &Counters) -> bool {
+-        let Some(path) = self.blob_to_write() else { return false };
+-        let Some(alone) = self.alone() else { return false };
+-        let Some(current) = lock(&self.pipelines).current.clone() else { return false };
++        let Some(path) = self.blob_to_write() else {
++            return false;
++        };
++        let Some(alone) = self.alone() else {
++            return false;
++        };
++        let Some(current) = lock(&self.pipelines).current.clone() else {
++            return false;
++        };
+         let bound = self.bound.load(Relaxed);
+         // SAFETY: this cache belongs to device and is exclusive under alone.
+         if unsafe { data_size(device, current.0) } > bound {
+             return false;
+         }
+         // SAFETY: this cache belongs to device, and no creation holds it under alone.
+-        let Ok(data) = (unsafe { device.get_pipeline_cache_data(current.0) }) else { return false };
++        let Ok(data) = (unsafe { device.get_pipeline_cache_data(current.0) }) else {
++            return false;
++        };
+         drop(alone);
+         let size = data.len() as u64;
+         if size > bound || write_whole(path, &[&frame(&data), &data]).is_err() {
+@@ -1768,19 +1776,26 @@ impl Caches {
+ 
+     /// Merge a framed blob from the consumer's qualified, read-only cache layer.
+     pub(crate) fn merge_external(&self, device: &ash::Device, file: &[u8]) -> bool {
+-        let Some(header) = self.header.get() else { return false };
++        let Some(header) = self.header.get() else {
++            return false;
++        };
+         if file.len() as u64 > self.bound.load(Relaxed).saturating_add(24) {
+             return false;
+         }
+-        let Some(data) = unframe(file).filter(|data| data.starts_with(header)) else { return false };
++        let Some(data) = unframe(file).filter(|data| data.starts_with(header)) else {
++            return false;
++        };
+         // SAFETY: the frame and device header match this driver.
+-        let Some(source) = (unsafe { make_cache(device, data) }) else { return false };
++        let Some(source) = (unsafe { make_cache(device, data) }) else {
++            return false;
++        };
+         let merged = self.alone().is_some_and(|_alone| {
+             let pipelines = lock(&self.pipelines);
+-            !pipelines.seeding && pipelines.current.as_ref().is_some_and(|current| {
+-                // SAFETY: both caches belong to this device and no creation holds them.
+-                unsafe { device.merge_pipeline_caches(current.0, &[source]) }.is_ok()
+-            })
++            !pipelines.seeding
++                && pipelines.current.as_ref().is_some_and(|current| {
++                    // SAFETY: both caches belong to this device and no creation holds them.
++                    unsafe { device.merge_pipeline_caches(current.0, &[source]) }.is_ok()
++                })
+         });
+         // SAFETY: the merge is synchronous and no other thread can take source.
+         unsafe { device.destroy_pipeline_cache(source, None) };
+diff --git a/crates/metal2vulkan-runtime/src/command.rs b/crates/metal2vulkan-runtime/src/command.rs
+index 074981799284677b43d7ff2043dc82baa341b09d..9f10d58d5e24cc8f325ff68e9409fe6a322797fc 100644
+--- a/crates/metal2vulkan-runtime/src/command.rs
++++ b/crates/metal2vulkan-runtime/src/command.rs
+@@ -1195,7 +1195,11 @@ impl Building {
+         if prof_on {
+             let elapsed = crate::cpu_prof::now_ns().saturating_sub(t0);
+             let inner = self.cpu_prof.total_tu_ns().saturating_sub(inner0);
+-            crate::cpu_prof::CpuProfAcc::add_exclusive(&mut self.cpu_prof.m2v_finish_ns, elapsed, inner);
++            crate::cpu_prof::CpuProfAcc::add_exclusive(
++                &mut self.cpu_prof.m2v_finish_ns,
++                elapsed,
++                inner,
++            );
+         }
+         res
+     }
+@@ -1277,7 +1281,15 @@ impl Building {
+                 // completes, and may read after an event the segment signals.
+                 let host = self.host_written || !self.last().signals.is_empty();
+                 self.host_written = false;
+-                record::end(&core.device, command, host, moves, end, &core.counters, &mut self.cpu_prof)
++                record::end(
++                    &core.device,
++                    command,
++                    host,
++                    moves,
++                    end,
++                    &core.counters,
++                    &mut self.cpu_prof,
++                )
+             }
+             None => Ok(()),
+         }
+@@ -2100,7 +2112,13 @@ impl CbInner {
+     /// The last segment joined a submission at `now`: passed to `vkQueueSubmit2` at once, or held
+     /// in its queue's group. With `handlers`, its scheduled handlers are still to run
+     /// ([`run_scheduled`]), and a wait for its scheduling waits for them.
+-    pub(crate) fn note_cpu_prof_submit(&self, submit_seq: u64, queue_submit_ns: u64, submit_end_us: u64, submit_cpu_ns: u64) {
++    pub(crate) fn note_cpu_prof_submit(
++        &self,
++        submit_seq: u64,
++        queue_submit_ns: u64,
++        submit_end_us: u64,
++        submit_cpu_ns: u64,
++    ) {
+         let mut state = lock(&self.state);
+         if let Some(ref mut w) = state.cpu_prof {
+             w[16] = w[16].saturating_add(queue_submit_ns);
+@@ -2370,22 +2388,40 @@ mod opt_b1_feedback_loop_tests {
+         let raw = |opt: Option<vk::ImageAspectFlags>| opt.map(vk::ImageAspectFlags::as_raw);
+         let mut held = None;
+         // First draw in CB must emit explicitly (VUID-vkCmdDraw-None-08877).
+-        assert_eq!(raw(feedback_loop_step(&mut held, empty)), Some(empty.as_raw()));
++        assert_eq!(
++            raw(feedback_loop_step(&mut held, empty)),
++            Some(empty.as_raw())
++        );
+         // Redundant plain draw skips emission.
+         assert_eq!(raw(feedback_loop_step(&mut held, empty)), None);
+         // Transition to feedback draw emits COLOR.
+-        assert_eq!(raw(feedback_loop_step(&mut held, color)), Some(color.as_raw()));
++        assert_eq!(
++            raw(feedback_loop_step(&mut held, color)),
++            Some(color.as_raw())
++        );
+         // Consecutive feedback draw skips redundant emission (Turnip rp-reset re-dirties).
+         assert_eq!(raw(feedback_loop_step(&mut held, color)), None);
+         // Transition back to plain draw emits empty().
+-        assert_eq!(raw(feedback_loop_step(&mut held, empty)), Some(empty.as_raw()));
++        assert_eq!(
++            raw(feedback_loop_step(&mut held, empty)),
++            Some(empty.as_raw())
++        );
+         // Segment reset or DGC invalidation clears cached state to None.
+         held = None;
+-        assert_eq!(raw(feedback_loop_step(&mut held, empty)), Some(empty.as_raw()));
++        assert_eq!(
++            raw(feedback_loop_step(&mut held, empty)),
++            Some(empty.as_raw())
++        );
+         // DGC invalidation after COLOR must re-emit COLOR on next feedback draw.
+-        assert_eq!(raw(feedback_loop_step(&mut held, color)), Some(color.as_raw()));
++        assert_eq!(
++            raw(feedback_loop_step(&mut held, color)),
++            Some(color.as_raw())
++        );
+         held = None;
+-        assert_eq!(raw(feedback_loop_step(&mut held, color)), Some(color.as_raw()));
++        assert_eq!(
++            raw(feedback_loop_step(&mut held, color)),
++            Some(color.as_raw())
++        );
+         assert_eq!(raw(feedback_loop_step(&mut held, color)), None);
+     }
+ }
+diff --git a/crates/metal2vulkan-runtime/src/counters.rs b/crates/metal2vulkan-runtime/src/counters.rs
+index 46dd5e4a290333dd599b33d81c1773754f8d6a23..40981f0451ab550c8bca298995cce76703acfb9a 100644
+--- a/crates/metal2vulkan-runtime/src/counters.rs
++++ b/crates/metal2vulkan-runtime/src/counters.rs
+@@ -1157,13 +1157,19 @@ struct Atomics {
+ impl Counters {
+     /// Counters at zero, for a new device.
+     pub(crate) fn new() -> Counters {
+-        let phase1 = std::env::var_os("SHENG_PHASE1_OBS").as_deref() == Some(std::ffi::OsStr::new("1"));
+-        let phase1_im_detail = std::env::var_os("SHENG_PHASE1_IM_DETAIL").as_deref() == Some(std::ffi::OsStr::new("1"));
++        let phase1 =
++            std::env::var_os("SHENG_PHASE1_OBS").as_deref() == Some(std::ffi::OsStr::new("1"));
++        let phase1_im_detail = std::env::var_os("SHENG_PHASE1_IM_DETAIL").as_deref()
++            == Some(std::ffi::OsStr::new("1"));
+         let cpu_prof = crate::cpu_prof::env_enabled();
+         let pid = std::process::id();
+         let proc_role = {
+             let exe = std::env::current_exe().ok();
+-            let name = exe.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("");
++            let name = exe
++                .as_ref()
++                .and_then(|p| p.file_name())
++                .and_then(|n| n.to_str())
++                .unwrap_or("");
+             if name == "WindowServer" || name == "backboardd" {
+                 1
+             } else if name.contains("Obs5Bench") || std::env::var_os("SHENG_PHASE1_OUT").is_some() {
+@@ -1734,12 +1740,25 @@ impl Counters {
+     /// imported block (`imported`), in [`Metrics::over_copies_imported`] and
+     /// [`Metrics::over_copy_bytes_imported`], split by memory class and copy direction.
+     #[cfg(test)]
+-    pub(crate) fn over_copied(&self, bytes: u64, imported: bool, class: Option<MemoryClass>, kind: OverCopyKind) {
++    pub(crate) fn over_copied(
++        &self,
++        bytes: u64,
++        imported: bool,
++        class: Option<MemoryClass>,
++        kind: OverCopyKind,
++    ) {
+         self.over_copied_directed(bytes, imported, true, class, kind);
+     }
+ 
+     /// Count the copy and its direction after recording it.
+-    pub(crate) fn over_copied_directed(&self, bytes: u64, imported: bool, into: bool, class: Option<MemoryClass>, kind: OverCopyKind) {
++    pub(crate) fn over_copied_directed(
++        &self,
++        bytes: u64,
++        imported: bool,
++        into: bool,
++        class: Option<MemoryClass>,
++        kind: OverCopyKind,
++    ) {
+         let a = &self.atomics;
+         a.over_copies.fetch_add(1, Relaxed);
+         a.over_copy_bytes.fetch_add(bytes, Relaxed);
+@@ -1748,7 +1767,8 @@ impl Counters {
+             a.over_copies_imported.fetch_add(1, Relaxed);
+             a.over_copy_bytes_imported.fetch_add(bytes, Relaxed);
+             if self.phase1 {
+-                let [copies, traffic] = &a.over_imported_by_cause_dir[kind.cause as usize][usize::from(into)];
++                let [copies, traffic] =
++                    &a.over_imported_by_cause_dir[kind.cause as usize][usize::from(into)];
+                 copies.fetch_add(1, Relaxed);
+                 traffic.fetch_add(bytes, Relaxed);
+             }
+@@ -1821,7 +1841,10 @@ impl Counters {
+         let a = &self.atomics;
+         let mut words = [0; 63];
+         for (word, counter) in words.iter_mut().zip(
+-            a.over_imported_by_cause_dir.iter().flatten().flatten()
++            a.over_imported_by_cause_dir
++                .iter()
++                .flatten()
++                .flatten()
+                 .chain(&a.draw_feedback_kinds)
+                 .chain(&a.encoder_feedback)
+                 .chain(a.consumer_alloc_by_bucket.iter().flatten()),
+@@ -1843,14 +1866,12 @@ impl Counters {
+         set_pass_tag: Option<unsafe extern "C" fn(*const std::ffi::c_void)>,
+         set_submit_seq: Option<unsafe extern "C" fn(u64)>,
+     ) {
+-        self.atomics.obs5_turnip_pass_tag_fn.store(
+-            set_pass_tag.map_or(0, |f| f as usize),
+-            Relaxed,
+-        );
+-        self.atomics.obs5_turnip_submit_seq_fn.store(
+-            set_submit_seq.map_or(0, |f| f as usize),
+-            Relaxed,
+-        );
++        self.atomics
++            .obs5_turnip_pass_tag_fn
++            .store(set_pass_tag.map_or(0, |f| f as usize), Relaxed);
++        self.atomics
++            .obs5_turnip_submit_seq_fn
++            .store(set_submit_seq.map_or(0, |f| f as usize), Relaxed);
+     }
+ 
+     /// Optional OBS-5 adjacent render-encoder pass-fusion snapshot (`PF1`, 12 cumulative `u64`
+@@ -1936,7 +1957,8 @@ impl Counters {
+         let addr = self.atomics.obs5_turnip_pass_tag_fn.load(Relaxed);
+         if addr != 0 {
+             // SAFETY: registered by the host frontend from the loaded Turnip dylib.
+-            let func: unsafe extern "C" fn(*const std::ffi::c_void) = unsafe { std::mem::transmute(addr) };
++            let func: unsafe extern "C" fn(*const std::ffi::c_void) =
++                unsafe { std::mem::transmute(addr) };
+             let ptr = tag.map_or(std::ptr::null(), |t| (t as *const Phase1CorrTag).cast());
+             unsafe { func(ptr) };
+         }
+@@ -1962,10 +1984,9 @@ impl Counters {
+         &self,
+         hook: Option<unsafe extern "C" fn(*mut std::ffi::c_void, u32, bool, bool)>,
+     ) {
+-        self.atomics.m47_turnip_store_dontcare_fn.store(
+-            hook.map_or(0, |f| f as usize),
+-            Relaxed,
+-        );
++        self.atomics
++            .m47_turnip_store_dontcare_fn
++            .store(hook.map_or(0, |f| f as usize), Relaxed);
+     }
+ 
+     /// Registers optional M4.8 Turnip C callback (`tu_darwin_query_surface_gen`) returning the
+@@ -1980,10 +2001,9 @@ impl Counters {
+         &self,
+         hook: Option<unsafe extern "C" fn(u64) -> u64>,
+     ) {
+-        self.atomics.m48_turnip_surface_gen_fn.store(
+-            hook.map_or(0, |f| f as usize),
+-            Relaxed,
+-        );
++        self.atomics
++            .m48_turnip_surface_gen_fn
++            .store(hook.map_or(0, |f| f as usize), Relaxed);
+     }
+ 
+     pub(crate) fn has_turnip_surface_gen_hook(&self) -> bool {
+@@ -2095,7 +2115,10 @@ impl Counters {
+         self.atomics.im.next_manifest_seq.fetch_add(1, Relaxed) + 1
+     }
+ 
+-    pub(crate) fn record_im_create(&self, info: crate::obs3::ImDiagInfo) -> crate::obs3::ImCopyMeta {
++    pub(crate) fn record_im_create(
++        &self,
++        info: crate::obs3::ImDiagInfo,
++    ) -> crate::obs3::ImCopyMeta {
+         self.atomics.im.record_create(info)
+     }
+ 
+@@ -2107,7 +2130,10 @@ impl Counters {
+         self.atomics.im.record_submit(im_upload_bytes);
+     }
+ 
+-    pub(crate) fn record_ic3_create(&self, info: crate::obs3::Ic3DiagInfo) -> crate::obs3::Ic3CopyMeta {
++    pub(crate) fn record_ic3_create(
++        &self,
++        info: crate::obs3::Ic3DiagInfo,
++    ) -> crate::obs3::Ic3CopyMeta {
+         self.atomics.ic3_detail.record_create(info)
+     }
+ 
+@@ -2139,6 +2165,7 @@ impl Counters {
+         self.atomics.im.top16()
+     }
+ 
++    /// No Metal counterpart: rendering interrupts and address dispatches for consumer telemetry.
+     pub fn phase1_runtime_extras(&self) -> [u64; 2] {
+         [
+             self.atomics.obs5_rendering_interrupts.load(Relaxed),
+@@ -4398,14 +4425,22 @@ mod obs5_fusion_tests {
+     fn mk_summary(safe: bool, area: [u32; 2], att0: FusionAttachment) -> FusionEncoderSummary {
+         let mut att = [FusionAttachment::default(); 10];
+         att[0] = att0;
+-        FusionEncoderSummary { body_safe: safe, area, layers: 1, att }
++        FusionEncoderSummary {
++            body_safe: safe,
++            area,
++            layers: 1,
++            att,
++        }
+     }
+ 
+     #[test]
+     fn can_fuse_adjacent_matches_spec_rules() {
+         let prev = mk_summary(true, [1024, 1024], mk_att(7, 2, 1));
+         let curr = mk_summary(true, [1024, 1024], mk_att(7, 1, 1));
+-        assert_eq!(can_fuse_adjacent(&prev, &curr), Ok((1048, 2 * 1024 * 1024 * 4)));
++        assert_eq!(
++            can_fuse_adjacent(&prev, &curr),
++            Ok((1048, 2 * 1024 * 1024 * 4))
++        );
+ 
+         let unsafe_curr = mk_summary(false, [1024, 1024], mk_att(7, 1, 1));
+         assert_eq!(can_fuse_adjacent(&prev, &unsafe_curr), Err(0));
+@@ -4426,10 +4461,26 @@ mod obs5_fusion_tests {
+         // Disjoint sub-allocations within the same 16 MiB pool BlockId must not alias;
+         // overlapping ranges within the same BlockId must alias.
+         let blk = crate::memory::BlockId(42);
+-        let target = crate::over::Span { block: blk, start: 0, end: 4096 };
+-        let disjoint_vbuf = crate::over::Span { block: blk, start: 4096, end: 4352 };
+-        let overlap_buf = crate::over::Span { block: blk, start: 2048, end: 6144 };
+-        let other_blk = crate::over::Span { block: crate::memory::BlockId(43), start: 0, end: 4096 };
++        let target = crate::over::Span {
++            block: blk,
++            start: 0,
++            end: 4096,
++        };
++        let disjoint_vbuf = crate::over::Span {
++            block: blk,
++            start: 4096,
++            end: 4352,
++        };
++        let overlap_buf = crate::over::Span {
++            block: blk,
++            start: 2048,
++            end: 6144,
++        };
++        let other_blk = crate::over::Span {
++            block: crate::memory::BlockId(43),
++            start: 0,
++            end: 4096,
++        };
+         assert!(!disjoint_vbuf.meets(target));
+         assert!(overlap_buf.meets(target));
+         assert!(!other_blk.meets(target));
+diff --git a/crates/metal2vulkan-runtime/src/cpu_prof.rs b/crates/metal2vulkan-runtime/src/cpu_prof.rs
+index 60e758128830730a78596e638d77c3a03c601f36..a93579a8617e0288039b968b9a15740d19b0c0a1 100644
+--- a/crates/metal2vulkan-runtime/src/cpu_prof.rs
++++ b/crates/metal2vulkan-runtime/src/cpu_prof.rs
+@@ -117,7 +117,7 @@ impl CpuProfAcc {
+         self.to_words()
+     }
+ 
+-    pub(crate) fn to_words(&self) -> [u64; 24] {
++    pub(crate) fn to_words(self) -> [u64; 24] {
+         [
+             self.passes,
+             self.vk_begins,
+diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
+index 7fffb412e0d63d1de0555fc4a2a6f0591aa174b9..c4abb8edfcf60622cb8f483846cd3b4658e10221 100644
+--- a/crates/metal2vulkan-runtime/src/device.rs
++++ b/crates/metal2vulkan-runtime/src/device.rs
+@@ -295,8 +295,10 @@ pub(crate) fn want_dynamic_feedback_loop(
+ 
+ /// The device itself: what the runtime's threads, every block and every object a command buffer
+ /// keeps hold.
+-pub(crate) type CheckNativeSplitDS = unsafe extern "system" fn(vk::Device, *const vk::RenderingInfo<'_>) -> u32;
+-pub(crate) type BeginNativeSplitDS = unsafe extern "system" fn(vk::CommandBuffer, *const vk::RenderingInfo<'_>);
++pub(crate) type CheckNativeSplitDS =
++    unsafe extern "system" fn(vk::Device, *const vk::RenderingInfo<'_>) -> u32;
++pub(crate) type BeginNativeSplitDS =
++    unsafe extern "system" fn(vk::CommandBuffer, *const vk::RenderingInfo<'_>);
+ 
+ pub(crate) struct Core {
+     worker_start: Option<Arc<dyn Fn() + Send + Sync>>,
+@@ -778,8 +780,7 @@ impl Device {
+         let mut dyn_fb_queried =
+             vk::PhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT::default();
+         if capabilities.feedback_loop && dyn_fb_allowed && dyn_fb_listed && !dyn_fb_already {
+-            let mut query =
+-                vk::PhysicalDeviceFeatures2::default().push_next(&mut dyn_fb_queried);
++            let mut query = vk::PhysicalDeviceFeatures2::default().push_next(&mut dyn_fb_queried);
+             // SAFETY: `raw` is a Vulkan 1.3 physical device that lists `dyn_fb_ext`.
+             unsafe { vk_instance.get_physical_device_features2(raw, &mut query) };
+             dyn_fb_queried.p_next = std::ptr::null_mut();
+@@ -874,15 +875,36 @@ impl Device {
+         } else {
+             None
+         };
+-        let native_split_ds = if std::env::var("NATIVE_METAL_DS_NATIVE").as_deref()==Ok("1") {
++        let native_split_ds = if std::env::var("NATIVE_METAL_DS_NATIVE").as_deref() == Ok("1") {
+             // SAFETY: both exact versioned names define their signatures in the bundled driver.
+-            let check=unsafe {(vk_instance.fp_v1_0().get_device_proc_addr)(device.handle(),c"tuCheckNativeSplitDSV1".as_ptr())};
+-            let begin=unsafe {(vk_instance.fp_v1_0().get_device_proc_addr)(device.handle(),c"tuCmdBeginNativeSplitDSV1".as_ptr())};
+-            match (check,begin) {
+-                (Some(check),Some(begin))=>Some(unsafe {(std::mem::transmute::<unsafe extern "system" fn(),CheckNativeSplitDS>(check),std::mem::transmute::<unsafe extern "system" fn(),BeginNativeSplitDS>(begin))}),
+-                _=>None,
++            let check = unsafe {
++                (vk_instance.fp_v1_0().get_device_proc_addr)(
++                    device.handle(),
++                    c"tuCheckNativeSplitDSV1".as_ptr(),
++                )
++            };
++            let begin = unsafe {
++                (vk_instance.fp_v1_0().get_device_proc_addr)(
++                    device.handle(),
++                    c"tuCmdBeginNativeSplitDSV1".as_ptr(),
++                )
++            };
++            match (check, begin) {
++                (Some(check), Some(begin)) => Some(unsafe {
++                    (
++                        std::mem::transmute::<unsafe extern "system" fn(), CheckNativeSplitDS>(
++                            check,
++                        ),
++                        std::mem::transmute::<unsafe extern "system" fn(), BeginNativeSplitDS>(
++                            begin,
++                        ),
++                    )
++                }),
++                _ => None,
+             }
+-        } else {None};
++        } else {
++            None
++        };
+         let mut vulkan11 = vk::PhysicalDeviceVulkan11Properties::default();
+         let mut vulkan12 = vk::PhysicalDeviceVulkan12Properties::default();
+         let mut vulkan13 = vk::PhysicalDeviceVulkan13Properties::default();
+@@ -1243,14 +1265,21 @@ impl Device {
+         &self.shared.core.translator
+     }
+ 
+-    /// No Metal counterpart: the Vulkan handles, for the consumer's swapchain and presents. The
+-    /// runtime keeps owning them; the consumer destroys none of them, and destroys whatever it
+-    /// makes with them before the device is torn down.
+     /// Whether the bundled driver's versioned native split-depth/stencil ABI is selected.
+-    pub fn native_split_depth_stencil_enabled(&self)->bool {self.shared.core.native_split_ds.is_some()}
++    pub fn native_split_depth_stencil_enabled(&self) -> bool {
++        self.shared.core.native_split_ds.is_some()
++    }
+     /// Actual calls to the selected driver-private native split render command.
+-    pub fn native_split_depth_stencil_begins(&self)->u64 {self.shared.core.native_split_begins.load(std::sync::atomic::Ordering::Relaxed)}
++    pub fn native_split_depth_stencil_begins(&self) -> u64 {
++        self.shared
++            .core
++            .native_split_begins
++            .load(std::sync::atomic::Ordering::Relaxed)
++    }
+ 
++    /// No Metal counterpart: the Vulkan handles, for the consumer's swapchain and presents. The
++    /// runtime keeps owning them; the consumer destroys none of them, and destroys whatever it
++    /// makes with them before the device is torn down.
+     pub fn raw(&self) -> RawDevice<'_> {
+         let core = &self.shared.core;
+         RawDevice {
+@@ -1294,12 +1323,18 @@ impl Device {
+         }
+         let (send, receive) = mpsc::sync_channel(1);
+         core.reaper.give(Job::PublishCache(send));
+-        receive.recv_timeout(Duration::from_secs(15)).unwrap_or(false)
++        receive
++            .recv_timeout(Duration::from_secs(15))
++            .unwrap_or(false)
+     }
+ 
+     /// File name expected in a compatible external pipeline cache directory.
+     pub fn pipeline_cache_blob_name(&self) -> Option<String> {
+-        self.shared.core.caches.header().map(|header| cache::blob_name(&header))
++        self.shared
++            .core
++            .caches
++            .header()
++            .map(|header| cache::blob_name(&header))
+     }
+ 
+     /// Merge a cache file with a matching driver header while no pipeline creation holds the cache.
+@@ -2162,7 +2197,8 @@ mod worker_start_tests {
+         let counters = Counters::new();
+         let thread = start_with_setup("worker-start-test", &counters, Some(setup), move || {
+             assert_eq!(body_calls.fetch_add(1, Ordering::SeqCst), 1);
+-        }).unwrap();
++        })
++        .unwrap();
+         assert!(calls.load(Ordering::SeqCst) >= 1);
+         thread.join().unwrap();
+         assert_eq!(calls.load(Ordering::SeqCst), 2);
+@@ -2175,7 +2211,10 @@ mod worker_start_tests {
+         let counters = Counters::new();
+         start("default-start-test", &counters, move || {
+             body_calls.fetch_add(1, Ordering::SeqCst);
+-        }).unwrap().join().unwrap();
++        })
++        .unwrap()
++        .join()
++        .unwrap();
+         assert_eq!(calls.load(Ordering::SeqCst), 1);
+     }
+ }
+diff --git a/crates/metal2vulkan-runtime/src/encoder.rs b/crates/metal2vulkan-runtime/src/encoder.rs
+index 87afab118da5c75ff3110fa705c06d8d714c1af9..8a3801a5ac61a6bf1617e344c7942fea03341d84 100644
+--- a/crates/metal2vulkan-runtime/src/encoder.rs
++++ b/crates/metal2vulkan-runtime/src/encoder.rs
+@@ -921,7 +921,8 @@ impl ComputeCommandEncoder {
+             Some((_, declared, ..)) => *declared = merge(*declared, access),
+             None => {
+                 self.copied += over::copied(texture.as_deref());
+-                self.declared.push((id, access, texture, span, import, place));
++                self.declared
++                    .push((id, access, texture, span, import, place));
+             }
+         }
+         Ok(())
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index 902d7a0b44d656f560d14527a2be8d456acae1ea..257e62daf0145034f7c4604047a1cf5e1dd3f1d8 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -1657,7 +1657,13 @@ impl State {
+             .sum()
+     }
+ 
+-    fn maybe_rearm_reserve(&mut self, class: MemoryClass, len: u64, trim_reserves: bool, low_water: u64) {
++    fn maybe_rearm_reserve(
++        &mut self,
++        class: MemoryClass,
++        len: u64,
++        trim_reserves: bool,
++        low_water: u64,
++    ) {
+         let index = class.index();
+         if trim_reserves
+             && self.reserve_suppressed[index]
+@@ -1671,8 +1677,7 @@ impl State {
+     fn reserve_unit(&self, class: MemoryClass) -> Option<(u64, vk::DeviceMemory)> {
+         self.allocations[class.index()]
+             .iter()
+-            .filter(|a| a.live == 0 && !a.retiring && a.unit())
+-            .next_back()
++            .rfind(|a| a.live == 0 && !a.retiring && a.unit())
+             .map(|a| (a.idle_since, a.memory))
+     }
+ 
+@@ -1932,7 +1937,9 @@ pub(crate) fn run(core: Arc<Core>) {
+             if since != 0 {
+                 if now.saturating_sub(since) >= pool.policy.reserve_idle_ns {
+                     drop(state);
+-                    let trimmed = core.places.trim_empty(&core, pool.policy.reserve_idle_ns, now);
++                    let trimmed = core
++                        .places
++                        .trim_empty(&core, pool.policy.reserve_idle_ns, now);
+                     state = pool.lock();
+                     if trimmed > 0 {
+                         continue;
+@@ -2357,8 +2364,7 @@ pub(crate) unsafe fn import(
+     // SAFETY: the caller's.
+     let memory = match unsafe {
+         allocate_bucketed(device, &core.counters, core.max_allocations, info, None, 1)
+-    }
+-    {
++    } {
+         Ok(memory) => memory,
+         Err(error) => {
+             // SAFETY: `buffer` is unused.
+@@ -3090,10 +3096,10 @@ impl Core {
+ #[cfg(test)]
+ mod m6_wired_memory_tests {
+     use super::*;
+-    use ash::vk::Handle;
+     use crate::device::{
+         lazy_staging_allowed_value, parse_env_u64_default, trim_reserves_allowed_value,
+     };
++    use ash::vk::Handle;
+     use std::ffi::OsStr;
+ 
+     fn fake_alloc(
+diff --git a/crates/metal2vulkan-runtime/src/obs3.rs b/crates/metal2vulkan-runtime/src/obs3.rs
+index 56a496f565feaf3a6eb6e2bad6806adee24759db..ef8335c03dc7261f1ff405c1e6b44ce45543c42e 100644
+--- a/crates/metal2vulkan-runtime/src/obs3.rs
++++ b/crates/metal2vulkan-runtime/src/obs3.rs
+@@ -349,8 +349,7 @@ pub(crate) fn classify_im_subcause(
+     block_len: u64,
+     height: u32,
+     bytes_per_row: u64,
+-    layout_size: u64,
+-    req_size: u64,
++    (layout_size, req_size): (u64, u64),
+ ) -> ImageMemorySubCause {
+     if requires_dedicated {
+         return ImageMemorySubCause::Dedicated;
+@@ -362,8 +361,15 @@ pub(crate) fn classify_im_subcause(
+     let height4_size = ((u64::from(height) + 3) & !3).saturating_mul(bytes_per_row);
+     let req_overflows = at.checked_add(req_size).is_none_or(|end| end > block_len);
+     let rows_fit = at.checked_add(rows).is_some_and(|end| end <= block_len);
+-    let layout_overflows = at.checked_add(layout_size).is_none_or(|end| end > block_len);
+-    if req_overflows && rows_fit && (height % 4 != 0) && layout_size >= height4_size && layout_overflows {
++    let layout_overflows = at
++        .checked_add(layout_size)
++        .is_none_or(|end| end > block_len);
++    if req_overflows
++        && rows_fit
++        && (height % 4 != 0)
++        && layout_size >= height4_size
++        && layout_overflows
++    {
+         return ImageMemorySubCause::RangeHeight4Pad;
+     }
+     if !layout_overflows && req_overflows {
+@@ -491,7 +497,9 @@ impl Default for ImCounters {
+             submit_hist: Default::default(),
+             max_single_submit: AtomicU64::new(0),
+             top_keys: Mutex::new(Vec::new()),
+-            top_slots: (0..IM_TRACK_CAP).map(|_| ImTopSlotCounters::default()).collect(),
++            top_slots: (0..IM_TRACK_CAP)
++                .map(|_| ImTopSlotCounters::default())
++                .collect(),
+         }
+     }
+ }
+@@ -523,7 +531,7 @@ impl ImCounters {
+             req_size: info.req_size,
+             alignment: info.alignment,
+             vk_format_raw: info.vk_format.as_raw(),
+-            usage_bits: (u32::from(info.usage.contains(TextureUsage::SHADER_READ)) << 0)
++            usage_bits: u32::from(info.usage.contains(TextureUsage::SHADER_READ))
+                 | (u32::from(info.usage.contains(TextureUsage::SHADER_WRITE)) << 1)
+                 | (u32::from(info.usage.contains(TextureUsage::RENDER_TARGET)) << 2)
+                 | (u32::from(info.usage.contains(TextureUsage::PIXEL_FORMAT_VIEW)) << 4),
+@@ -673,7 +681,6 @@ impl ImCounters {
+     }
+ }
+ 
+-
+ /// M4.6 `phase1-im-detail=1` diagnostic tuple for `IC3 > 256 KiB` shadow copies across all
+ /// `OverCause` variants (`Pitch`, `RenderReach`, `Alignment`, `ImageMemory`).
+ #[derive(Clone, Copy)]
+@@ -774,7 +781,7 @@ impl Ic3DetailTable {
+             layout_size: info.layout_size,
+             req_size: info.req_size,
+             vk_format_raw: info.vk_format.as_raw(),
+-            usage_bits: (u32::from(info.usage.contains(TextureUsage::SHADER_READ)) << 0)
++            usage_bits: u32::from(info.usage.contains(TextureUsage::SHADER_READ))
+                 | (u32::from(info.usage.contains(TextureUsage::SHADER_WRITE)) << 1)
+                 | (u32::from(info.usage.contains(TextureUsage::RENDER_TARGET)) << 2)
+                 | (u32::from(info.usage.contains(TextureUsage::PIXEL_FORMAT_VIEW)) << 4),
+@@ -850,7 +857,11 @@ impl Ic3DetailTable {
+                 small,
+             ]);
+         }
+-        rows.sort_by(|a, b| (b[14] + b[16]).cmp(&(a[14] + a[16])).then_with(|| b[12].cmp(&a[12])));
++        rows.sort_by(|a, b| {
++            (b[14] + b[16])
++                .cmp(&(a[14] + a[16]))
++                .then_with(|| b[12].cmp(&a[12]))
++        });
+         rows
+     }
+ }
+@@ -964,32 +975,40 @@ mod tests {
+     fn inv_im_classify_all_five_subcauses() {
+         // 0: Dedicated
+         assert_eq!(
+-            classify_im_subcause(true, true, 0, 65536, 100, 256, 25600, 25600),
++            classify_im_subcause(true, true, 0, 65536, 100, 256, (25600, 25600)),
+             ImageMemorySubCause::Dedicated
+         );
+         // 1: MemoryTypeBits
+         assert_eq!(
+-            classify_im_subcause(false, false, 0, 65536, 100, 256, 25600, 25600),
++            classify_im_subcause(false, false, 0, 65536, 100, 256, (25600, 25600)),
+             ImageMemorySubCause::MemoryTypeBits
+         );
+         // 2: RangeHeight4Pad (e.g. 656x979 BGRA8 Control Center IOSurface, stride 2624, 979*2624=2568896, page-aligned 2572288, align(979,4)=980 -> 980*2624=2571520, wait 977 -> 980*2624=2571520 > 2568192)
+         // Use 656x977 BGRA8 stride 2624: rows=977*2624=2563648, 4K-aligned block_len=2564096, height4=980*2624=2571520 > 2564096!
+         assert_eq!(
+-            classify_im_subcause(false, true, 0, 2_564_096, 977, 2624, 980 * 2624, 980 * 2624),
++            classify_im_subcause(
++                false,
++                true,
++                0,
++                2_564_096,
++                977,
++                2624,
++                (980 * 2624, 980 * 2624)
++            ),
+             ImageMemorySubCause::RangeHeight4Pad
+         );
+         // 3: RangeAlignTail (layout fits in block_len, align64(total_size, align) pushes req_size past block_len)
+         assert_eq!(
+-            classify_im_subcause(false, true, 0, 4096, 16, 256, 4096, 4160),
++            classify_im_subcause(false, true, 0, 4096, 16, 256, (4096, 4160)),
+             ImageMemorySubCause::RangeAlignTail
+         );
+         // 4: RangeOffsetOrShort (at > 0 pushes rows past block_len, or u64 overflow)
+         assert_eq!(
+-            classify_im_subcause(false, true, 2048, 4096, 16, 256, 4096, 4096),
++            classify_im_subcause(false, true, 2048, 4096, 16, 256, (4096, 4096)),
+             ImageMemorySubCause::RangeOffsetOrShort
+         );
+         assert_eq!(
+-            classify_im_subcause(false, true, u64::MAX - 16, u64::MAX, 16, 256, 4096, 4096),
++            classify_im_subcause(false, true, u64::MAX - 16, u64::MAX, 16, 256, (4096, 4096)),
+             ImageMemorySubCause::RangeOffsetOrShort
+         );
+     }
+@@ -1037,7 +1056,15 @@ mod tests {
+     fn inv_im_height4_rounded_layout_and_true_top16_sort() {
+         // Rounded layout_size slightly larger than exact height4_size still classifies as RangeHeight4Pad.
+         assert_eq!(
+-            classify_im_subcause(false, true, 0, 2_564_096, 977, 2624, 980 * 2624 + 64, 980 * 2624 + 64),
++            classify_im_subcause(
++                false,
++                true,
++                0,
++                2_564_096,
++                977,
++                2624,
++                (980 * 2624 + 64, 980 * 2624 + 64)
++            ),
+             ImageMemorySubCause::RangeHeight4Pad
+         );
+         // Register 20 early small entries, then 2 late heavy entries; top16() must return the 2 heavy entries first!
+diff --git a/crates/metal2vulkan-runtime/src/over.rs b/crates/metal2vulkan-runtime/src/over.rs
+index 5b2dfced2fe02f7d783646df22efbb0ab5d677d3..4e4712185eacbfe11f96d93b9ac9adf4e6b577e7 100644
+--- a/crates/metal2vulkan-runtime/src/over.rs
++++ b/crates/metal2vulkan-runtime/src/over.rs
+@@ -362,8 +362,13 @@ impl Overs {
+                             c.note_m47_over_seed_skip(copy.bytes);
+                         }
+                     } else {
+-                        self.pending_seed_uploads
+-                            .push((id, copy.image, Arc::clone(st), cur_tag, gpu_gen));
++                        self.pending_seed_uploads.push((
++                            id,
++                            copy.image,
++                            Arc::clone(st),
++                            cur_tag,
++                            gpu_gen,
++                        ));
+                     }
+                 }
+             }
+@@ -431,7 +436,8 @@ impl Overs {
+                                         st.invalidate();
+                                     }
+                                     let other_id = used.texture;
+-                                    self.pending_seed_uploads.retain(|(tid, ..)| *tid != other_id);
++                                    self.pending_seed_uploads
++                                        .retain(|(tid, ..)| *tid != other_id);
+                                 }
+                             }
+                         }
+@@ -524,8 +530,22 @@ pub(crate) unsafe fn record(
+ ) -> (bool, u64) {
+     // SAFETY: the caller's contract.
+     let im_upload = unsafe {
+-        let _ = record_side(device, command, &copies.back, false, Metric::OtherBarriers, counters);
+-        record_side(device, command, &copies.into, true, Metric::OtherBarriers, counters)
++        let _ = record_side(
++            device,
++            command,
++            &copies.back,
++            false,
++            Metric::OtherBarriers,
++            counters,
++        );
++        record_side(
++            device,
++            command,
++            &copies.into,
++            true,
++            Metric::OtherBarriers,
++            counters,
++        )
+     };
+     (copies.back.iter().any(|copy| copy.shared), im_upload)
+ }
+diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
+index 61de20ff9153a31a5e8d64c0669e716ecb0a416b..c3aea018b64ed932d712777f5b82e22c85412304 100644
+--- a/crates/metal2vulkan-runtime/src/pass.rs
++++ b/crates/metal2vulkan-runtime/src/pass.rs
+@@ -605,13 +605,14 @@ impl Target {
+         store_override: Option<StoreAction>,
+     ) -> crate::counters::FusionAttachment {
+         let d = self.texture.descriptor();
+-        let pf_info = crate::pixel_format_info::pixel_format_info(u64::from(d.pixel_format.as_raw()));
++        let pf_info =
++            crate::pixel_format_info::pixel_format_info(u64::from(d.pixel_format.as_raw()));
+         let bpp = if (pf_info.flags & 0x400) == 0 && pf_info.words[0] > 0 {
+-            u64::from(pf_info.words[0])
++            pf_info.words[0]
+         } else if pf_info.words[0] > 0 {
+-            let bw = u64::from(pf_info.words[1].max(1));
+-            let bh = u64::from(pf_info.words[2].max(1));
+-            (u64::from(pf_info.words[0]) / (bw * bh)).max(1)
++            let bw = pf_info.words[1].max(1);
++            let bh = pf_info.words[2].max(1);
++            (pf_info.words[0] / (bw * bh)).max(1)
+         } else {
+             4
+         };
+@@ -698,7 +699,10 @@ pub(crate) struct Pass {
+     /// Whether any attachment resolves: a pass that resolves nothing walks no resolve as its
+     /// encoder begins and ends ([`Pass::resolves`]).
+     pub(crate) resolving: bool,
+-    pub(crate) native_split: Option<(crate::device::BeginNativeSplitDS,Arc<std::sync::atomic::AtomicU64>)>,
++    pub(crate) native_split: Option<(
++        crate::device::BeginNativeSplitDS,
++        Arc<std::sync::atomic::AtomicU64>,
++    )>,
+ }
+ 
+ #[cfg(test)]
+@@ -730,7 +734,11 @@ impl Pass {
+     pub(crate) fn targets(&self) -> impl Iterator<Item = &Target> {
+         #[cfg(test)]
+         TARGET_WALKS.with(|walks| walks.set(walks.get() + 1));
+-        let stencil = self.stencil.as_ref().filter(|s| self.depth.as_ref().is_none_or(|d|d.attachment.image!=s.attachment.image));
++        let stencil = self.stencil.as_ref().filter(|s| {
++            self.depth
++                .as_ref()
++                .is_none_or(|d| d.attachment.image != s.attachment.image)
++        });
+         (self.colors.iter().flatten())
+             .chain(&self.depth)
+             .chain(stencil)
+@@ -804,7 +812,15 @@ impl Pass {
+         // resolve is a view of one level and the pass's layers of its image, at most the device's
+         // `maxFramebufferLayers` (`Pass::check`), and a depth and a stencil attachment both set are
+         // one view.
+-        unsafe {match &self.native_split {Some((begin,count))=>{count.fetch_add(1,std::sync::atomic::Ordering::Relaxed);begin(command,&info)},None=>device.cmd_begin_rendering(command,&info)}};
++        unsafe {
++            match &self.native_split {
++                Some((begin, count)) => {
++                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    begin(command, &info)
++                }
++                None => device.cmd_begin_rendering(command, &info),
++            }
++        };
+     }
+ 
+     pub(crate) unsafe fn begin_timed(
+@@ -1038,10 +1054,11 @@ impl Pass {
+                 && depth.attachment.format == stencil.attachment.format
+                 && depth.attachment.level == stencil.attachment.level
+                 && depth.attachment.layer == stencil.attachment.layer
+-                && depth.attachment.layers == stencil.attachment.layers {
++                && depth.attachment.layers == stencil.attachment.layers
++            {
+                 // Both targets retain the combined image. Bind one combined-format
+                 // attachment view for both aspects (VkRenderingInfo 06085).
+-                stencil.attachment.view=depth.attachment.view;
++                stencil.attachment.view = depth.attachment.view;
+             }
+             if depth.attachment.view != stencil.attachment.view && core.native_split_ds.is_none() {
+                 return Err(gap(RenderPassKind::DepthStencilViews));
+@@ -1131,20 +1148,33 @@ impl Pass {
+             pass.area[axis] = area;
+             pass.reach[axis] = area.next_multiple_of(REACH).min(level[axis]);
+         }
+-        if let (Some(depth),Some(stencil))=(&pass.depth,&pass.stencil) {
+-            if depth.attachment.view!=stencil.attachment.view {
+-                let Some((check,begin))=core.native_split_ds else{return Err(gap(RenderPassKind::DepthStencilViews))};
+-                let di=depth.info(false);let si=stencil.info(false);
+-                let info=vk::RenderingInfo::default().layer_count(pass.layers)
+-                    .render_area(vk::Rect2D{offset:vk::Offset2D{x:0,y:0},extent:vk::Extent2D{width:pass.reach[0],height:pass.reach[1]}})
+-                    .depth_attachment(&di).stencil_attachment(&si);
++        if let (Some(depth), Some(stencil)) = (&pass.depth, &pass.stencil) {
++            if depth.attachment.view != stencil.attachment.view {
++                let Some((check, begin)) = core.native_split_ds else {
++                    return Err(gap(RenderPassKind::DepthStencilViews));
++                };
++                let di = depth.info(false);
++                let si = stencil.info(false);
++                let info = vk::RenderingInfo::default()
++                    .layer_count(pass.layers)
++                    .render_area(vk::Rect2D {
++                        offset: vk::Offset2D { x: 0, y: 0 },
++                        extent: vk::Extent2D {
++                            width: pass.reach[0],
++                            height: pass.reach[1],
++                        },
++                    })
++                    .depth_attachment(&di)
++                    .stencil_attachment(&si);
+                 // SAFETY: query records no work; both source views and the device live here.
+-                if pass.resolving || unsafe {check(core.device.handle(),&info)}!=1 {return Err(gap(RenderPassKind::DepthStencilViews));}
+-                pass.native_split=Some((begin,core.native_split_begins.clone()));
++                if pass.resolving || unsafe { check(core.device.handle(), &info) } != 1 {
++                    return Err(gap(RenderPassKind::DepthStencilViews));
++                }
++                pass.native_split = Some((begin, core.native_split_begins.clone()));
+                 // Existing bridge pipelines normalize the physical DS render signature.
+                 // Actual images, views, aspects and barrier ranges keep their identities.
+-                pass.depth.as_mut().unwrap().attachment.format=vk::Format::D32_SFLOAT_S8_UINT;
+-                pass.stencil.as_mut().unwrap().attachment.format=vk::Format::D32_SFLOAT_S8_UINT;
++                pass.depth.as_mut().unwrap().attachment.format = vk::Format::D32_SFLOAT_S8_UINT;
++                pass.stencil.as_mut().unwrap().attachment.format = vk::Format::D32_SFLOAT_S8_UINT;
+             }
+         }
+         Ok(pass)
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 6167f8ae5d8ea6fe027ef0de4094ff392ec1aa8d..5b6165c912a7a0ce24184c9bed54b5dab226d194 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -1288,7 +1288,9 @@ impl RenderCompiled {
+                 core.feedback_loop_dynamic.is_some(),
+             ) | if core.depth_feedback && core.feedback_loop_dynamic.is_none() {
+                 vk::PipelineCreateFlags::DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_EXT
+-            } else { vk::PipelineCreateFlags::empty() },
++            } else {
++                vk::PipelineCreateFlags::empty()
++            },
+             primary: Main::default(),
+             named: named.map(|list| (list, Main::default())),
+             later: Mutex::new(Vec::new()),
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 940025e94f2e466d90e731cf934bb30c90e9084f..7a55554d5c307f3e226f0758513e510b356c6690 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -427,7 +427,8 @@ pub(crate) struct RecordedDynamicState {
+     pub(crate) depth_write: Option<bool>,
+     pub(crate) depth_compare: Option<vk::CompareOp>,
+     pub(crate) stencil_test: Option<bool>,
+-    pub(crate) stencil_ops: [Option<(vk::StencilOp, vk::StencilOp, vk::StencilOp, vk::CompareOp)>; 2],
++    pub(crate) stencil_ops:
++        [Option<(vk::StencilOp, vk::StencilOp, vk::StencilOp, vk::CompareOp)>; 2],
+     pub(crate) stencil_compare_mask: [Option<u32>; 2],
+     pub(crate) stencil_write_mask: [Option<u32>; 2],
+     pub(crate) stencil_ref: [Option<u32>; 2],
+@@ -642,12 +643,16 @@ pub(crate) fn finish_deferred_rendering(building: &mut Building, deferred: Defer
+                 );
+             }
+         }
+-        building.count(Metric::Barriers);
++        building.count(Metric::PassHomeBarriers);
+     }
+     if prof_on {
+         let elapsed = crate::cpu_prof::now_ns().saturating_sub(prof_t0);
+         let inner = building.cpu_prof.total_tu_ns().saturating_sub(prof_inner0);
+-        crate::cpu_prof::CpuProfAcc::add_exclusive(&mut building.cpu_prof.m2v_pass_end_ns, elapsed, inner);
++        crate::cpu_prof::CpuProfAcc::add_exclusive(
++            &mut building.cpu_prof.m2v_pass_end_ns,
++            elapsed,
++            inner,
++        );
+     }
+     core.counters.note_pf_deferred_flush();
+ }
+@@ -798,7 +803,9 @@ fn fe_dedup_allowed_value(val: Option<&std::ffi::OsStr>) -> bool {
+ 
+ fn fe_dedup_enabled() -> bool {
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    *ENABLED.get_or_init(|| fe_dedup_allowed_value(std::env::var_os("METAL2VULKAN_FE_DEDUP").as_deref()))
++    *ENABLED.get_or_init(|| {
++        fe_dedup_allowed_value(std::env::var_os("METAL2VULKAN_FE_DEDUP").as_deref())
++    })
+ }
+ 
+ const VIEWPORT: u32 = 1;
+@@ -1539,7 +1546,11 @@ fn begin(
+     if prof_on {
+         let elapsed = crate::cpu_prof::now_ns().saturating_sub(prof_t0);
+         let inner = building.cpu_prof.total_tu_ns().saturating_sub(prof_inner0);
+-        crate::cpu_prof::CpuProfAcc::add_exclusive(&mut building.cpu_prof.m2v_pass_begin_ns, elapsed, inner);
++        crate::cpu_prof::CpuProfAcc::add_exclusive(
++            &mut building.cpu_prof.m2v_pass_begin_ns,
++            elapsed,
++            inner,
++        );
+     }
+     result
+ }
+@@ -1580,21 +1591,14 @@ fn begin_inner(
+         }
+         // For combined depth/stencil targets (`Pass::targets()` yields depth only when both exist),
+         // require both aspects to be overwritten before skipping the shadow upload.
+-        let is_depth = pass
+-            .depth
+-            .as_ref()
+-            .is_some_and(|d| std::ptr::eq(d, t));
+-        let is_stencil = pass
+-            .stencil
+-            .as_ref()
+-            .is_some_and(|s| std::ptr::eq(s, t));
++        let is_depth = pass.depth.as_ref().is_some_and(|d| std::ptr::eq(d, t));
++        let is_stencil = pass.stencil.as_ref().is_some_and(|s| std::ptr::eq(s, t));
+         if is_depth {
+             let has_stencil_aspect = t.attachment.aspects.contains(vk::ImageAspectFlags::STENCIL);
+             if has_stencil_aspect {
+-                return pass
+-                    .stencil
+-                    .as_ref()
+-                    .is_some_and(|s| matches!(s.metal_load, LoadAction::Clear | LoadAction::DontCare));
++                return pass.stencil.as_ref().is_some_and(|s| {
++                    matches!(s.metal_load, LoadAction::Clear | LoadAction::DontCare)
++                });
+             }
+         } else if is_stencil {
+             let has_depth_aspect = t.attachment.aspects.contains(vk::ImageAspectFlags::DEPTH);
+@@ -1641,7 +1645,11 @@ fn begin_inner(
+             }
+             (
+                 Reached::Texture(TextureObject::object(&t.texture)),
+-                if skip_rb { Access::Read } else { Access::ReadWrite },
++                if skip_rb {
++                    Access::Read
++                } else {
++                    Access::ReadWrite
++                },
+             )
+         }))
+         .chain(resolves().map(|r| {
+@@ -1679,10 +1687,7 @@ fn begin_inner(
+             can_fuse_pass_specs(pf_enabled, &prev_spec, &next_spec, &cond)
+         };
+         if can_fuse {
+-            let deferred = building
+-                .deferred_rendering
+-                .take()
+-                .expect("checked is_some");
++            let deferred = building.deferred_rendering.take().expect("checked is_some");
+             for t in pass.targets() {
+                 building.keep_texture(&t.texture);
+                 building.wrote_texture_managed(&t.texture);
+@@ -1703,11 +1708,13 @@ fn begin_inner(
+                 };
+                 building.record_manifest_texture(TextureObject::object(&t.texture), access);
+             }
+-            let saved_barriers = if pass.targets().any(|t| t.moves()) { 2 } else { 1 };
+-            core.counters.note_pf_fused_pair(
+-                deferred.fused_encoders.saturating_add(1),
+-                saved_barriers,
+-            );
++            let saved_barriers = if pass.targets().any(|t| t.moves()) {
++                2
++            } else {
++                1
++            };
++            core.counters
++                .note_pf_fused_pair(deferred.fused_encoders.saturating_add(1), saved_barriers);
+             let command = deferred.command;
+             return Ok(BeganRender {
+                 pass,
+@@ -2225,7 +2232,10 @@ impl RenderCommandEncoder {
+     /// the device's `maxViewportDimensions` and `viewportBoundsRange`.
+     pub fn set_viewport(&mut self, viewport: Viewport) -> Result<(), Error> {
+         let v = self.checked(viewport)?;
+-        if fe_dedup_enabled() && self.viewport_count == 1 && Self::viewport_bits_eq(self.viewports[0], v) {
++        if fe_dedup_enabled()
++            && self.viewport_count == 1
++            && Self::viewport_bits_eq(self.viewports[0], v)
++        {
+             return Ok(());
+         }
+         self.viewports[0] = v;
+@@ -2750,7 +2760,14 @@ impl RenderCommandEncoder {
+             // texture until it retires; every attachment is already in its current `t.layout`
+             // (including any draw-#0 feedback layout transition).
+             if let Some(building) = self.building.as_mut() {
+-                unsafe { self.pass.begin_timed(&self.core.device, self.command, false, &mut building.cpu_prof) };
++                unsafe {
++                    self.pass.begin_timed(
++                        &self.core.device,
++                        self.command,
++                        false,
++                        &mut building.cpu_prof,
++                    )
++                };
+             } else {
+                 unsafe { self.pass.begin(&self.core.device, self.command, false) };
+             }
+@@ -2767,8 +2784,12 @@ impl RenderCommandEncoder {
+     /// active render target falls back to a full `ordered()` render-pass barrier.
+     fn can_order_in_pass(&self, cross_pixel_reads: bool) -> bool {
+         self.core.fb_inpass
+-            && !self.pass.depth.iter().chain(&self.pass.stencil).any(|t|
+-                self.moved.iter().any(|m| m.hazard == t.texture.hazard_id()))
++            && !self
++                .pass
++                .depth
++                .iter()
++                .chain(&self.pass.stencil)
++                .any(|t| self.moved.iter().any(|m| m.hazard == t.texture.hazard_id()))
+             && !self.wrote
+             && !self.moved.is_empty()
+             && self.rendering_open
+@@ -2803,7 +2824,9 @@ impl RenderCommandEncoder {
+                     | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+             )];
+         let dep = vk::DependencyInfo::default()
+-            .dependency_flags(vk::DependencyFlags::BY_REGION | vk::DependencyFlags::FEEDBACK_LOOP_EXT)
++            .dependency_flags(
++                vk::DependencyFlags::BY_REGION | vk::DependencyFlags::FEEDBACK_LOOP_EXT,
++            )
+             .memory_barriers(&memory);
+         // SAFETY: `self.command` is inside open dynamic rendering with
+         // `VK_KHR_dynamic_rendering_local_read` enabled; all stages are framebuffer-space with
+@@ -2824,7 +2847,7 @@ impl RenderCommandEncoder {
+                     self.core.device.cmd_pipeline_barrier2(self.command, &dep);
+                 }
+             }
+-            building.count(Metric::Barriers);
++            building.count(Metric::OtherBarriers);
+         } else {
+             unsafe {
+                 self.core.device.cmd_pipeline_barrier2(self.command, &dep);
+@@ -2860,7 +2883,14 @@ impl RenderCommandEncoder {
+                 images.push(layout_barrier(image, range, home, looped));
+             }
+         }
+-        for t in self.pass.colors.iter_mut().flatten().chain(self.pass.depth.iter_mut()).chain(self.pass.stencil.iter_mut()) {
++        for t in self
++            .pass
++            .colors
++            .iter_mut()
++            .flatten()
++            .chain(self.pass.depth.iter_mut())
++            .chain(self.pass.stencil.iter_mut())
++        {
+             if (moves.iter()).any(|m| m.moved.hazard == t.texture.hazard_id()) {
+                 t.layout = looped;
+             }
+@@ -3012,9 +3042,14 @@ impl RenderCommandEncoder {
+             }
+             let regions: Vec<vk::ImageCopy> = (copied.iter())
+                 .flat_map(|area| {
+-                    [vk::ImageAspectFlags::COLOR, vk::ImageAspectFlags::DEPTH, vk::ImageAspectFlags::STENCIL]
+-                        .into_iter().filter(move |&aspect| s.aspects.contains(aspect))
+-                        .map(move |aspect| region(area, aspect))
++                    [
++                        vk::ImageAspectFlags::COLOR,
++                        vk::ImageAspectFlags::DEPTH,
++                        vk::ImageAspectFlags::STENCIL,
++                    ]
++                    .into_iter()
++                    .filter(move |&aspect| s.aspects.contains(aspect))
++                    .map(move |aspect| region(area, aspect))
+                 })
+                 .collect();
+             count += copied.len() as u64;
+@@ -3169,7 +3204,9 @@ impl RenderCommandEncoder {
+             Some((_, each, ..)) => *each = merge(*each, access),
+             None => {
+                 declared.copied += over::copied(texture.as_deref());
+-                declared.each.push((id, access, texture, span, import, place));
++                declared
++                    .each
++                    .push((id, access, texture, span, import, place));
+             }
+         }
+         self.changed();
+@@ -3509,7 +3546,11 @@ impl RenderCommandEncoder {
+             if let Some(b) = self.building.as_mut() {
+                 let elapsed = crate::cpu_prof::now_ns().saturating_sub(prof_t0);
+                 let inner = b.cpu_prof.total_draw_inner_ns().saturating_sub(prof_inner0);
+-                crate::cpu_prof::CpuProfAcc::add_exclusive(&mut b.cpu_prof.m2v_state_desc_ns, elapsed, inner);
++                crate::cpu_prof::CpuProfAcc::add_exclusive(
++                    &mut b.cpu_prof.m2v_state_desc_ns,
++                    elapsed,
++                    inner,
++                );
+             }
+         }
+         res
+@@ -3637,7 +3678,9 @@ impl RenderCommandEncoder {
+                         let sp = tex.obs_span();
+                         self.pass.targets().any(|t| {
+                             t.texture.hazard_id() == hz
+-                                || sp.zip(t.texture.obs_span()).is_some_and(|(a, b)| a.meets(b))
++                                || sp
++                                    .zip(t.texture.obs_span())
++                                    .is_some_and(|(a, b)| a.meets(b))
+                         })
+                     })
+                 }) || draws.buffers.iter().any(|&(table, slot, _)| {
+@@ -3658,7 +3701,9 @@ impl RenderCommandEncoder {
+             true => Some(self.attachment_reads(draws)?),
+             false => None,
+         };
+-        let obs_reads_loop = reads.as_ref().is_some_and(|r| r.reads || !r.moves.is_empty());
++        let obs_reads_loop = reads
++            .as_ref()
++            .is_some_and(|r| r.reads || !r.moves.is_empty());
+         let obs_reads_shadow = reads.as_ref().is_some_and(|r| !r.shadow_reads.is_empty());
+         if !self.facts.held {
+             // A buffer argument bound to nothing reads the nil buffer (`Ring::nil`), and a checked
+@@ -3798,18 +3843,17 @@ impl RenderCommandEncoder {
+             && (commands
+                 || (self.pipeline.as_ref())
+                     .is_some_and(|state| state.inner.compiled.draws.reads_unbound));
+-        let desired_feedback = if obs_reads_loop
+-            || !self.moved.is_empty()
+-            || commands
+-            || reads_unbound
+-            || unslotted
+-        {
+-            vk::ImageAspectFlags::COLOR | if self.core.depth_feedback {
+-                vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+-            } else { vk::ImageAspectFlags::empty() }
+-        } else {
+-            vk::ImageAspectFlags::empty()
+-        };
++        let desired_feedback =
++            if obs_reads_loop || !self.moved.is_empty() || commands || reads_unbound || unslotted {
++                vk::ImageAspectFlags::COLOR
++                    | if self.core.depth_feedback {
++                        vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
++                    } else {
++                        vk::ImageAspectFlags::empty()
++                    }
++            } else {
++                vk::ImageAspectFlags::empty()
++            };
+         let building = (self.building.as_mut())
+             .expect("an encoder holds its command buffer's recording until it ends");
+         if unslotted {
+@@ -3917,7 +3961,11 @@ impl RenderCommandEncoder {
+             .and_then(|_| building.feedback_loop_needed(desired_feedback));
+         self.ensure_rendering_open();
+         let prof_on = self.building.as_ref().is_some_and(|b| b.cpu_prof.enabled);
+-        let bind_t0 = if prof_on { crate::cpu_prof::now_ns() } else { 0 };
++        let bind_t0 = if prof_on {
++            crate::cpu_prof::now_ns()
++        } else {
++            0
++        };
+         let core = &*self.core;
+         let command = self.command;
+         // SAFETY: the command buffer is inside the pass's rendering, which the pipeline renders
+@@ -3949,7 +3997,8 @@ impl RenderCommandEncoder {
+                 }
+             }
+             set_calls += self.record_state(topology, restart, hidden);
+-            if let (Some(set_fb), Some(aspects)) = (self.core.feedback_loop_dynamic, emit_feedback) {
++            if let (Some(set_fb), Some(aspects)) = (self.core.feedback_loop_dynamic, emit_feedback)
++            {
+                 // SAFETY: `command` is recording with a pipeline declaring
+                 // `VK_DYNAMIC_STATE_ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT`; `aspects` is empty or COLOR.
+                 set_fb(command, aspects);
+@@ -3988,7 +4037,8 @@ impl RenderCommandEncoder {
+                 .cpu_prof
+                 .tu_bind_set_ns
+                 .saturating_add(now.saturating_sub(bind_t0));
+-            building.cpu_prof.vk_set_calls = building.cpu_prof.vk_set_calls.saturating_add(set_calls);
++            building.cpu_prof.vk_set_calls =
++                building.cpu_prof.vk_set_calls.saturating_add(set_calls);
+             now
+         } else {
+             0
+@@ -4193,14 +4243,36 @@ impl RenderCommandEncoder {
+             let unknown = commands || obs_indirect || unslotted;
+             let feedback = obs_reads_loop || obs_reads_shadow;
+             let plain = !feedback && !unknown;
+-            self.core.counters.feedback_draw([plain, obs_declared, obs_reads_loop, obs_reads_shadow, unknown]);
+-            self.obs_encoder_kinds |= if unknown { 4 } else if feedback { 2 } else { 1 };
++            self.core.counters.feedback_draw([
++                plain,
++                obs_declared,
++                obs_reads_loop,
++                obs_reads_shadow,
++                unknown,
++            ]);
++            self.obs_encoder_kinds |= if unknown {
++                4
++            } else if feedback {
++                2
++            } else {
++                1
++            };
+             self.obs_pass_draws = self.obs_pass_draws.saturating_add(1);
+-            if plain { self.obs_pass_flags |= 0x01; }
+-            if obs_reads_loop { self.obs_pass_flags |= 0x02; }
+-            if obs_reads_shadow { self.obs_pass_flags |= 0x04; }
+-            if unknown { self.obs_pass_flags |= 0x08; }
+-            if obs_declared { self.obs_pass_flags |= 0x10; }
++            if plain {
++                self.obs_pass_flags |= 0x01;
++            }
++            if obs_reads_loop {
++                self.obs_pass_flags |= 0x02;
++            }
++            if obs_reads_shadow {
++                self.obs_pass_flags |= 0x04;
++            }
++            if unknown {
++                self.obs_pass_flags |= 0x08;
++            }
++            if obs_declared {
++                self.obs_pass_flags |= 0x10;
++            }
+             let (dt, dw, _) = self.tests.depth();
+             if dt || dw {
+                 self.obs_used_depth_test_or_write = true;
+@@ -4563,7 +4635,11 @@ impl RenderCommandEncoder {
+             if let Some(b) = self.building.as_mut() {
+                 let elapsed = crate::cpu_prof::now_ns().saturating_sub(prof_t0);
+                 let inner = b.cpu_prof.total_tu_ns().saturating_sub(prof_inner0);
+-                crate::cpu_prof::CpuProfAcc::add_exclusive(&mut b.cpu_prof.m2v_barrier_plan_ns, elapsed, inner);
++                crate::cpu_prof::CpuProfAcc::add_exclusive(
++                    &mut b.cpu_prof.m2v_barrier_plan_ns,
++                    elapsed,
++                    inner,
++                );
+             }
+         }
+         res
+@@ -4751,11 +4827,9 @@ impl RenderCommandEncoder {
+                     .find(|s| s.hazard == hazard)
+                     .map_or_else(|| Held::default().holds(areas), |s| s.held.holds(areas))
+             };
+-            let ordered_ends = found.reads && self.owed && !self.can_order_in_pass(found.cross_pixel_reads);
+-            if !found.moves.is_empty()
+-                || ordered_ends
+-                || !found.shadow_reads.iter().all(held)
+-            {
++            let ordered_ends =
++                found.reads && self.owed && !self.can_order_in_pass(found.cross_pixel_reads);
++            if !found.moves.is_empty() || ordered_ends || !found.shadow_reads.iter().all(held) {
+                 return true;
+             }
+         }
+@@ -5126,7 +5200,10 @@ impl RenderCommandEncoder {
+         // texture until it retires; each attachment stays in the layout the pass renders it in,
+         // and what `record` recorded orders itself after the rendering and before the next by
+         // barriers of its own.
+-        unsafe { self.pass.begin_timed(&core.device, self.command, true, &mut building.cpu_prof) };
++        unsafe {
++            self.pass
++                .begin_timed(&core.device, self.command, true, &mut building.cpu_prof)
++        };
+         self.wrote = false;
+         recorded
+     }
+@@ -5243,7 +5320,11 @@ impl RenderCommandEncoder {
+                 if prof_on {
+                     let elapsed = crate::cpu_prof::now_ns().saturating_sub(prof_t0);
+                     let inner = building.cpu_prof.total_tu_ns().saturating_sub(prof_inner0);
+-                    crate::cpu_prof::CpuProfAcc::add_exclusive(&mut building.cpu_prof.m2v_pass_end_ns, elapsed, inner);
++                    crate::cpu_prof::CpuProfAcc::add_exclusive(
++                        &mut building.cpu_prof.m2v_pass_end_ns,
++                        elapsed,
++                        inner,
++                    );
+                 }
+                 self.command_buffer.close_encoder(building);
+                 return;
+@@ -5298,9 +5379,13 @@ impl RenderCommandEncoder {
+         // SAFETY: the command buffer is inside the pass's rendering, which nothing else records
+         // into while the encoder holds it, and keeps the query's pool until it retires.
+         if prof_on {
+-            unsafe { self.results.end(device, self.command); }
++            unsafe {
++                self.results.end(device, self.command);
++            }
+             let t0 = crate::cpu_prof::now_ns();
+-            unsafe { device.cmd_end_rendering(self.command); }
++            unsafe {
++                device.cmd_end_rendering(self.command);
++            }
+             building.cpu_prof.tu_end_rendering_ns = building
+                 .cpu_prof
+                 .tu_end_rendering_ns
+@@ -5357,7 +5442,11 @@ impl RenderCommandEncoder {
+         if prof_on {
+             let elapsed = crate::cpu_prof::now_ns().saturating_sub(prof_t0);
+             let inner = building.cpu_prof.total_tu_ns().saturating_sub(prof_inner0);
+-            crate::cpu_prof::CpuProfAcc::add_exclusive(&mut building.cpu_prof.m2v_pass_end_ns, elapsed, inner);
++            crate::cpu_prof::CpuProfAcc::add_exclusive(
++                &mut building.cpu_prof.m2v_pass_end_ns,
++                elapsed,
++                inner,
++            );
+         }
+         // A resolve into a resolve image copies its render area into the buffer's bytes, at the
+         // texture's pitch, after the barrier that moved the image home; the barrier that orders
+@@ -5809,7 +5898,10 @@ mod opt_fe_tests {
+             znear: 0.0,
+             zfar: 1.0,
+         };
+-        let b = Viewport { origin_x: -0.0, ..a };
++        let b = Viewport {
++            origin_x: -0.0,
++            ..a
++        };
+         let c = Viewport { width: 101.0, ..a };
+         assert!(RenderCommandEncoder::viewport_bits_eq(a, a));
+         assert!(!RenderCommandEncoder::viewport_bits_eq(a, b));
+@@ -5823,11 +5915,7 @@ mod opt_pf_tests {
+     use ash::vk::Handle as _;
+     use std::ffi::OsStr;
+ 
+-    fn sample_att(
+-        texture_id: u32,
+-        load: LoadAction,
+-        store: StoreAction,
+-    ) -> PfAttachmentSpec {
++    fn sample_att(texture_id: u32, load: LoadAction, store: StoreAction) -> PfAttachmentSpec {
+         PfAttachmentSpec {
+             texture_id,
+             image: vk::Image::from_raw(u64::from(texture_id) + 100),
+@@ -5866,9 +5954,17 @@ mod opt_pf_tests {
+     /// `can_fuse_pass_specs`, `EncoderInitialState`, and `Counters` execution accounting.
+     #[derive(Debug, PartialEq, Eq)]
+     enum VkOp {
+-        BeginRendering { load: LoadAction },
+-        Draw { encoder: u32, dirty: u32, drew_inherited: bool },
+-        InterruptBarrierResume { encoder: u32 },
++        BeginRendering {
++            load: LoadAction,
++        },
++        Draw {
++            encoder: u32,
++            dirty: u32,
++            drew_inherited: bool,
++        },
++        InterruptBarrierResume {
++            encoder: u32,
++        },
+         EndRendering,
+         Barrier,
+         NonRenderOp(&'static str),
+@@ -5915,27 +6011,26 @@ mod opt_pf_tests {
+             draws: u32,
+             interrupt_mid_pass: bool,
+         ) {
+-            let (fused, drew_before, chain_len) = if let Some((prev_spec, prev_drew, prev_chain)) =
+-                self.deferred
+-            {
+-                if can_fuse_pass_specs(self.enabled, &prev_spec, &spec, &begin_cond) {
+-                    self.deferred = None;
+-                    let chain = prev_chain + 1;
+-                    let saved_barriers = if spec.slots.iter().flatten().any(|a| a.layout != a.home)
+-                    {
+-                        2
++            let (fused, drew_before, chain_len) =
++                if let Some((prev_spec, prev_drew, prev_chain)) = self.deferred {
++                    if can_fuse_pass_specs(self.enabled, &prev_spec, &spec, &begin_cond) {
++                        self.deferred = None;
++                        let chain = prev_chain + 1;
++                        let saved_barriers =
++                            if spec.slots.iter().flatten().any(|a| a.layout != a.home) {
++                                2
++                            } else {
++                                1
++                            };
++                        self.counters.note_pf_fused_pair(chain, saved_barriers);
++                        (true, prev_drew, chain)
+                     } else {
+-                        1
+-                    };
+-                    self.counters.note_pf_fused_pair(chain, saved_barriers);
+-                    (true, prev_drew, chain)
++                        self.flush();
++                        (false, false, 1)
++                    }
+                 } else {
+-                    self.flush();
+                     (false, false, 1)
+-                }
+-            } else {
+-                (false, false, 1)
+-            };
++                };
+ 
+             let init = EncoderInitialState::for_area(spec.area);
+             assert_eq!(init.dirty, ALL);
+@@ -5963,7 +6058,9 @@ mod opt_pf_tests {
+                 if interrupt_mid_pass && d == 1 {
+                     self.ops.push(VkOp::EndRendering);
+                     self.ops.push(VkOp::InterruptBarrierResume { encoder: id });
+-                    self.ops.push(VkOp::BeginRendering { load: LoadAction::Load });
++                    self.ops.push(VkOp::BeginRendering {
++                        load: LoadAction::Load,
++                    });
+                 }
+                 self.ops.push(VkOp::Draw {
+                     encoder: id,
+@@ -6009,25 +6106,73 @@ mod opt_pf_tests {
+         let e3 = sample_pass(Some(sample_att(1, LoadAction::Load, StoreAction::Store)));
+ 
+         let mut sim = SimStream::new(true);
+-        sim.run_encoder(1, e1, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
+-        sim.run_encoder(2, e2, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
+-        sim.run_encoder(3, e3, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
++        sim.run_encoder(
++            1,
++            e1,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
++        sim.run_encoder(
++            2,
++            e2,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
++        sim.run_encoder(
++            3,
++            e3,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
+         sim.commit();
+ 
+-        let begins = sim.ops.iter().filter(|op| matches!(op, VkOp::BeginRendering { .. })).count();
+-        let ends = sim.ops.iter().filter(|op| matches!(op, VkOp::EndRendering)).count();
+-        let barriers = sim.ops.iter().filter(|op| matches!(op, VkOp::Barrier)).count();
++        let begins = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::BeginRendering { .. }))
++            .count();
++        let ends = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::EndRendering))
++            .count();
++        let barriers = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::Barrier))
++            .count();
+         assert_eq!(begins, 1);
+         assert_eq!(ends, 1);
+         // Only the opening away barrier and closing back barrier remain (4 intermediate barriers eliminated).
+         assert_eq!(barriers, 2);
+         // Verify dynamic state isolation (dirty == ALL on E2/E3) and drew inheritance (true on E2/E3).
+         assert_eq!(
+-            sim.ops.iter().filter(|op| matches!(op, VkOp::Draw { .. })).collect::<Vec<_>>(),
++            sim.ops
++                .iter()
++                .filter(|op| matches!(op, VkOp::Draw { .. }))
++                .collect::<Vec<_>>(),
+             vec![
+-                &VkOp::Draw { encoder: 1, dirty: ALL, drew_inherited: false },
+-                &VkOp::Draw { encoder: 2, dirty: ALL, drew_inherited: true },
+-                &VkOp::Draw { encoder: 3, dirty: ALL, drew_inherited: true },
++                &VkOp::Draw {
++                    encoder: 1,
++                    dirty: ALL,
++                    drew_inherited: false
++                },
++                &VkOp::Draw {
++                    encoder: 2,
++                    dirty: ALL,
++                    drew_inherited: true
++                },
++                &VkOp::Draw {
++                    encoder: 3,
++                    dirty: ALL,
++                    drew_inherited: true
++                },
+             ]
+         );
+         let snap = sim.counters.phase1_pf_exec_snapshot();
+@@ -6041,13 +6186,42 @@ mod opt_pf_tests {
+         let e3 = sample_pass(Some(sample_att(1, LoadAction::Load, StoreAction::Store)));
+ 
+         let mut sim = SimStream::new(true);
+-        sim.run_encoder(1, e1, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
+-        sim.run_encoder(2, e2, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
+-        sim.run_encoder(3, e3, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
++        sim.run_encoder(
++            1,
++            e1,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
++        sim.run_encoder(
++            2,
++            e2,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
++        sim.run_encoder(
++            3,
++            e3,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
+         sim.commit();
+ 
+-        let begins = sim.ops.iter().filter(|op| matches!(op, VkOp::BeginRendering { .. })).count();
+-        let ends = sim.ops.iter().filter(|op| matches!(op, VkOp::EndRendering)).count();
++        let begins = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::BeginRendering { .. }))
++            .count();
++        let ends = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::EndRendering))
++            .count();
+         assert_eq!(begins, 2);
+         assert_eq!(ends, 2);
+         let snap = sim.counters.phase1_pf_exec_snapshot();
+@@ -6060,45 +6234,117 @@ mod opt_pf_tests {
+         let e2 = sample_pass(Some(sample_att(1, LoadAction::Load, StoreAction::Store)));
+ 
+         let mut sim = SimStream::new(false);
+-        sim.run_encoder(1, e1, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
+-        sim.run_encoder(2, e2, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
++        sim.run_encoder(
++            1,
++            e1,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
++        sim.run_encoder(
++            2,
++            e2,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
+         sim.commit();
+ 
+-        let begins = sim.ops.iter().filter(|op| matches!(op, VkOp::BeginRendering { .. })).count();
+-        let ends = sim.ops.iter().filter(|op| matches!(op, VkOp::EndRendering)).count();
++        let begins = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::BeginRendering { .. }))
++            .count();
++        let ends = sim
++            .ops
++            .iter()
++            .filter(|op| matches!(op, VkOp::EndRendering))
++            .count();
+         assert_eq!(begins, 2);
+         assert_eq!(ends, 2);
+-        assert_eq!(sim.counters.phase1_pf_exec_snapshot(), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
++        assert_eq!(
++            sim.counters.phase1_pf_exec_snapshot(),
++            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
++        );
+     }
+ 
+     #[test]
+     fn reject_conditions_prevent_defer_or_fusion() {
+         let base_e1 = sample_pass(Some(sample_att(1, LoadAction::Clear, StoreAction::Store)));
+         let base_e2 = sample_pass(Some(sample_att(1, LoadAction::Load, StoreAction::Store)));
+-        assert!(can_defer_pass_spec(true, &PfEndConditions::default(), &base_e1));
+-        assert!(can_fuse_pass_specs(true, &base_e1, &base_e2, &PfBeginConditions::default()));
++        assert!(can_defer_pass_spec(
++            true,
++            &PfEndConditions::default(),
++            &base_e1
++        ));
++        assert!(can_fuse_pass_specs(
++            true,
++            &base_e1,
++            &base_e2,
++            &PfBeginConditions::default()
++        ));
+ 
+         // E1 end-condition rejections
+         for cond in [
+-            PfEndConditions { resolving: true, ..Default::default() },
+-            PfEndConditions { has_visibility: true, ..Default::default() },
+-            PfEndConditions { wrote: true, ..Default::default() },
+-            PfEndConditions { owed: true, ..Default::default() },
+-            PfEndConditions { moved: true, ..Default::default() },
+-            PfEndConditions { shadowed: true, ..Default::default() },
+-            PfEndConditions { declared_held: true, ..Default::default() },
+-            PfEndConditions { body_unsafe: true, ..Default::default() },
+-            PfEndConditions { has_aliased_target: true, ..Default::default() },
++            PfEndConditions {
++                resolving: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                has_visibility: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                wrote: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                owed: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                moved: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                shadowed: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                declared_held: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                body_unsafe: true,
++                ..Default::default()
++            },
++            PfEndConditions {
++                has_aliased_target: true,
++                ..Default::default()
++            },
+         ] {
+-            assert!(!can_defer_pass_spec(true, &cond, &base_e1), "should reject {cond:?}");
++            assert!(
++                !can_defer_pass_spec(true, &cond, &base_e1),
++                "should reject {cond:?}"
++            );
+         }
+ 
+         // E1 attachment rejections (DontCare, Unknown, resolve, memoryless, over_copied, managed_over, empty)
+-        assert!(!can_defer_pass_spec(true, &PfEndConditions::default(), &sample_pass(None)));
+         assert!(!can_defer_pass_spec(
+             true,
+             &PfEndConditions::default(),
+-            &sample_pass(Some(sample_att(1, LoadAction::Clear, StoreAction::DontCare))),
++            &sample_pass(None)
++        ));
++        assert!(!can_defer_pass_spec(
++            true,
++            &PfEndConditions::default(),
++            &sample_pass(Some(sample_att(
++                1,
++                LoadAction::Clear,
++                StoreAction::DontCare
++            ))),
+         ));
+         assert!(!can_defer_pass_spec(
+             true,
+@@ -6107,13 +6353,25 @@ mod opt_pf_tests {
+         ));
+         let mut memless = sample_att(1, LoadAction::Clear, StoreAction::Store);
+         memless.memoryless = true;
+-        assert!(!can_defer_pass_spec(true, &PfEndConditions::default(), &sample_pass(Some(memless))));
++        assert!(!can_defer_pass_spec(
++            true,
++            &PfEndConditions::default(),
++            &sample_pass(Some(memless))
++        ));
+         let mut over = sample_att(1, LoadAction::Clear, StoreAction::Store);
+         over.over_copied = true;
+-        assert!(!can_defer_pass_spec(true, &PfEndConditions::default(), &sample_pass(Some(over))));
++        assert!(!can_defer_pass_spec(
++            true,
++            &PfEndConditions::default(),
++            &sample_pass(Some(over))
++        ));
+         let mut managed = sample_att(1, LoadAction::Clear, StoreAction::Store);
+         managed.managed_over = true;
+-        assert!(!can_defer_pass_spec(true, &PfEndConditions::default(), &sample_pass(Some(managed))));
++        assert!(!can_defer_pass_spec(
++            true,
++            &PfEndConditions::default(),
++            &sample_pass(Some(managed))
++        ));
+ 
+         // E2 load/geometry/attachment/begin-condition rejections
+         assert!(!can_fuse_pass_specs(
+@@ -6125,7 +6383,11 @@ mod opt_pf_tests {
+         assert!(!can_fuse_pass_specs(
+             true,
+             &base_e1,
+-            &sample_pass(Some(sample_att(1, LoadAction::DontCare, StoreAction::Store))),
++            &sample_pass(Some(sample_att(
++                1,
++                LoadAction::DontCare,
++                StoreAction::Store
++            ))),
+             &PfBeginConditions::default(),
+         ));
+         assert!(!can_fuse_pass_specs(
+@@ -6136,26 +6398,66 @@ mod opt_pf_tests {
+         ));
+         let mut diff_level = sample_att(1, LoadAction::Load, StoreAction::Store);
+         diff_level.level = 1;
+-        assert!(!can_fuse_pass_specs(true, &base_e1, &sample_pass(Some(diff_level)), &PfBeginConditions::default()));
++        assert!(!can_fuse_pass_specs(
++            true,
++            &base_e1,
++            &sample_pass(Some(diff_level)),
++            &PfBeginConditions::default()
++        ));
+         let mut diff_slice = sample_att(1, LoadAction::Load, StoreAction::Store);
+         diff_slice.layer = 1;
+-        assert!(!can_fuse_pass_specs(true, &base_e1, &sample_pass(Some(diff_slice)), &PfBeginConditions::default()));
++        assert!(!can_fuse_pass_specs(
++            true,
++            &base_e1,
++            &sample_pass(Some(diff_slice)),
++            &PfBeginConditions::default()
++        ));
+         let mut diff_area = base_e2;
+         diff_area.area = [512, 512];
+-        assert!(!can_fuse_pass_specs(true, &base_e1, &diff_area, &PfBeginConditions::default()));
++        assert!(!can_fuse_pass_specs(
++            true,
++            &base_e1,
++            &diff_area,
++            &PfBeginConditions::default()
++        ));
+         let mut diff_reach = base_e2;
+         diff_reach.reach = [1056, 1024];
+-        assert!(!can_fuse_pass_specs(true, &base_e1, &diff_reach, &PfBeginConditions::default()));
++        assert!(!can_fuse_pass_specs(
++            true,
++            &base_e1,
++            &diff_reach,
++            &PfBeginConditions::default()
++        ));
+         let mut extra_depth = base_e2;
+         extra_depth.slots[8] = Some(sample_att(9, LoadAction::Load, StoreAction::Store));
+-        assert!(!can_fuse_pass_specs(true, &base_e1, &extra_depth, &PfBeginConditions::default()));
++        assert!(!can_fuse_pass_specs(
++            true,
++            &base_e1,
++            &extra_depth,
++            &PfBeginConditions::default()
++        ));
+         for bcond in [
+-            PfBeginConditions { has_visibility: true, ..Default::default() },
+-            PfBeginConditions { opens_command_buffer: true, ..Default::default() },
+-            PfBeginConditions { has_aliased_target: true, ..Default::default() },
+-            PfBeginConditions { has_over_conflict: true, ..Default::default() },
++            PfBeginConditions {
++                has_visibility: true,
++                ..Default::default()
++            },
++            PfBeginConditions {
++                opens_command_buffer: true,
++                ..Default::default()
++            },
++            PfBeginConditions {
++                has_aliased_target: true,
++                ..Default::default()
++            },
++            PfBeginConditions {
++                has_over_conflict: true,
++                ..Default::default()
++            },
+         ] {
+-            assert!(!can_fuse_pass_specs(true, &base_e1, &base_e2, &bcond), "should reject {bcond:?}");
++            assert!(
++                !can_fuse_pass_specs(true, &base_e1, &base_e2, &bcond),
++                "should reject {bcond:?}"
++            );
+         }
+     }
+ 
+@@ -6164,11 +6466,31 @@ mod opt_pf_tests {
+         let e1 = sample_pass(Some(sample_att(1, LoadAction::Clear, StoreAction::Store)));
+         let e2 = sample_pass(Some(sample_att(1, LoadAction::Load, StoreAction::Store)));
+ 
+-        for op in ["blit", "compute", "signal_event", "wait_event", "present_drawable"] {
++        for op in [
++            "blit",
++            "compute",
++            "signal_event",
++            "wait_event",
++            "present_drawable",
++        ] {
+             let mut sim = SimStream::new(true);
+-            sim.run_encoder(1, e1, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
++            sim.run_encoder(
++                1,
++                e1,
++                PfBeginConditions::default(),
++                PfEndConditions::default(),
++                1,
++                false,
++            );
+             sim.non_render(op);
+-            sim.run_encoder(2, e2, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
++            sim.run_encoder(
++                2,
++                e2,
++                PfBeginConditions::default(),
++                PfEndConditions::default(),
++                1,
++                false,
++            );
+             sim.commit();
+ 
+             let non_render_pos = sim
+@@ -6193,27 +6515,70 @@ mod opt_pf_tests {
+         let e3 = sample_pass(Some(sample_att(1, LoadAction::Load, StoreAction::Store)));
+ 
+         let mut sim = SimStream::new(true);
+-        sim.run_encoder(1, e1, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
+-        sim.run_encoder(2, e2, PfBeginConditions::default(), PfEndConditions::default(), 2, true);
+-        sim.run_encoder(3, e3, PfBeginConditions::default(), PfEndConditions::default(), 1, false);
++        sim.run_encoder(
++            1,
++            e1,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
++        sim.run_encoder(
++            2,
++            e2,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            2,
++            true,
++        );
++        sim.run_encoder(
++            3,
++            e3,
++            PfBeginConditions::default(),
++            PfEndConditions::default(),
++            1,
++            false,
++        );
+         sim.commit();
+ 
+         assert_eq!(
+             sim.ops,
+             vec![
+                 VkOp::Barrier,
+-                VkOp::BeginRendering { load: LoadAction::Clear },
+-                VkOp::Draw { encoder: 1, dirty: ALL, drew_inherited: false },
+-                VkOp::Draw { encoder: 2, dirty: ALL, drew_inherited: true },
++                VkOp::BeginRendering {
++                    load: LoadAction::Clear
++                },
++                VkOp::Draw {
++                    encoder: 1,
++                    dirty: ALL,
++                    drew_inherited: false
++                },
++                VkOp::Draw {
++                    encoder: 2,
++                    dirty: ALL,
++                    drew_inherited: true
++                },
+                 VkOp::EndRendering,
+                 VkOp::InterruptBarrierResume { encoder: 2 },
+-                VkOp::BeginRendering { load: LoadAction::Load },
+-                VkOp::Draw { encoder: 2, dirty: 0, drew_inherited: true },
++                VkOp::BeginRendering {
++                    load: LoadAction::Load
++                },
++                VkOp::Draw {
++                    encoder: 2,
++                    dirty: 0,
++                    drew_inherited: true
++                },
+                 VkOp::EndRendering,
+                 VkOp::Barrier,
+                 VkOp::Barrier,
+-                VkOp::BeginRendering { load: LoadAction::Load },
+-                VkOp::Draw { encoder: 3, dirty: ALL, drew_inherited: false },
++                VkOp::BeginRendering {
++                    load: LoadAction::Load
++                },
++                VkOp::Draw {
++                    encoder: 3,
++                    dirty: ALL,
++                    drew_inherited: false
++                },
+                 VkOp::EndRendering,
+                 VkOp::Barrier,
+             ]
+@@ -6299,7 +6664,9 @@ mod opt_fb_inpass_tests {
+                     } else {
+                         self.ops.push(FbOp::EndRendering);
+                         self.ops.push(FbOp::LayoutMoveOutside);
+-                        self.ops.push(FbOp::BeginRendering { load: LoadAction::Load });
++                        self.ops.push(FbOp::BeginRendering {
++                            load: LoadAction::Load,
++                        });
+                     }
+                 } else if self.owed {
+                     if self.can_order_in_pass(cross_pixel) {
+@@ -6313,7 +6680,9 @@ mod opt_fb_inpass_tests {
+                         (self.drew, self.owed) = (false, false);
+                         self.ops.push(FbOp::EndRendering);
+                         self.ops.push(FbOp::FullInterruptBarrier);
+-                        self.ops.push(FbOp::BeginRendering { load: LoadAction::Load });
++                        self.ops.push(FbOp::BeginRendering {
++                            load: LoadAction::Load,
++                        });
+                     }
+                 }
+             }
+@@ -6329,7 +6698,9 @@ mod opt_fb_inpass_tests {
+                 self.wrote = false;
+                 self.ops.push(FbOp::EndRendering);
+                 self.ops.push(FbOp::FullInterruptBarrier);
+-                self.ops.push(FbOp::BeginRendering { load: LoadAction::Load });
++                self.ops.push(FbOp::BeginRendering {
++                    load: LoadAction::Load,
++                });
+                 return;
+             }
+             self.owed |= self.drew && self.moved;
+@@ -6365,7 +6736,13 @@ mod opt_fb_inpass_tests {
+         off.memory_barrier();
+         off.draw(3, true, false);
+         let (ops_off, snap_off) = off.end();
+-        assert_eq!(ops_off.iter().filter(|op| matches!(op, FbOp::BeginRendering { .. })).count(), 4);
++        assert_eq!(
++            ops_off
++                .iter()
++                .filter(|op| matches!(op, FbOp::BeginRendering { .. }))
++                .count(),
++            4
++        );
+         assert_eq!(snap_off[6], 0);
+         assert_eq!(snap_off[7], 0);
+         assert_eq!(snap_off[8], 0);
+@@ -6381,7 +6758,9 @@ mod opt_fb_inpass_tests {
+             ops_on,
+             vec![
+                 FbOp::LayoutMoveOutside,
+-                FbOp::BeginRendering { load: LoadAction::Clear },
++                FbOp::BeginRendering {
++                    load: LoadAction::Clear
++                },
+                 FbOp::Draw(1),
+                 FbOp::InPassBarrier,
+                 FbOp::Draw(2),
+@@ -6431,7 +6810,9 @@ mod opt_fb_inpass_tests {
+         assert_eq!(
+             ops,
+             vec![
+-                FbOp::BeginRendering { load: LoadAction::Clear },
++                FbOp::BeginRendering {
++                    load: LoadAction::Clear
++                },
+                 FbOp::EndRendering,
+             ]
+         );
+@@ -6505,10 +6886,16 @@ mod m47_opt_tests {
+         let counters = crate::counters::Counters::new();
+         let ro = OverSeedState::new(vk::Handle::from_raw(0x6666));
+         assert_eq!(ro.check_uploaded(None), None);
+-        assert_eq!(ro.check_uploaded(Some(&counters)), None, "without hook, RO never skips");
++        assert_eq!(
++            ro.check_uploaded(Some(&counters)),
++            None,
++            "without hook, RO never skips"
++        );
+ 
+         // SAFETY: mock_surface_gen is a static fn in this test.
+-        unsafe { counters.set_turnip_surface_gen_hook(Some(mock_surface_gen)); }
++        unsafe {
++            counters.set_turnip_surface_gen_hook(Some(mock_surface_gen));
++        }
+ 
+         // Unset seed -> None even with hook installed.
+         assert_eq!(ro.check_uploaded(Some(&counters)), None);
+@@ -6552,7 +6939,10 @@ mod m47_opt_tests {
+             ro.check_uploaded(Some(&counters)).expect("still valid");
+         assert!(!uploaded_after_inv);
+         assert_eq!(g_after_inv, g2);
+-        assert_ne!(tag_after_inv, tag8, "invalidate must bump 31-bit generation");
++        assert_ne!(
++            tag_after_inv, tag8,
++            "invalidate must bump 31-bit generation"
++        );
+ 
+         // Async submit ABA: stale mark_uploaded_with_gpu_gen with pre-invalidation tag is rejected!
+         ro.mark_uploaded_with_gpu_gen(tag8, g2);
+@@ -6588,9 +6978,8 @@ mod m47_opt_tests {
+         );
+         unknown_desc.usage = crate::TextureUsage::empty();
+         let resolved_unknown = crate::texture::usage_taken(&unknown_desc);
+-        assert!(resolved_unknown.intersects(
+-            crate::TextureUsage::RENDER_TARGET | crate::TextureUsage::SHADER_WRITE
+-        ));
++        assert!(resolved_unknown
++            .intersects(crate::TextureUsage::RENDER_TARGET | crate::TextureUsage::SHADER_WRITE));
+     }
+     #[test]
+     fn stack_barriers_inline_and_spill() {
+@@ -6610,15 +6999,33 @@ mod m47_opt_tests {
+     #[test]
+     fn dontcare_store_action_truth_table() {
+         assert!(is_dontcare_store_action(StoreAction::DontCare, None));
+-        assert!(is_dontcare_store_action(StoreAction::MultisampleResolve, None));
++        assert!(is_dontcare_store_action(
++            StoreAction::MultisampleResolve,
++            None
++        ));
+         assert!(!is_dontcare_store_action(StoreAction::Store, None));
+-        assert!(!is_dontcare_store_action(StoreAction::StoreAndMultisampleResolve, None));
++        assert!(!is_dontcare_store_action(
++            StoreAction::StoreAndMultisampleResolve,
++            None
++        ));
+         // Unresolved StoreAction::Unknown stays conservative (Store), unless overridden to DontCare.
+         assert!(!is_dontcare_store_action(StoreAction::Unknown, None));
+-        assert!(is_dontcare_store_action(StoreAction::Unknown, Some(StoreAction::DontCare)));
+-        assert!(is_dontcare_store_action(StoreAction::Unknown, Some(StoreAction::MultisampleResolve)));
+-        assert!(!is_dontcare_store_action(StoreAction::Unknown, Some(StoreAction::Store)));
+-        assert!(!is_dontcare_store_action(StoreAction::Unknown, Some(StoreAction::StoreAndMultisampleResolve)));
++        assert!(is_dontcare_store_action(
++            StoreAction::Unknown,
++            Some(StoreAction::DontCare)
++        ));
++        assert!(is_dontcare_store_action(
++            StoreAction::Unknown,
++            Some(StoreAction::MultisampleResolve)
++        ));
++        assert!(!is_dontcare_store_action(
++            StoreAction::Unknown,
++            Some(StoreAction::Store)
++        ));
++        assert!(!is_dontcare_store_action(
++            StoreAction::Unknown,
++            Some(StoreAction::StoreAndMultisampleResolve)
++        ));
+     }
+ 
+     #[test]
+@@ -6635,9 +7042,15 @@ mod m47_opt_tests {
+         assert_eq!(m.entries.len(), 2);
+         assert_eq!(m.entries[0].offset, 0);
+         assert_eq!(m.entries[0].end, 8192);
+-        assert_eq!(m.entries[0].access, crate::obs3::ACCESS_READ | crate::obs3::ACCESS_WRITE);
++        assert_eq!(
++            m.entries[0].access,
++            crate::obs3::ACCESS_READ | crate::obs3::ACCESS_WRITE
++        );
+         assert_eq!(m.entries[1].offset, 0);
+         assert_eq!(m.entries[1].end, 4096);
+-        assert_eq!(m.entries[1].access, crate::obs3::ACCESS_READ | crate::obs3::ACCESS_WRITE);
++        assert_eq!(
++            m.entries[1].access,
++            crate::obs3::ACCESS_READ | crate::obs3::ACCESS_WRITE
++        );
+     }
+ }
+diff --git a/crates/metal2vulkan-runtime/src/submit.rs b/crates/metal2vulkan-runtime/src/submit.rs
+index 5b8ef232f4df29557fd859e9fcc63d35a2df14e5..f8687a4789d3e7b4a63fd167ca83e45fbc38db68 100644
+--- a/crates/metal2vulkan-runtime/src/submit.rs
++++ b/crates/metal2vulkan-runtime/src/submit.rs
+@@ -1701,10 +1701,14 @@ impl WorkState {
+     /// Removes only an uncommitted reservation. Return its reference for release after the
+     /// caller drops the work/state locks; the next committed entry can then be staged.
+     pub(crate) fn discard_uncommitted(&mut self, cb: &Arc<CbInner>) -> Option<Arc<CbInner>> {
+-        let fifo = self.fifos.iter_mut().find(|fifo| fifo.queue.is(&cb.queue))?;
+-        let index = fifo.entries.iter().position(|entry| {
+-            Arc::ptr_eq(&entry.cb, cb) && entry.pending.is_none()
+-        })?;
++        let fifo = self
++            .fifos
++            .iter_mut()
++            .find(|fifo| fifo.queue.is(&cb.queue))?;
++        let index = fifo
++            .entries
++            .iter()
++            .position(|entry| Arc::ptr_eq(&entry.cb, cb) && entry.pending.is_none())?;
+         let entry = fifo.entries.remove(index)?;
+         self.dirty = true;
+         Some(entry.cb)
+@@ -2057,7 +2061,9 @@ impl WorkState {
+             }
+         }
+         for (_, image, st, tag, gpu_gen) in segment.overs.pending_seed_uploads() {
+-            group.seed_uploads.push((*image, Arc::clone(st), *tag, *gpu_gen));
++            group
++                .seed_uploads
++                .push((*image, Arc::clone(st), *tag, *gpu_gen));
+         }
+         if !segment.planes.is_empty() {
+             let part = group.starts.len();
+@@ -2826,7 +2832,8 @@ fn submit(core: &Core, value: u64, uploads: Vec<Upload>, batch: Batch) {
+     order_fills(core, &uploads);
+     // What the uploads wrote is visible to every command after them, and to the host once the
+     // submission completes: one barrier, at the end of the last.
+-    let mut committed_seed_uploads: Vec<(Arc<crate::texture::OverSeedState>, u64, u64)> = Vec::new();
++    let mut committed_seed_uploads: Vec<(Arc<crate::texture::OverSeedState>, u64, u64)> =
++        Vec::new();
+     if let Some((last, earlier)) = uploads.split_last_mut() {
+         for upload in earlier {
+             times::end_own(device, upload.command, upload.stamps);
+@@ -2842,9 +2849,23 @@ fn submit(core: &Core, value: u64, uploads: Vec<Upload>, batch: Batch) {
+         // retires, and each image is in its home layout, any move there recorded before.
+         let im_upload = unsafe {
+             let copies: Vec<OverCopy> = backs.iter().map(|(_, copy, _)| *copy).collect();
+-            let _ = over::record_side(device, last.command, &copies, false, Metric::UploadBarriers, &core.counters);
++            let _ = over::record_side(
++                device,
++                last.command,
++                &copies,
++                false,
++                Metric::UploadBarriers,
++                &core.counters,
++            );
+             last.manifest.record_over_copies(&copies, false);
+-            let up = over::record_side(device, last.command, &overs, true, Metric::UploadBarriers, &core.counters);
++            let up = over::record_side(
++                device,
++                last.command,
++                &overs,
++                true,
++                Metric::UploadBarriers,
++                &core.counters,
++            );
+             last.manifest.record_over_copies(&overs, true);
+             up
+         };
+@@ -3040,7 +3061,11 @@ fn submit(core: &Core, value: u64, uploads: Vec<Upload>, batch: Batch) {
+             }
+             let began = times::host_time();
+             let cpu_prof = core.counters.cpu_prof;
+-            let cpu_began = if cpu_prof { crate::cpu_prof::thread_cpu_ns() } else { 0 };
++            let cpu_began = if cpu_prof {
++                crate::cpu_prof::thread_cpu_ns()
++            } else {
++                0
++            };
+             let prof_seq = if core.counters.phase1 || cpu_prof {
+                 let seq = core.counters.next_submit_seq();
+                 if core.counters.phase1 {
+diff --git a/crates/metal2vulkan-runtime/src/tests/command.rs b/crates/metal2vulkan-runtime/src/tests/command.rs
+index e5fcd97e74347183aaf7eb07e1c1deb863ee664e..b994ff5cced3daf9d0dcda947c2e654ca94ebddc 100644
+--- a/crates/metal2vulkan-runtime/src/tests/command.rs
++++ b/crates/metal2vulkan-runtime/src/tests/command.rs
+@@ -585,14 +585,21 @@ pub(crate) mod on_device {
+                 first.discard_uncommitted();
+                 first.discard_uncommitted();
+                 drop(first);
+-                assert_eq!(device.counters().gauges().command_buffers, baseline, "{name}");
++                assert_eq!(
++                    device.counters().gauges().command_buffers,
++                    baseline,
++                    "{name}"
++                );
+             }
+             let first = queue.command_buffer().expect("an uncommitted head");
+             first.enqueue().expect("an enqueue");
+             let second = queue.command_buffer().expect("its follower");
+             let ran = Arc::new(AtomicUsize::new(0));
+             let called = Arc::clone(&ran);
+-            second.add_completed_handler(move |_| { called.fetch_add(1, Ordering::SeqCst); })
++            second
++                .add_completed_handler(move |_| {
++                    called.fetch_add(1, Ordering::SeqCst);
++                })
+                 .expect("a completion handler");
+             second.commit().expect("a commit");
+             // Releasing a committed frontend must keep its ordered GPU work and callback.
+diff --git a/crates/metal2vulkan-runtime/src/tests/plane_parts.rs b/crates/metal2vulkan-runtime/src/tests/plane_parts.rs
+index 118852a6322452d5b6ac887cee22dd628c8725ad..5fc3340b4e6623988047052c3dc4865dc08bb899 100644
+--- a/crates/metal2vulkan-runtime/src/tests/plane_parts.rs
++++ b/crates/metal2vulkan-runtime/src/tests/plane_parts.rs
+@@ -24,6 +24,7 @@ fn staged(raw: u64, signals: &[u64]) -> Staged {
+                     .value(1)
+             })
+             .collect(),
++        ..Staged::default()
+     }
+ }
+ 
+diff --git a/crates/metal2vulkan-runtime/src/tests/submit_infos.rs b/crates/metal2vulkan-runtime/src/tests/submit_infos.rs
+index 8feb5be6102226e5b8d6af49c63a2bb69c40236b..ae72d03e7038a64bac6b936a15c9fb6a33635dfd 100644
+--- a/crates/metal2vulkan-runtime/src/tests/submit_infos.rs
++++ b/crates/metal2vulkan-runtime/src/tests/submit_infos.rs
+@@ -38,7 +38,7 @@ fn segments_share_a_submit_info_until_an_event_wait_or_signal() {
+         waits: waits.iter().map(|&w| semaphore(w, 1)).collect(),
+         command: raw.and_then(command),
+         signals: signals.iter().map(|&s| semaphore(s, 1)).collect(),
+-            ..Staged::default()
++        ..Staged::default()
+     };
+     // The upload, three command buffers, the third signalling event 7; then one waiting on event
+     // 8, one more, and the last with the progress semaphore (9).
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 04b861cce0b6b2d0a330965bccf8f9072cbfc712..570b521294074faae78cc836f83bbb9d0b0a2608 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -248,7 +248,8 @@ impl OverSeedState {
+ 
+     pub(crate) fn set_seed(&self, seed: u32) {
+         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+-        inner.current_seed = Self::VALID_BIT | (inner.current_seed & Self::GEN_MASK) | u64::from(seed);
++        inner.current_seed =
++            Self::VALID_BIT | (inner.current_seed & Self::GEN_MASK) | u64::from(seed);
+     }
+ 
+     pub(crate) fn invalidate(&self) {
+@@ -1889,7 +1890,7 @@ impl Device {
+                 made = unsafe { make(core, &d, &shape, &plan, Bind::Pooled) };
+             }
+             (Err(Unmade::UnfitIm(info, ic3_info)), Some(named)) => {
+-                let meta = core.counters.record_im_create(*info);
++                let meta = core.counters.record_im_create(**info);
+                 named.form = Form::Copied(OverCause::ImageMemory);
+                 named.im_meta = Some(meta);
+                 named.ic3_meta = ic3_info.map(|ci| core.counters.record_ic3_create(ci));
+@@ -2039,9 +2040,10 @@ impl Device {
+             heap: heap_id,
+             place,
+             over_seed: named.as_ref().and_then(|n| match &n.form {
+-                Form::Copied(_) => n.buffer.host_import_range().map(|(mem, _, _, _)| {
+-                    Arc::new(OverSeedState::new(mem))
+-                }),
++                Form::Copied(_) => n
++                    .buffer
++                    .host_import_range()
++                    .map(|(mem, _, _, _)| Arc::new(OverSeedState::new(mem))),
+                 _ => None,
+             }),
+             host_import,
+@@ -2195,7 +2197,9 @@ impl Plan {
+         core.attachment_reads
+             && self.sampled.is_some()
+             && (self.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+-                || (self.usage.contains(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
++                || (self
++                    .usage
++                    .contains(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
+                     && self.samples == vk::SampleCountFlags::TYPE_1))
+     }
+ 
+@@ -3268,7 +3272,8 @@ fn planned(
+     // it has the attachment feedback loop, else through a copy into the image's shadow. The image
+     // takes the sampled usage for it where shaders do not read the texture.
+     let mut attachment_reads = plan.reads_attachments(core);
+-    let looped = attachment_reads && core.feedback_loop
++    let looped = attachment_reads
++        && core.feedback_loop
+         && (plan.aspects == vk::ImageAspectFlags::COLOR || core.depth_feedback);
+     let mut image_usage = plan.usage;
+     if attachment_reads {
+@@ -3742,7 +3747,10 @@ enum Unmade {
+     /// as the texture's bytes do ([`Bind::InPlace`]): the cause its copies count under.
+     Unfit(OverCause, Option<crate::obs3::Ic3DiagInfo>),
+     /// `OverCause::ImageMemory` with INV-IM sub-cause & layout diagnostics.
+-    UnfitIm(crate::obs3::ImDiagInfo, Option<crate::obs3::Ic3DiagInfo>),
++    UnfitIm(
++        Box<crate::obs3::ImDiagInfo>,
++        Option<crate::obs3::Ic3DiagInfo>,
++    ),
+     Failed(Error),
+ }
+ 
+@@ -3758,9 +3766,11 @@ impl Unmade {
+     fn error(self, d: &TextureDescriptor) -> Error {
+         match self {
+             Unmade::Failed(error) => error,
+-            Unmade::Unfit(_, _) | Unmade::UnfitIm(_, _) => Error::Unsupported(Gap::TextureOverBuffer {
+-                pixel_format: d.pixel_format,
+-            }),
++            Unmade::Unfit(_, _) | Unmade::UnfitIm(_, _) => {
++                Error::Unsupported(Gap::TextureOverBuffer {
++                    pixel_format: d.pixel_format,
++                })
++            }
+         }
+     }
+ }
+@@ -3950,22 +3960,26 @@ impl Made {
+                 ..
+             } => {
+                 if !in_place_pitch_fits(bytes_per_row, explicit_modifier) {
+-                    let ic3_info = core.counters.phase1_im_detail.then(|| crate::obs3::Ic3DiagInfo {
+-                        cause: 0,
+-                        explicit_modifier,
+-                        imported: handle == Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
+-                        stage: 1,
+-                        width: d.width,
+-                        height: d.height,
+-                        layout_offset: 0,
+-                        bytes_per_row,
+-                        row_pitch: 0,
+-                        plane_len: u64::from(d.height) * bytes_per_row,
+-                        layout_size: 0,
+-                        req_size: 0,
+-                        vk_format: plan.format,
+-                        usage: d.usage,
+-                    });
++                    let ic3_info =
++                        core.counters
++                            .phase1_im_detail
++                            .then(|| crate::obs3::Ic3DiagInfo {
++                                cause: 0,
++                                explicit_modifier,
++                                imported: handle
++                                    == Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
++                                stage: 1,
++                                width: d.width,
++                                height: d.height,
++                                layout_offset: 0,
++                                bytes_per_row,
++                                row_pitch: 0,
++                                plane_len: u64::from(d.height) * bytes_per_row,
++                                layout_size: 0,
++                                req_size: 0,
++                                vk_format: plan.format,
++                                usage: d.usage,
++                            });
+                     return Err(Unmade::Unfit(OverCause::Pitch, ic3_info));
+                 }
+                 let info = info
+@@ -4001,8 +4015,16 @@ impl Made {
+                 Some(cause) => {
+                     let ic3_info = core.counters.phase1_im_detail.then(|| {
+                         let (imported, bpr, reach_len) = match bind {
+-                            Bind::InPlace { handle, bytes_per_row, reach, at, block_len, .. } => (
+-                                handle == Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
++                            Bind::InPlace {
++                                handle,
++                                bytes_per_row,
++                                reach,
++                                at,
++                                block_len,
++                                ..
++                            } => (
++                                handle
++                                    == Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT),
+                                 bytes_per_row,
+                                 reach.unwrap_or(block_len.saturating_sub(at)),
+                             ),
+@@ -4101,7 +4123,8 @@ impl Made {
+                 None
+             };
+             if let Some(cause) = unfit {
+-                let imported = handle == Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT);
++                let imported =
++                    handle == Some(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT);
+                 let ic3_info = core.counters.phase1_im_detail.then(|| {
+                     let cause_id = match cause {
+                         OverCause::Pitch => 0u8,
+@@ -4135,11 +4158,10 @@ impl Made {
+                         block_len,
+                         d.height,
+                         bytes_per_row,
+-                        layout.size,
+-                        requirements.size,
++                        (layout.size, requirements.size),
+                     );
+                     return Err(Unmade::UnfitIm(
+-                        crate::obs3::ImDiagInfo {
++                        Box::new(crate::obs3::ImDiagInfo {
+                             subcause,
+                             explicit_modifier,
+                             imported,
+@@ -4153,7 +4175,7 @@ impl Made {
+                             alignment: requirements.alignment,
+                             vk_format: plan.format,
+                             usage: d.usage,
+-                        },
++                        }),
+                         ic3_info,
+                     ));
+                 }
+@@ -4845,10 +4867,7 @@ impl TextureInner {
+         let range = image.host_import_range()?;
+         if let Some(named) = named {
+             if let Some(place) = named.places.first() {
+-                if let Some(tight) = named
+-                    .buffer
+-                    .host_import_subrange(place.offset, image.bytes)
+-                {
++                if let Some(tight) = named.buffer.host_import_subrange(place.offset, image.bytes) {
+                     return Some(tight);
+                 }
+             }
+@@ -5170,7 +5189,10 @@ impl Texture {
+         // the usage would view: such a view is made where its Vulkan format is the image's own.
+         let flagged = p.usage.is_empty() || p.usage.contains(TextureUsage::PIXEL_FORMAT_VIEW);
+         let depth_aspect = inner.imaged().format == vk::Format::D32_SFLOAT_S8_UINT
+-            && matches!(p.pixel_format,PixelFormat::Depth32FloatStencil8|PixelFormat::Depth32Float)
++            && matches!(
++                p.pixel_format,
++                PixelFormat::Depth32FloatStencil8 | PixelFormat::Depth32Float
++            )
+             && pixel_format == PixelFormat::Depth32Float;
+         if !depth_aspect && !formats::views_with_usage(p.pixel_format, pixel_format) {
+             return refused();
+@@ -5230,7 +5252,9 @@ impl Texture {
+         let image = inner.imaged();
+         // The logical D32 aspect has D32 copy units and sampling type, while its
+         // Vulkan view retains the parent's combined format and selects DEPTH.
+-        if depth_aspect {plan.format=image.format;}
++        if depth_aspect {
++            plan.format = image.format;
++        }
+         if own_format_only && plan.format != image.format {
+             return refused();
+         }
+@@ -5579,7 +5603,10 @@ impl Texture {
+             if let Some(st) = inner.over_seed_state() {
+                 st.invalidate();
+             }
+-            if let Some((mem, _, _, _)) = inner.host_import_range().or_else(|| inner.over().and_then(|b| b.host_import_range())) {
++            if let Some((mem, _, _, _)) = inner
++                .host_import_range()
++                .or_else(|| inner.over().and_then(|b| b.host_import_range()))
++            {
+                 inner.core.obs3_cpu_tags.bump_cpu_write_gen(mem);
+             }
+             let Some(buffer) = inner.over() else {
+@@ -6258,7 +6285,10 @@ pub(crate) trait TextureObject {
+         };
+         let is_default_att = level_in_image == 0 && first == 0 && layers == 1;
+         let cached_view = if is_default_att {
+-            let raw = self.object().default_attachment_view.load(Ordering::Acquire);
++            let raw = self
++                .object()
++                .default_attachment_view
++                .load(Ordering::Acquire);
+             if raw != 0 {
+                 Some(vk::Handle::from_raw(raw))
+             } else {
+@@ -6284,47 +6314,47 @@ pub(crate) trait TextureObject {
+                         view
+                     }
+                     None => {
+-                let core = &self.object().core;
+-                let range = vk::ImageSubresourceRange {
+-                    aspect_mask: image.aspects,
+-                    base_mip_level: level_in_image,
+-                    level_count: 1,
+-                    base_array_layer: first,
+-                    layer_count: layers,
+-                };
+-                let kind = match layers {
+-                    1 => vk::ImageViewType::TYPE_2D,
+-                    _ => vk::ImageViewType::TYPE_2D_ARRAY,
+-                };
+-                // SAFETY: the image is bound, of the texture's format, holds the level and layers
+-                // (the texture's own, which lie in its image), or the level's depth plane, of a 3D
+-                // image of the attachment usage, which its plan made 2D-array-compatible
+-                // (`Plan::flags`), and has the attachment usage its render target usage or its
+-                // resolves gave it (the caller's check).
+-                let view = unsafe {
+-                    image_view(
+-                        core,
+-                        image.image,
+-                        kind,
+-                        self.object().format,
+-                        vk::ComponentMapping::default(),
+-                        range,
+-                        usage,
+-                    )
+-                }?;
+-                core.counters.rise(Gauge::AttachmentViews);
+-                views.push(AttachmentView {
+-                    level: level_in_image,
+-                    layer: first,
+-                    layers,
+-                    view,
+-                });
+-                if is_default_att {
+-                    self.object()
+-                        .default_attachment_view
+-                        .store(vk::Handle::as_raw(view), Ordering::Release);
+-                }
+-                view
++                        let core = &self.object().core;
++                        let range = vk::ImageSubresourceRange {
++                            aspect_mask: image.aspects,
++                            base_mip_level: level_in_image,
++                            level_count: 1,
++                            base_array_layer: first,
++                            layer_count: layers,
++                        };
++                        let kind = match layers {
++                            1 => vk::ImageViewType::TYPE_2D,
++                            _ => vk::ImageViewType::TYPE_2D_ARRAY,
++                        };
++                        // SAFETY: the image is bound, of the texture's format, holds the level and layers
++                        // (the texture's own, which lie in its image), or the level's depth plane, of a 3D
++                        // image of the attachment usage, which its plan made 2D-array-compatible
++                        // (`Plan::flags`), and has the attachment usage its render target usage or its
++                        // resolves gave it (the caller's check).
++                        let view = unsafe {
++                            image_view(
++                                core,
++                                image.image,
++                                kind,
++                                self.object().format,
++                                vk::ComponentMapping::default(),
++                                range,
++                                usage,
++                            )
++                        }?;
++                        core.counters.rise(Gauge::AttachmentViews);
++                        views.push(AttachmentView {
++                            level: level_in_image,
++                            layer: first,
++                            layers,
++                            view,
++                        });
++                        if is_default_att {
++                            self.object()
++                                .default_attachment_view
++                                .store(vk::Handle::as_raw(view), Ordering::Release);
++                        }
++                        view
+                     }
+                 }
+             }
+@@ -6452,7 +6482,10 @@ pub(crate) trait TextureObject {
+ 
+     /// Whether this texture uses a copied staging image over a buffer (`Form::Copied`).
+     fn obs_is_over_copied(&self) -> bool {
+-        self.object().named.as_ref().is_some_and(|n| matches!(n.form, Form::Copied(_)))
++        self.object()
++            .named
++            .as_ref()
++            .is_some_and(|n| matches!(n.form, Form::Copied(_)))
+     }
+ 
+     /// Exact backing byte range (`Span`) for alias detection (over-buffer or heap texture).
+@@ -7577,11 +7610,19 @@ mod compressed_unknown_usage_tests {
+ 
+     #[test]
+     fn unknown_compressed_usage_keeps_sampling_and_views_without_attachment_writes() {
+-        for pf in [PixelFormat::ASTC6x6LDR, PixelFormat::ASTC6x6SRGB,
+-                   PixelFormat::ASTC4x4LDR, PixelFormat::BC1RGBA, PixelFormat::ETC2RGB8] {
++        for pf in [
++            PixelFormat::ASTC6x6LDR,
++            PixelFormat::ASTC6x6SRGB,
++            PixelFormat::ASTC4x4LDR,
++            PixelFormat::BC1RGBA,
++            PixelFormat::ETC2RGB8,
++        ] {
+             let mut d = TextureDescriptor::new(TextureType::Type2D, pf, 16, 16);
+             d.usage = TextureUsage::empty();
+-            assert_eq!(usage_taken(&d), TextureUsage::SHADER_READ | TextureUsage::PIXEL_FORMAT_VIEW);
++            assert_eq!(
++                usage_taken(&d),
++                TextureUsage::SHADER_READ | TextureUsage::PIXEL_FORMAT_VIEW
++            );
+             d.usage = TextureUsage::RENDER_TARGET;
+             assert_eq!(usage_taken(&d), TextureUsage::RENDER_TARGET);
+         }
+diff --git a/crates/metal2vulkan/tests/api_signatures.tsv b/crates/metal2vulkan/tests/api_signatures.tsv
+index b1187467db9a4e20be06c9efc2585fb9c3c18494..bf0cfa8adde4cc613b027dc1fb912959b88693c7 100644
+--- a/crates/metal2vulkan/tests/api_signatures.tsv
++++ b/crates/metal2vulkan/tests/api_signatures.tsv
+@@ -1279,6 +1279,7 @@ field	metal2vulkan-runtime::DeviceOptions.features	pub features: Vec<ConsumerFea
+ field	metal2vulkan-runtime::DeviceOptions.pipeline_cache_cap	pub pipeline_cache_cap: Option<u64>
+ field	metal2vulkan-runtime::DeviceOptions.pipeline_cache_dir	pub pipeline_cache_dir: Option<PathBuf>
+ field	metal2vulkan-runtime::DeviceOptions.stage_memory_ceiling	pub stage_memory_ceiling: u64
++field	metal2vulkan-runtime::DeviceOptions.worker_start	pub worker_start: Option<Arc<dyn Fn() + Send + Sync>>
+ field	metal2vulkan-runtime::Export.handle	pub handle: std::os::fd::OwnedFd
+ field	metal2vulkan-runtime::Export.handle	pub handle: std::os::windows::io::OwnedHandle
+ field	metal2vulkan-runtime::Export.memory_type	pub memory_type: u32
+@@ -5929,6 +5930,7 @@ method	metal2vulkan-runtime::Buffer::is_read_only	pub fn is_read_only(&self) ->
+ method	metal2vulkan-runtime::Buffer::length	pub fn length(&self) -> u64
+ method	metal2vulkan-runtime::Buffer::new_texture	pub fn new_texture(&self, descriptor: &TextureDescriptor, index: Option<u32>, offset: u64, bytes_per_row: u64) -> Result<Texture, Error>
+ method	metal2vulkan-runtime::Buffer::offset	pub fn offset(&self) -> u64
++method	metal2vulkan-runtime::Buffer::set_surface_seed_source	pub unsafe fn set_surface_seed_source(&self, seed_fn: unsafe extern "C" fn(*const std::ffi::c_void) -> u32, context: *const std::ffi::c_void)
+ method	metal2vulkan-runtime::ClearColor::new	pub fn new(red: f64, green: f64, blue: f64, alpha: f64) -> ClearColor
+ method	metal2vulkan-runtime::ColorAttachmentDescriptor::new	pub fn new(pixel_format: metal::PixelFormat) -> ColorAttachmentDescriptor
+ method	metal2vulkan-runtime::ColorAttachmentDescriptor::specialized	#[must_use] pub fn specialized(&self) -> ColorAttachmentDescriptor
+@@ -5937,6 +5939,8 @@ method	metal2vulkan-runtime::CommandBuffer::add_scheduled_handler	pub fn add_sch
+ method	metal2vulkan-runtime::CommandBuffer::blit_command_encoder	pub fn blit_command_encoder(&self) -> Result<BlitCommandEncoder, Error>
+ method	metal2vulkan-runtime::CommandBuffer::commit	pub fn commit(&self) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::compute_command_encoder	pub fn compute_command_encoder(&self, dispatch_type: DispatchType) -> Result<ComputeCommandEncoder, Error>
++method	metal2vulkan-runtime::CommandBuffer::cpu_prof_snapshot	pub fn cpu_prof_snapshot(&self) -> Option<[u64; 24]>
++method	metal2vulkan-runtime::CommandBuffer::discard_uncommitted	pub fn discard_uncommitted(&self)
+ method	metal2vulkan-runtime::CommandBuffer::encode_signal_event	pub fn encode_signal_event(&self, event: &Event, value: u64) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::encode_wait_for_event	pub fn encode_wait_for_event(&self, event: &Event, value: u64) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::enqueue	pub fn enqueue(&self) -> Result<(), Error>
+@@ -5948,6 +5952,7 @@ method	metal2vulkan-runtime::CommandBuffer::kernel_start_time	pub fn kernel_star
+ method	metal2vulkan-runtime::CommandBuffer::present_drawable	pub unsafe fn present_drawable(&self, drawable: &Texture, ready: vk::Semaphore) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::render_command_encoder	pub fn render_command_encoder(&self, descriptor: &RenderPassDescriptor) -> Result<RenderCommandEncoder, Error>
+ method	metal2vulkan-runtime::CommandBuffer::schedule_native_presentation	pub fn schedule_native_presentation(&self) -> Result<(), Error>
++method	metal2vulkan-runtime::CommandBuffer::set_obs5_context	pub fn set_obs5_context(&self, scene_id: u32, frame_id: u32)
+ method	metal2vulkan-runtime::CommandBuffer::status	pub fn status(&self) -> CommandBufferStatus
+ method	metal2vulkan-runtime::CommandBuffer::wait_until_completed	pub fn wait_until_completed(&self) -> Result<(), Error>
+ method	metal2vulkan-runtime::CommandBuffer::wait_until_scheduled	pub fn wait_until_scheduled(&self) -> Result<(), Error>
+@@ -5997,6 +6002,18 @@ method	metal2vulkan-runtime::ComputePipelineState::thread_execution_width	pub fn
+ method	metal2vulkan-runtime::Counters::gauges	pub fn gauges(&self) -> Gauges
+ method	metal2vulkan-runtime::Counters::metrics	pub fn metrics(&self) -> Metrics
+ method	metal2vulkan-runtime::Counters::over_copy_kinds	pub fn over_copy_kinds(&self, from: usize) -> Vec<OverCopyKind>
++method	metal2vulkan-runtime::Counters::phase1_ic3_detail	pub fn phase1_ic3_detail(&self) -> Vec<[u64; 18]>
++method	metal2vulkan-runtime::Counters::phase1_im_snapshot	pub fn phase1_im_snapshot(&self) -> Option<[u64; 64]>
++method	metal2vulkan-runtime::Counters::phase1_im_top16	pub fn phase1_im_top16(&self) -> Vec<[u64; 16]>
++method	metal2vulkan-runtime::Counters::phase1_m47_stats	pub fn phase1_m47_stats(&self) -> [u64; 6]
++method	metal2vulkan-runtime::Counters::phase1_pf_exec_snapshot	pub fn phase1_pf_exec_snapshot(&self) -> [u64; 10]
++method	metal2vulkan-runtime::Counters::phase1_pf_snapshot	pub fn phase1_pf_snapshot(&self) -> Option<[u64; 12]>
++method	metal2vulkan-runtime::Counters::phase1_runtime_extras	pub fn phase1_runtime_extras(&self) -> [u64; 2]
++method	metal2vulkan-runtime::Counters::phase1_snapshot	pub fn phase1_snapshot(&self) -> Option<[u64; 63]>
++method	metal2vulkan-runtime::Counters::set_darwin_submit_manifest	pub fn set_darwin_submit_manifest(&self, enabled: bool)
++method	metal2vulkan-runtime::Counters::set_phase1_turnip_hooks	pub unsafe fn set_phase1_turnip_hooks(&self, set_pass_tag: Option<unsafe extern "C" fn(*const std::ffi::c_void)>, set_submit_seq: Option<unsafe extern "C" fn(u64)>)
++method	metal2vulkan-runtime::Counters::set_turnip_store_dontcare_hook	pub unsafe fn set_turnip_store_dontcare_hook(&self, hook: Option<unsafe extern "C" fn(*mut std::ffi::c_void, u32, bool, bool)>)
++method	metal2vulkan-runtime::Counters::set_turnip_surface_gen_hook	pub unsafe fn set_turnip_surface_gen_hook(&self, hook: Option<unsafe extern "C" fn(u64) -> u64>)
+ method	metal2vulkan-runtime::Counters::variant_makes	pub fn variant_makes(&self, from: u64) -> Vec<VariantMake>
+ method	metal2vulkan-runtime::DepthStencilState::descriptor	pub fn descriptor(&self) -> &DepthStencilDescriptor
+ method	metal2vulkan-runtime::DepthStencilState::precision_note	pub fn precision_note(&self) -> Option<PrecisionNote>
+@@ -6019,8 +6036,11 @@ method	metal2vulkan-runtime::Device::import_read_only_host_memory	pub unsafe fn
+ method	metal2vulkan-runtime::Device::loss	pub fn loss(&self) -> Option<DeviceLoss>
+ method	metal2vulkan-runtime::Device::max_threadgroup_memory_length	pub fn max_threadgroup_memory_length(&self) -> u32
+ method	metal2vulkan-runtime::Device::memory_types	pub fn memory_types(&self) -> floor::MemoryTypes
++method	metal2vulkan-runtime::Device::merge_external_pipeline_cache	pub fn merge_external_pipeline_cache(&self, framed_blob: &[u8]) -> bool
+ method	metal2vulkan-runtime::Device::minimum_linear_texture_alignment	pub fn minimum_linear_texture_alignment(&self, pixel_format: PixelFormat) -> Result<u64, Error>
+ method	metal2vulkan-runtime::Device::minimum_texture_buffer_alignment	pub fn minimum_texture_buffer_alignment(&self, pixel_format: PixelFormat) -> Result<u64, Error>
++method	metal2vulkan-runtime::Device::native_split_depth_stencil_begins	pub fn native_split_depth_stencil_begins(&self) -> u64
++method	metal2vulkan-runtime::Device::native_split_depth_stencil_enabled	pub fn native_split_depth_stencil_enabled(&self) -> bool
+ method	metal2vulkan-runtime::Device::new	pub fn new(physical: &PhysicalDevice, options: DeviceOptions) -> Result<Device, Error>
+ method	metal2vulkan-runtime::Device::new_buffer	pub fn new_buffer(&self, block: BlockId, offset: u64, length: u64, zero_from: Option<u64>) -> Result<Buffer, Error>
+ method	metal2vulkan-runtime::Device::new_command_queue	pub fn new_command_queue(&self, max_command_buffer_count: u32) -> Result<CommandQueue, Error>
+@@ -6040,12 +6060,15 @@ method	metal2vulkan-runtime::Device::new_sampler_state	pub fn new_sampler_state(
+ method	metal2vulkan-runtime::Device::new_shared_event	pub fn new_shared_event(&self) -> Result<SharedEvent, Error>
+ method	metal2vulkan-runtime::Device::new_texture	pub fn new_texture(&self, descriptor: &TextureDescriptor, index: Option<u32>) -> Result<Texture, Error>
+ method	metal2vulkan-runtime::Device::new_texture_for_views	pub fn new_texture_for_views(&self, descriptor: &TextureDescriptor) -> Result<Texture, Error>
++method	metal2vulkan-runtime::Device::pipeline_cache_blob_name	pub fn pipeline_cache_blob_name(&self) -> Option<String>
+ method	metal2vulkan-runtime::Device::pixel_format_info	pub fn pixel_format_info(&self, raw: u64) -> PixelFormatInfo
++method	metal2vulkan-runtime::Device::publish_pipeline_cache	pub fn publish_pipeline_cache(&self) -> bool
+ method	metal2vulkan-runtime::Device::quiesce	pub fn quiesce(&self, timeout: Duration) -> bool
+ method	metal2vulkan-runtime::Device::raw	pub fn raw(&self) -> RawDevice<'_>
+ method	metal2vulkan-runtime::Device::read_write_texture_support	pub fn read_write_texture_support(&self) -> ReadWriteTextureTier
+ method	metal2vulkan-runtime::Device::record_stage_breach	pub fn record_stage_breach(&self, request: &StageRequest, breach: StageBreach)
+ method	metal2vulkan-runtime::Device::release_block	pub fn release_block(&self, block: Block) -> Result<(), Error>
++method	metal2vulkan-runtime::Device::release_kept_memory	pub fn release_kept_memory(&self) -> usize
+ method	metal2vulkan-runtime::Device::report_loss	pub fn report_loss(&self, loss: DeviceLoss)
+ method	metal2vulkan-runtime::Device::supports_function_pointers	pub fn supports_function_pointers(&self) -> bool
+ method	metal2vulkan-runtime::Device::supports_texture_sample_count	pub fn supports_texture_sample_count(&self, count: u32) -> bool
+@@ -6196,6 +6219,7 @@ method	metal2vulkan-runtime::Texture::new_texture_view	pub fn new_texture_view(&
+ method	metal2vulkan-runtime::Texture::new_texture_view_with_swizzle	pub fn new_texture_view_with_swizzle(&self, pixel_format: PixelFormat, texture_type: TextureType, levels: Range<u32>, slices: Range<u32>, swizzle: TextureSwizzleChannels, index: Option<u32>) -> Result<Texture, Error>
+ method	metal2vulkan-runtime::Texture::precision_note	pub fn precision_note(&self) -> Option<PrecisionNote>
+ method	metal2vulkan-runtime::Texture::replace_region	pub fn replace_region(&self, region: Region, level: u32, slice: u32, bytes: HostBytes<'_>, bytes_per_row: u64, bytes_per_image: u64) -> Result<(), Error>
++method	metal2vulkan-runtime::Texture::set_surface_seed	pub fn set_surface_seed(&self, seed: u32)
+ method	metal2vulkan-runtime::Texture::upload_region	pub fn upload_region(&self, region: Region, level: u32, slice: u32) -> Result<(), Error>
+ method	metal2vulkan-runtime::TextureDescriptor::new	pub fn new(texture_type: TextureType, pixel_format: PixelFormat, width: u32, height: u32) -> TextureDescriptor
+ method	metal2vulkan-runtime::TextureLevelInfo::words	pub fn words(&self) -> [u64; 13]
+@@ -6213,6 +6237,7 @@ method	metal2vulkan::Budget::with_deadline	pub fn with_deadline(deadline: Option
+ method	metal2vulkan::CancelToken::cancel	pub fn cancel(&self)
+ method	metal2vulkan::CancelToken::is_cancelled	pub fn is_cancelled(&self) -> bool
+ method	metal2vulkan::CancelToken::new	pub fn new() -> CancelToken
++method	metal2vulkan::bind::ArgumentBufferLayout::argument	pub fn argument(&self, index: u32) -> Option<ArgumentPlace>
+ method	metal2vulkan::bind::ArgumentBufferLayout::from_descriptors	pub fn from_descriptors(descriptors: &[ArgumentDescriptor]) -> Result<ArgumentBufferLayout, ArgumentLayoutError>
+ method	metal2vulkan::bind::ArgumentBufferLayout::id_span	pub fn id_span(&self) -> u32
+ method	metal2vulkan::bind::ArgumentDescriptor::new	pub fn new(data_type: DataType, index: u32) -> ArgumentDescriptor

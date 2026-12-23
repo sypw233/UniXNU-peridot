@@ -10,7 +10,7 @@ soc = "SM8635"
 description = "Xiaomi Poco F6 / Redmi Turbo 3"
 kit = "peridot"
 # Shared kernel configuration and patch source. The hardware-facing platform
-# operations are provided by the board kit in package/ and kits/peridot/.
+# operations are provided by the board kit in package/.
 soc_source = "sm8550"
 os_profile = "ios-27.0.1-24A446"
 
@@ -164,6 +164,8 @@ BUILDID_STRING = "peridot-unixnu"
 [payload]
 # The timed fileset probe uses ArmCpu for Qualcomm CPU nodes, as on muyu.
 native_cpu_owner = true
+# kits/peridot/PeridotPower.cpp (the board kit in package/) reads sheng-pmgr=2.
+pmgr_arg = "sheng-pmgr"
 volume = "PERIDOTES"
 size_mib = 80
 # No root policies in the early boot payload.

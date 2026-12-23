@@ -10,7 +10,7 @@ commit = "e31e90a24c27ad6cbe981650d12a1a4124065b03"
 commit = "7edb88fbae296fb7c8ce2f64e115e116e566d51c"
 
 [source."ShengUfs"]
-commit = "99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0"
+commit = "31f953f472bc6c06a0483585583283a7fb3ff2ce"
 
 [source."corecrypto-2023"]
 commit = "11fba65b12d8830630e248dfa8344caf8b065f26"

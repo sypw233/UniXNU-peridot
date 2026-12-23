@@ -1,0 +1,51 @@
+diff --git a/bsd/kern/kern_descrip.c b/bsd/kern/kern_descrip.c
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -4170,6 +4170,13 @@
+ 				int resid;
+ 
+ 				error = vn_rdwr(UIO_READ,
+ 				    vp,
+ 				    (caddr_t) kernel_blob_addr,
+ 				    (int)kernel_blob_size,
+ 				    fs.fs_file_start + fs.fs_blob_start,
+ 				    UIO_SYSSPACE,
+ 				    0,
+ 				    kauth_cred_get(),
+ 				    &resid,
+ 				    p);
++				if (error) {
++					printf("peridot fcntl cs vn_rdwr error=%d resid=%d fd=%d cmd=0x%x off=%lld size=%llu type=%d\n",
++					    error, resid, fd, cmd,
++					    (long long)(fs.fs_file_start + fs.fs_blob_start),
++					    (unsigned long long)fs.fs_blob_size, vp->v_type);
++				}
+ 				if ((error == 0) && resid) {
+ 					/* kernel_blob_size rounded to a page size, but signature may be at end of file */
+ 					memset((void *)(kernel_blob_addr + (kernel_blob_size - resid)), 0x0, resid);
+@@ -4197,6 +4204,10 @@
+ 			    &blob,
+ 			    csblob_add_flags);
+ 
++			if (error) {
++				printf("peridot fcntl cs ubc_cs_blob_add error=%d fd=%d cmd=0x%x off=%lld size=%llu type=%d\n",
++				    error, fd, cmd,
++				    (long long)fs.fs_file_start,
++				    (unsigned long long)fs.fs_blob_size, vp->v_type);
++			}
++
+ 			/* ubc_blob_add() has consumed "kernel_blob_addr" if it is zeroed */
+ 			if (error) {
+ 				if (kernel_blob_addr) {
+@@ -4225,6 +4236,10 @@
+ 			}
+ 			error = copyout(&end_offset, argp, sizeof(end_offset));
+ 
++			if (error) {
++				printf("peridot fcntl cs copyout error=%d fd=%d cmd=0x%x off=%lld\n",
++				    error, fd, cmd, (long long)end_offset);
++			}
++
+ 			if (error) {
+ 				vnode_put(vp);
+ 				goto outdrop;

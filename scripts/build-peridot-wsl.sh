@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Legacy workflow for the original full peridot development checkout. The
+# format 2 device repository uses the unixnu commands documented in README.md.
 set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

@@ -1,4 +1,15 @@
 # Device-owned source pins. Shared ARM64, OS and tool sources come from UniXNU.
+#
+# The peridot component changes are kept as source snapshots in this repository
+# so they override the base submodules of the same name:
+#   drivers/Adreno740       ca2e6b0b7e9aca731a6e649eb3b6454a5856bdac
+#                           (peridot commit on Allenwdk/NativeAdreno 06c4c3a6fb54c528d3af46404232bd00719fdac4)
+#   drivers/AdrenoMetal     fb184d517b292021b2543b8b3802cbfd63b32e04
+#                           (peridot commit on UniXNU/AdrenoMetal 68c292a533f10e10342b73b18da6a78baa68b244)
+#   drivers/GopFramebuffer  2848d67262707487eabdfc2eca4a84da49348bd2
+#                           (Allenwdk/GopFramebuffer main)
+#   drivers/DarwinBoot      peridot snapshot with the arm64e v0 fileset parser fix
+#   kits/XnuPrelink         3079fb8429ed301eaa1b77d8d58d2a841be275c3
 
 [[source]]
 name = "sm8550"
