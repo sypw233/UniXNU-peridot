@@ -52,6 +52,22 @@ This repository follows the format 2 device model. Commands run from a UniXNU ch
 python3 scripts/porting-record.py check --device ../UniXNU-peridot
 ```
 
+The fixed device packaging entry is:
+
+```sh
+scripts/package.sh --dry-run --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v
+scripts/package.sh --check --os ios-27.0.1-24A446
+scripts/package.sh --os ios-27.0.1-24A446 --page-size 4k --gpu-backend m2v \
+  --uefi ../Mu-Silicium --target RELEASE
+```
+
+The complete command writes `boot/boot.img`, `payload/payload.img`,
+`kernel/kernel.macho` and `package.manifest.json` under
+`../UniXNU/out/peridot/ios-27.0.1-24A446/peridot/` in the final sibling layout.
+The package workflow runs the same script and uploads those files as a one-day
+Actions artifact. It has read-only repository permission and creates no GitHub
+Release.
+
 The shared boundary, the paired core commit and the component snapshot origins are listed in [docs/upstreaming.md](docs/upstreaming.md). An unmodified official `UniXNU/UniXNU` `main` does not contain the peridot branch changes and cannot reproduce the full image on its own.
 
 Required local inputs:
@@ -63,7 +79,7 @@ Required local inputs:
 Host checks:
 
 ```sh
-python -m pytest -q tests/peridot
+python -m unittest discover -s tests/peridot -p 'test_*.py'
 ```
 
 Tests that need a shared UniXNU package or profile source report as skipped when that source is unavailable.
@@ -77,8 +93,40 @@ Tests that need a shared UniXNU package or profile source report as skipped when
 
 See [AGENTS.md](AGENTS.md) for the complete fastboot failure, evidence selection and root-authentication rules.
 
-## Record and license
+## Project origin and upstream relationship
+
+| Repository | Relationship and responsibility |
+| --- | --- |
+| [hoshikv/UniXNU-peridot](https://github.com/hoshikv/UniXNU-peridot) | Base repository for the initial version of this project, starting from commit `110dfa9a209af3580063e200b94cbe6a485bf5b4`. The original repository contained shared profiles, CLI changes, XNU patches and peridot board files together. |
+| [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | Official core upstream for the build tools, component catalog, OS profiles and porting conventions. |
+| [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | Official-sync branch of the personal core fork. It pulls and preserves upstream `UniXNU/UniXNU` updates and carries no peridot device customization. |
+| [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | Carries the iOS 27.0.1 `24A446` OS profile, shared XNU patches, Linux/WSL toolchain adjustments and peridot build hooks. |
+| [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | Official UEFI firmware upstream for the peridotPkg and DarwinBoot firmware environment. |
+
+During reorganization, this project followed the [official UniXNU repository contribution model](https://unixnu.com/zh/contributing/repository). Shared changes were split into the personal core fork, while board configuration, device drivers and component snapshots remain in an independent device repository. The directory structure, build entry points and repository responsibilities changed substantially, so continuing as a direct fork of the hoshikv repository no longer matches the current layout. A complete build uses both the device repository and the pinned personal core branch. Upstream synchronization and source ownership are documented in [docs/upstreaming.md](docs/upstreaming.md).
+
+## Acknowledgements
+
+This project uses or references several UniXNU components, SM8635 device ports and hardware-reference projects. Some participate directly in the build. Others provide register, boot-sequence, compatibility, diagnostic or failure-boundary information.
+
+| Category | Projects |
+| --- | --- |
+| UniXNU build components | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common), [ShengUfs](https://github.com/UniXNU/ShengUfs), [DarwinBoot](https://github.com/UniXNU/DarwinBoot), [XnuPrelink](https://github.com/UniXNU/XnuPrelink), [GopFramebuffer](https://github.com/UniXNU/GopFramebuffer), [ArmCpu](https://github.com/UniXNU/ArmCpu), [ArmDTPlatform](https://github.com/UniXNU/ArmDTPlatform), [SoftwareAES](https://github.com/UniXNU/SoftwareAES), [QcomGeniSpi](https://github.com/UniXNU/QcomGeniSpi), [AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState), [VerifiedRoot](https://github.com/UniXNU/VerifiedRoot), [RamBlock](https://github.com/UniXNU/RamBlock) |
+| GPU components | [Adreno740](https://github.com/UniXNU/Adreno740), [AdrenoMetal](https://github.com/UniXNU/AdrenoMetal), [AdrenoFirmware](https://github.com/UniXNU/AdrenoFirmware), [AdrenoPM4](https://github.com/UniXNU/AdrenoPM4), [AirNir](https://github.com/UniXNU/AirNir), [ArmSmmu4K](https://github.com/UniXNU/ArmSmmu4K) |
+| Origins of modified component snapshots | [Allenwdk/NativeAdreno](https://github.com/Allenwdk/NativeAdreno), [Allenwdk/GopFramebuffer](https://github.com/Allenwdk/GopFramebuffer), [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal), [UniXNU/XnuPrelink](https://github.com/UniXNU/XnuPrelink), [UniXNU/DarwinBoot](https://github.com/UniXNU/DarwinBoot) |
+| peridot and SM8635 references | [WaLymT/UniXNU-sm8635-common](https://github.com/WaLymT/UniXNU-sm8635-common), [WaLymT/UniXNU-peridot](https://github.com/WaLymT/UniXNU-peridot), [hoshikv/xnu-kernel-peridot](https://github.com/hoshikv/xnu-kernel-peridot), [slayedkaito/xnu-kernel-peridot-amiaxf](https://github.com/slayedkaito/xnu-kernel-peridot-amiaxf), [Olegu621/xlamiOS-xnu-kernel](https://github.com/Olegu621/xlamiOS-xnu-kernel) |
+| Shared SoC, Adreno 735 and cliffs references | [Echo76945/unixnu-for-muyu](https://github.com/Echo76945/unixnu-for-muyu), [yehua123-oos/UniXNU-muyu-format2](https://github.com/yehua123-oos/UniXNU-muyu-format2), [Allenwdk/UniXNU-uke](https://github.com/Allenwdk/UniXNU-uke), [Allenwdk/Adreno735](https://github.com/Allenwdk/Adreno735), [Allenwdk/NativeMetal](https://github.com/Allenwdk/NativeMetal), [Allenwdk/UniXNU-sm7675-common](https://github.com/Allenwdk/UniXNU-sm7675-common), [tattwamashi/UniXNU-braveark](https://github.com/tattwamashi/UniXNU-braveark), [AodingGHS/UniXNU-chenfeng27](https://github.com/AodingGHS/UniXNU-chenfeng27) |
+| Android and Linux hardware references | [zeroHYH/muyu-mainline](https://github.com/zeroHYH/muyu-mainline), [yym108/xiaomi-pad-7-pro-mainline-linux](https://github.com/yym108/xiaomi-pad-7-pro-mainline-linux), [Sunshow/xiaomi-pad-7-pro-omarchy](https://github.com/Sunshow/xiaomi-pad-7-pro-omarchy), [LineageOS/android_kernel_xiaomi_sm8635](https://github.com/LineageOS/android_kernel_xiaomi_sm8635), [OnePlusOSS/android_kernel_oneplus_sm8635](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8635), [Xiaomi-Pad-7-Pro-Resources/android_device_xiaomi_sm8635-common](https://github.com/Xiaomi-Pad-7-Pro-Resources/android_device_xiaomi_sm8635-common) |
+| GPU performance and diagnostic references | [iola1999/hackios-redmi-k90-annibale](https://github.com/iola1999/hackios-redmi-k90-annibale), [iola1999/hackios-xnu-kernel](https://github.com/iola1999/hackios-xnu-kernel), [iola1999/hackios-xnu-userland](https://github.com/iola1999/hackios-xnu-userland), [none24smu/UniXNU-zeta](https://github.com/none24smu/UniXNU-zeta), [tycykp/UniXNU-OnePlus-Ace5](https://github.com/tycykp/UniXNU-OnePlus-Ace5), [Lux12138/unixnu-nabu](https://github.com/Lux12138/unixnu-nabu), [zzweiqing/UniXNU-nabu](https://github.com/zzweiqing/UniXNU-nabu), [Trijal08/UniXNU-komodo](https://github.com/Trijal08/UniXNU-komodo), [mansar1337/UniXNU-vermeer](https://github.com/mansar1337/UniXNU-vermeer), [yyx2025/UniXNU-vermeer](https://github.com/yyx2025/UniXNU-vermeer) |
+
+These sources retain the licenses and copyright notices in their respective directories. This device repository is licensed under [BSD-2-Clause-Patent](LICENSE).
+
+## Record and publication boundary
 
 Subsystem records are maintained in [porting.toml](porting.toml). General porting conventions are documented in [UniXNU device repositories](https://unixnu.com/zh/porting/device-repository) and [porting records](https://unixnu.com/zh/porting/records).
+
+Generated images, release directories, Apple inputs and vendor firmware are
+ignored by Git. CI publishes only short-lived run artifacts. Source license
+files required by the original projects remain in their source directories.
 
 Licensed under [BSD-2-Clause-Patent](LICENSE).
