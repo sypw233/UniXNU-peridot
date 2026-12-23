@@ -24,7 +24,7 @@ configuration = [
 procedure = [
   "Read https://unixnu.com/porting/device-repository and https://unixnu.com/porting/records before changing the board record.",
   "Run python3 scripts/porting-record.py check --device ../UniXNU-peridot from an official UniXNU checkout.",
-  "Use the original peridot-ios27 development checkout for complete builds until the shared OS profile, catalog updates and CLI changes listed in docs/upstreaming.md are merged upstream.",
+  "Use a UniXNU checkout that provides the shared OS profile, catalog updates and CLI changes listed in docs/upstreaming.md for complete builds until those changes are merged upstream.",
 ]
 findings = [
   "Tables merge in ARM64, SoC, OS and device order. Arrays replace inherited values, so board.toml lists the complete component, fragment, archive and patch-series selections it needs.",

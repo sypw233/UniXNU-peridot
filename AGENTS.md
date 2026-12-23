@@ -19,7 +19,7 @@
 - 恢复时先停止所有 fastboot 客户端，再停止 ADB 和诊断客户端。只有知道确切的父 Hub 和端口时，才执行一次软件 Hub 端口循环，并重新验证新的 `OKAYperidot` 探针。若没有出现新的接口，通过已授权的物理执行器长按电源键强制关机，回到 Android 后用 `adb reboot bootloader` 或文档记录的 `fastbootd` 转换重新请求 bootloader fastboot。
 - 绝不把 `Too many links` 当作上一条镜像已被接受的证据。在采集目录记录命令、端点状态、探针结果和恢复路径。
 - 本仓库处于临时 `fastboot boot` 验证阶段。不要执行 `fastboot flash`，不要修改 `super`、`userdata` 或 `vbmeta`，不要持久化测试镜像。
-- 详细证据和命令维护在原开发检出的 `peridot-ios27/docs/zh/porting/peridot-fastboot.md`。
+- 详细证据和命令保存在本地采集目录。采集目录可能包含设备串号、厂商数据或专有镜像，不提交到公开仓库。
 
 ## peridot 证据选择（必须保留）
 
