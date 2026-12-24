@@ -75,6 +75,7 @@ extern unsigned boot_ui_trace_hot_rows(char [][120], unsigned) __attribute__((we
 static uint32_t shot_width, shot_height;   // the half-resolution screenshot; 0 when there is no scanout
 // Scene screenshots taken while the run goes (boot_diag_shot_tick): up to DiagShots of the panel at quarter resolution, kept in memory and
 // exported as screen-<seconds of log time>.bgrx, so a scene that is gone by the export is still on file. They are analysed by code only.
+// sheng-diag-shots=0 disables only these scene snapshots; IPC tracing still runs.
 enum {DiagShots = 24};   // every 8 s from 90 s to 274 s at quarter resolution: the scene of each moment of the user's session
 static uint8_t *shot_data[DiagShots];
 static uint32_t shot_time[DiagShots], shot_w, shot_h, shot_taken;
@@ -360,6 +361,9 @@ static void ipc_trace_tick(void) {
 // Called once per log round with the seconds of log time: takes the next scene screenshot when it is due.
 void boot_diag_shot_tick(unsigned now) {
   ipc_trace_tick();
+  unsigned shots = 1;
+  PE_parse_boot_argn("sheng-diag-shots", &shots, sizeof shots);
+  if (!shots) return;
   if (shot_taken >= DiagShots || now < shot_at[shot_taken]) return;
   PE_Video video = {};
   if (!(&native_gop_virtual && native_gop_virtual && !PE_current_console(&video) && video.v_depth == 32 && video.v_width >= 2 && video.v_height >= 2 &&

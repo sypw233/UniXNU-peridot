@@ -551,11 +551,10 @@ def main():
     policies = policies.resolve()
     # The resolved build tree links the device package as kits/peridot. An
     # explicit device checkout keeps package/ and drivers/ side by side.
-    package_dirs = [device / 'package']
     if device != tree:
-        package_dirs += [device / 'kits/peridot', tree / 'kits/peridot', tree / 'package']
+        package_dirs = [device / 'package', device / 'kits/peridot', tree / 'kits/peridot', tree / 'package']
     else:
-        package_dirs += [tree / 'kits/peridot', tree / 'package']
+        package_dirs = [tree / 'kits/peridot', tree / 'package']
 
     def device_source(relative, *extra):
         for directory in list(extra) + package_dirs + [device, tree]:

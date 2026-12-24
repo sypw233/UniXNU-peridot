@@ -578,6 +578,34 @@ class BootLogPolicyTest(unittest.TestCase):
         self.assertIn('j.get("sheng_diag_export_seconds") == diag_export', timed)
         self.assertIn('j.get("sheng_diag_mode") == diag_mode', timed)
 
+    def test_diagnostic_scene_shots_can_be_disabled_without_stopping_ipc_trace(self):
+        source = (ROOT / 'package/BootDiagExport.c').read_text()
+        tick = source[source.index('void boot_diag_shot_tick(unsigned now) {'):]
+        tick = tick[:tick.index('\n}') + 2]
+        self.assertIn(
+            'unsigned shots = 1;\n'
+            '  PE_parse_boot_argn("sheng-diag-shots", &shots, sizeof shots);\n'
+            '  if (!shots) return;',
+            tick,
+        )
+        self.assertLess(tick.index('ipc_trace_tick();'), tick.index('if (!shots) return;'))
+        self.assertLess(tick.index('if (!shots) return;'), tick.index('IOMallocAligned'))
+        board = (ROOT / 'board.toml').read_text()
+        self.assertIn('"sheng-diag-shots=0",', board)
+        timed = (ROOT / 'scripts/peridot-timed-test.py').read_text()
+        self.assertIn('sheng-diag-shots=0', timed)
+
+    def test_device_package_precedes_stale_core_tree_copy(self):
+        source = (ROOT / 'scripts/build-sheng-source-storage.py').read_text()
+        self.assertIn(
+            "    if device != tree:\n"
+            "        package_dirs = [device / 'package', device / 'kits/peridot', "
+            "tree / 'kits/peridot', tree / 'package']\n"
+            "    else:\n"
+            "        package_dirs = [tree / 'kits/peridot', tree / 'package']\n",
+            source,
+        )
+
     def test_disabled_log_groups_skip_expensive_probes(self):
         source = (ROOT / 'package/BootLog.c').read_text()
         expected = (

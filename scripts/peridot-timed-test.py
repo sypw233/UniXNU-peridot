@@ -197,6 +197,8 @@ expected_kernel_args = (
     "-v serial=3 use_contiguous_hint=0 debug=0x14e kt_fixed_zones=120 "
     "offline-hid-home=1 offline-hid-input=1 "
     "offline-mobile-graphics-client=1 offline-apfs-load=1 boot-progress=2 "
+    + ("log-display=1 " if legacy_display_scale is None else "")
+    + "sheng-diag-shots=0 "
     "sheng-gpu-power=9 sheng-gpu-owned-coherent=1 sheng-gpu-metal=2 "
     "sheng-gpu-addon=1 "
     "sheng-gpu-preempt=2 sheng-gpu-dcvs=1 gpu-pool=1 "

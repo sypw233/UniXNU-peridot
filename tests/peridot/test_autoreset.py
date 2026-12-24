@@ -133,6 +133,7 @@ class AutoresetBuildMetadataTest(unittest.TestCase):
             "-v serial=3 use_contiguous_hint=0 native-source-storage=1 "
             "native-ufs-root=1 sheng-pmgr=2 sheng-log=1 "
             "sheng-log-sync=0 sheng-autoreset=90 sheng-diag=1 "
+            "sheng-diag-shots=0 "
             "boot-ui-trace=1 log-sys=1 sheng-diag-export=65 "
             "boot-ui-focus=backboardd boot-ui-focus2=SpringBoard "
             "boot-ui-focus3=launchd_cache_loader boot-ui-focus4=prng_seedctl "
