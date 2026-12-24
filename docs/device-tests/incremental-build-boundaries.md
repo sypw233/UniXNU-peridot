@@ -701,3 +701,20 @@ GPU context 页已恢复默认 cacheable，但 CPU 映射使用 write-combined �
 CPU 写入的 SQE/ring 可能仍被默认 cacheable 的物理页缓存别名遮住。现只在
 CPU 写完 SQE、ring、memptrs 和 power-up 列表后按 descriptor 的物理段执行
 clean/invalidate，CPU 读 fence 前执行 invalidate；不改变页属性。
+
+## 2026-12-25 CP 取指与首条命令成功，scratch 读前缺少 invalidate
+
+**真机结果**（capture `out/captures/20261225-064721-a3bc50d724/`）：
+
+- 镜像 `a3bc50d724b6bbf07722fce1da632bbe8d01151aa166e5bf9fa1db620cf415ed`，
+  source `fecbd8fd8cd397a6a623d154ebcef4fde70994ba88e518972e2fa0ea4f4c9702`。
+- 系统运行 202 秒；`X4 H2 R1 I100000 F0 r1c/1c` 表明 CP 空闲且已消费到
+  WPTR，`I=0x100000` 是 `CP_CACHE_FLUSH_TS` fence 中断。
+- `[ring]` 记录 `fence=1 ring 0..11 words=17` 与
+  `fence=2 ring 11..1c words=11`：CP init 和 `CP_MEM_WRITE` 两条提交都已
+  完成，不再出现 illegal instruction。
+- 探针未继续到 zap/Metal，因为 `CP_MEM_WRITE` 后直接读取 CPU 映射的 scratch
+  页，没有先 invalidate 该页的旧 cache 行，读回的仍是 0。
+
+现于 scratch fence 完成后对 buffer 4 执行物理页 invalidate，再判断 GPU 写入
+的 `0x5e9a740`。

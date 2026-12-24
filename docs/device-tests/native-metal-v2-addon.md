@@ -397,3 +397,15 @@ SQE/ring/memptrs 做局部可见性处理。
 `HDR` 不是有效 header。下一轮改为 `ADDR=0` 读 PC、`ADDR=1` 读 header，并对
 CPU 写入的 SQE/ring/memptrs/power-up 物理页做局部 clean/invalidate，CPU 读
 fence 前做 invalidate，不改页属性。
+
+## 2026-12-25 CP 取指与首条命令成功
+
+镜像 `a3bc50d724b6bbf07722fce1da632bbe8d01151aa166e5bf9fa1db620cf415ed`
+（source `fecbd8fd8cd397a6a623d154ebcef4fde70994ba88e518972e2fa0ea4f4c9702`）
+在 capture `out/captures/20261225-064721-a3bc50d724/` 中运行 202 秒。
+`X4 H2 R1 I100000 F0 r1c/1c` 与 `[ring] fence=1/fence=2` 表明 CP 已取指并
+完成 CP init 和 `CP_MEM_WRITE`，illegal instruction 消失。
+
+探针停在 scratch 判定：GPU 写入后 CPU 直接读缓存别名，未先 invalidate，
+仍看到旧值 0。现于 fence 完成后对 scratch 物理页执行 invalidate，再读取
+`0x5e9a740`。

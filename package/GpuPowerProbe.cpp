@@ -1981,6 +1981,8 @@ void gpuStart() {
     c[5] = uint32_t(gRing.submit(words, 4, &fence));
     if (c[5]) {cpRow("wref"); return;}
     c[6] = gRing.wait(fence, &clock, 200000, &c[4]);
+    const IOReturn scratchCache = gpuBufferMaintain(4, NativeAdrenoInvalidate);
+    if (scratchCache) {snprintf(row, sizeof row, "C7 scratch cache %x", unsigned(scratchCache)); setRow(7, row); return;}
     c[7] = scratch[0];
     c[0] = c[6] ? 8 : (c[7] == 0x5e9a740 ? 10 : 9);
     // C10 = the GPU wrote the scratch word through its own 4K context and signalled the fence.
