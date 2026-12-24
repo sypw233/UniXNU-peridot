@@ -358,3 +358,16 @@ Adreno735 的 preemption record 为 0x225000 字节。现改为分散页分配�
 `R800005`、`r0/11`，因此已撤回该 boot arg。下一镜像在 CP wait 超时时记录
 `CP_INTERRUPT_STATUS`、`CP_PROTECT_STATUS`、`CP_STATUS_1` 及 CP RB/SQE
 寄存器读回，继续定位 CP 取指失败原因。
+
+## 2026-12-25 CP illegal instruction：GPU context 改用 write-combined
+
+镜像 `dc97a1eb5c8b58ecb203f4a4f7929d9425c83a4660a639374c58de086db948e2`
+（source `4aeebc0b747add881513af45f42bfdf4819e05d5b64d0fd46ef00194efe30ee6`）
+在 capture `out/captures/20261225-054538-dc97a1eb5c/` 中临时启动。`msgbuf` 中
+`UKE GPU CP wait status=1 seen=0 R=800005 I=200 F=0 CI=80 CP=0 S1=80000006
+RB=200000 RC=20c SB=100000 SC=1`：`CI=0x80` 为 `CP_ILLEGAL_INSTR_ERROR`，
+而 RB/SQE 基址与使能读回正确。
+
+GPU context buffer 之前仍为默认 cacheable，ring/SQE 发布只有 `DSB`；现改为
+`makeWriteCombined()`，与 Normal non-cacheable 的 SMMU 映射一致，并补充
+`CP_SQE_STAT` PC/header 诊断。

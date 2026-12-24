@@ -44,7 +44,7 @@ IOReturn NativeAdrenoGpuContext::bringUp(const ArmSmmu4KIo *io,unsigned bank,uns
          * after each store through the kernel's mapping, as probeBuffer does), so no table that maps them and no submission cleans
          * them. Every process table maps all of them: cleaning their 8548 KiB at each submission was 351 of a submission's 579 us
          * (macOS run61). */
-        if(!status)status=buffers_[i].declareSynchronized();
+        if(!status)status=buffers_[i].makeWriteCombined();
         buffers_[i].declareShared();
     }
     if(!status) {

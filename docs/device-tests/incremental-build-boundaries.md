@@ -653,3 +653,19 @@ descriptor，`GpuPowerProbe` 通过 descriptor 建立完整 CPU 映射；分配�
 下一镜像在 CP wait 超时时把 `CP_INTERRUPT_STATUS`、`CP_PROTECT_STATUS`、
 `CP_STATUS_1`、`CP_RB_BASE/CNTL`、`CP_SQE_INSTR_BASE` 和 `CP_SQE_CNTL`
 读回写入 `msgbuf`，以区分 CP 硬件错误、保护错误和取指配置问题。
+
+## 2026-12-25 CP 报 illegal instruction：GPU buffer 改为 write-combined
+
+**真机结果**（capture `out/captures/20261225-054538-dc97a1eb5c/`）：
+
+- 镜像 `dc97a1eb5c8b58ecb203f4a4f7929d9425c83a4660a639374c58de086db948e2`，
+  source `4aeebc0b747add881513af45f42bfdf4819e05d5b64d0fd46ef00194efe30ee6`。
+- `msgbuf`：`UKE GPU CP wait status=1 seen=0 R=800005 I=200 F=0 CI=80
+  CP=0 S1=80000006 RB=200000 RC=20c SB=100000 SC=1`。
+- `CI=0x80` 是 `CP_ILLEGAL_INSTR_ERROR`；RB 基址/控制与 SQE 基址/使能读回
+  均正确，说明寄存器配置已写入。
+
+GPU context 的 11 个 buffer 仍使用 `declareSynchronized()`，页属性为默认
+cacheable，而 ring/SQE 发布只做 `DSB`，没有 cache clean；CP 可能读到陈旧的
+零数据。现改为 `makeWriteCombined()`，使页属性与 SMMU 的 Normal non-cacheable
+映射一致，并在超时日志中追加 `CP_SQE_STAT` 的 PC/header。

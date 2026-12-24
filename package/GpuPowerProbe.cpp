@@ -1916,9 +1916,11 @@ void gpuStart() {
         const uint32_t ci = gpuRd(A740_CP_INTERRUPT_STATUS), cp = gpuRd(0x824), s1 = gpuRd(0x825);
         const uint32_t rb = gpuRd(A740_CP_RB_BASE), rc = gpuRd(A740_CP_RB_CNTL);
         const uint32_t sb = gpuRd(A740_CP_SQE_INSTR_BASE), sc = gpuRd(A740_CP_SQE_CNTL);
-        IOLog("UKE GPU CP wait status=%u seen=%u R=%x I=%x F=%x CI=%x CP=%x S1=%x RB=%x RC=%x SB=%x SC=%x\n",
+        gpuWr(A740_CP_SQE_STAT_ADDR, 0);
+        const uint32_t pc = gpuRd(A740_CP_SQE_STAT_DATA), hdr = gpuRd(A740_CP_SQE_STAT_DATA);
+        IOLog("UKE GPU CP wait status=%u seen=%u R=%x I=%x F=%x CI=%x CP=%x S1=%x RB=%x RC=%x SB=%x SC=%x PC=%x HDR=%x\n",
               c[3], c[4], gpuRd(A740_RBBM_STATUS), gpuRd(A740_RBBM_INT_0_STATUS), gpuRd(A740_CP_HW_FAULT),
-              ci, cp, s1, rb, rc, sb, sc);
+              ci, cp, s1, rb, rc, sb, sc, pc, hdr);
         cpRow(c[3] == NativeAdrenoRingFenceTimeout ? "to" : "flt");
         return;
     }
