@@ -2,6 +2,7 @@
 """Add the peridot GMU/SMMU/PM4 kits and firmware planner objects to the NativeAdreno archive."""
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
+from kernel_target import TRIPLE, check_object
 ROOT = Path(__file__).resolve().parents[1]
 if os.environ.get('XNU_NATIVE_ADRENO', '0') != '1' and '--force' not in sys.argv[1:]:
     print('SKIP: NATIVE_ADRENO is off for this configuration')
@@ -26,6 +27,9 @@ sources += sorted(p for p in (ROOT / 'drivers/Adreno740').glob('NativeAdreno*.cp
                   if p.name not in ('NativeAdrenoClient.cpp', 'NativeAdrenoService.cpp', 'NativeAdrenoAccelerator.cpp'))
 # NativeAdrenoAccelerator.cpp is built staged by build-native-adreno-accelerator.py (its initializer must not run at boot).
 # NativeAdrenoService.cpp is the archive's NativeAdreno.o from build-arm-driver.py; start from that object only.
+generated_headers = sorted((ROOT / 'build/sheng-gmu').glob('*.h'))
+generated_headers += [ROOT / 'build/sheng-gpu-smmu/ShengGpuSmmuSource.h']
+generated_identity = b'\0'.join(p.read_bytes() for p in generated_headers if p.is_file())
 for source in sources:
     recipe = c_recipe if source.suffix == '.c' else cxx_recipe
     obj = out / (source.stem + ('.kit.o' if source.suffix == '.c' else '.o'))
@@ -51,7 +55,9 @@ for source in sources:
                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-unnecessary-virtual-specifier']
     stamp = out / (obj.name + '.stamp')
-    identity = hashlib.sha256(source.read_bytes() + b'\0' + json.dumps(command).encode()).hexdigest()
+    identity = hashlib.sha256(
+        source.read_bytes() + b'\0' + generated_identity + b'\0' + json.dumps(command).encode()
+    ).hexdigest()
     if obj.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
         objects.append(obj)
         continue
@@ -91,8 +97,9 @@ for label, role in embedded:
     present += 1
 if present:
     (out / 'firmware.S').write_text('\n'.join(assembly) + '\n')
-    subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-Wno-incompatible-sysroot',
+    subprocess.run(['xcrun', 'clang', '-target', TRIPLE, '-Wno-incompatible-sysroot',
                     '-c', out / 'firmware.S', '-o', out / 'firmware.o'], check=True)
+    check_object((out / 'firmware.o').read_bytes(), 'GMU firmware')
     objects.append(out / 'firmware.o')
     # Put the strong firmware definitions before the weak empty defaults so
     # the archive index resolves every firmware image to the embedded bytes.

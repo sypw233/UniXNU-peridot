@@ -2290,8 +2290,8 @@ void gpuOn() {
     io.barrier(io.cookie);
     g[3] = rd(ShengGmuCore, kGxStatus);
     // a6xx_gmu_set_initial_freq -> a6xx_hfi_set_freq: {ack_type 1 (blocking), freq index, bw index}. `sheng-gpu-perf=<n>` picks the
-    // GPU OPP (1 = 220 MHz ... 8 = 680 MHz, default 1) and the bandwidth level that OPP's opp-peak-kBps names; the bandwidth vote is
-    // also the DDR floor while the GPU is on (no GPU DCVS changes either afterwards).
+    // GPU OPP index in the ascending HFI table (1 = lowest, SHENG_GPU_OPPS-1 = highest, default 1) and the bandwidth level that
+    // OPP's opp-peak-kBps names; the bandwidth vote is also the DDR floor while the GPU is on (no GPU DCVS changes either afterwards).
     unsigned perf = 1, bw = 1;
     PE_parse_boot_argn("sheng-gpu-perf", &perf, sizeof(perf));
     perf = ShengGmuPerfVote ? ShengGmuPerfVote(perf, &bw) : 1;

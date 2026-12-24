@@ -467,3 +467,36 @@ CPU 视图，然后继续验证 GMU context、SMMU、冷启动和 Metal 发布�
 `AdrenoHfiArcVotes()`/`AdrenoHfiStartupValidate()` 要求频率和 level 升序；
 `AdrenoHfiStartupValidate()` 会拒绝降序表。下一步把 GPU OPP 表规范为升序并
 增加回归检查，然后重新打包验证 GMU 冷启动。
+
+## 2026-12-25 OPP 与强固件修复：进入固件加载，phase 5 超时
+
+**修法**：GPU OPP 表改为频率和 level 升序，
+`scripts/prepare-peridot-gmu.py` 增加记录表顺序检查，
+`tests/peridot/test_gmu_votes.py` 覆盖接受升序和拒绝降序。另将
+`scripts/build-adreno740-kits.py` 的固件汇编目标从固定
+`arm64-apple-ios17.0` 改为 `kernel_target.TRIPLE`；此前 arm64e 内核链接到了
+弱空固件。新 `firmware.o` 的 Mach-O 为 `ARM64 E PAC00`，内核的 arm64e 切片中
+`_native_adreno_firmware_image` 是 strong external 符号。
+
+**真机结果**（capture `out/captures/20261225-021852-3acbe52519/`，临时
+`fastboot boot`，未写入任何分区）：
+
+- 镜像 SHA-256
+  `3acbe52519ed700ea1f2170c56b63636229e0f70de4e0412fe51ead36abc4352`；kernel
+  `source_sha256`
+  `49ae8fd3df8020c9f5c16d6860cb35c8e3d115cb149141c4ca68917ebaab3160`。
+- 持久 BootLog 归属通过；`A files=6 wr=6 same=0 fail=0 err=0 mount=5/0`。
+- 持久槽位中短暂出现 `X7 S running`，随后为
+  `X4 GPU m7 G1/0/0/0>G1/1/0/0`、
+  `X6 P1 g0 k0 e0 t0 n0 0ms s0 h0 r0`、
+  `X7 S6 ph5 h1 f0 H0 r00 a0 c0 v1`。
+- `S6` 表示 `ShengGmuTimeout`，`ph5` 表示已释放 CM3 复位并轮询
+  `REG_GMU_CM3_FW_INIT_RESULT`；`h1` 是完整固件哈希验证通过，`v1` 是初始
+  reset/retention/RSC/HFI 状态检查通过。`f0`、`H0`、`r00` 表明固件没有设置
+  init result，HFI 未就绪。
+- `[display state]` 仍全零，`prepare calls=0`；未到 `publishMetal()` 或
+  `IOAcceleratorES`，未出现 SpringBoard UI。
+
+**下一步**：对照 SM8635/A740 的 GMU cold-start 序列，核对释放复位前的
+TCM/icache 映射、启动配置和 CM3 时钟/复位极性，找出固件未写
+`FW_INIT_RESULT` 的原因。

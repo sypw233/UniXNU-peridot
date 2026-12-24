@@ -178,3 +178,34 @@ UI，才视为显示栈推进。
 `scripts/data/peridot-gpu-inputs.json` 的 `gpu_opps` 按频率降序，而 HFI 启动
 配置要求升序；这是下一处修复点。`[display state]` 仍全零、`prepare calls=0`，
 `backboardd` 仍在 `EXC_ARM_DA_ALIGN` 崩溃，未出现 SpringBoard UI。
+
+## 2026-12-25 OPP 升序与 arm64e 强固件结果
+
+镜像 `3acbe52519ed700ea1f2170c56b63636229e0f70de4e0412fe51ead36abc4352`
+（source `49ae8fd3df8020c9f5c16d6860cb35c8e3d115cb149141c4ca68917ebaab3160`）
+在 capture `out/captures/20261225-021852-3acbe52519/` 中临时启动，持久 BootLog
+归属通过。
+
+本轮修正两处输入问题：
+
+- 将 `scripts/data/peridot-gpu-inputs.json` 的 `gpu_opps` 改为 HFI 要求的频率、
+  level 升序，并在 `scripts/prepare-peridot-gmu.py` 加入拒绝非升序表的检查。
+- `scripts/build-adreno740-kits.py` 改为按内核实际目标编译 `firmware.o`。此前
+  对象固定为 `arm64-apple-ios17.0`，导致 arm64e 内核链接到弱空固件。新对象由
+  `llvm-nm` 确认 `_native_adreno_firmware_image` 为 arm64e 切片中的强外部符号。
+
+真机持久日志首次出现短暂的 `X7 S running`，说明
+`ShengGmuLoadAndStartHfi()` 已实际执行。最终状态为：
+
+- `X4 GPU m7 G1/0/0/0>G1/1/0/0`
+- `X6 P1 g0 k0 e0 t0 n0 0ms s0 h0 r0`
+- `X7 S6 ph5 h1 f0 H0 r00 a0 c0 v1`
+
+`S6` 是 `ShengGmuTimeout`，`ph5` 对应释放 CM3 复位后等待
+`REG_GMU_CM3_FW_INIT_RESULT`；`h1` 证明完整固件哈希已验证，`v1` 证明起始
+reset/retention/RSC/HFI 状态检查通过。`f0`、`H0` 和 `r00` 表示固件仍未写入
+初始化结果，HFI 也未就绪。探针随后重置并保留资源，没有到达 `publishMetal()`、
+`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
+
+下一步是核对 CM3 启动所需的寄存器写入、TCM/icache 映射和启动地址配置，定位
+固件为何在释放复位后没有产生 `FW_INIT_RESULT`。

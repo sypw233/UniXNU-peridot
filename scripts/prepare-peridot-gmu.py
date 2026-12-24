@@ -456,6 +456,25 @@ def load_inputs():
     return json.loads(DATA.read_text())
 
 
+def validate_recorded_opps(data):
+    limits = {'gpu_opps': 16, 'gmu_opps': 4}
+    for kind, limit in limits.items():
+        entries = data['dt'][kind]
+        if not 2 <= len(entries) <= limit:
+            raise SystemExit('recorded %s count is outside 2..%d' % (kind, limit))
+        if entries[0]['hz'] or entries[0]['level']:
+            raise SystemExit('recorded %s must start at zero' % kind)
+        for previous, current in zip(entries, entries[1:]):
+            if current['hz'] <= previous['hz']:
+                raise SystemExit('recorded %s is not ascending by frequency' % kind)
+            if current['level'] < previous['level']:
+                raise SystemExit('recorded %s is not ascending by level' % kind)
+    bandwidths = data['dt']['bandwidths_kbps']
+    if (not bandwidths or bandwidths[0] != 0 or
+            any(current <= previous for previous, current in zip(bandwidths, bandwidths[1:]))):
+        raise SystemExit('recorded GPU bandwidth table is not a rising list with a zero level')
+
+
 def device_gpu():
     """The device repository's board.toml, when the derive mode runs there."""
     path = ROOT / 'board.toml'
@@ -498,6 +517,7 @@ def build(args):
         print('SKIP: NATIVE_ADRENO is off for this configuration')
         return
     data = load_inputs()
+    validate_recorded_opps(data)
     board = recorded_board(data)
     target = device_gpu()
     if target:
