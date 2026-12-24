@@ -549,3 +549,19 @@ watchdog 返回 bootloader；该实现已撤回。
 映射无需每次 barrier 做 16 MiB 级物理 cache 维护。主机单测确认五个 payload
 均为 write-combined，且释放时恢复默认属性；下一步重新构建并真机验证
 `FW_INIT_RESULT`。
+
+## 2026-12-25 write-combined 仍卡住：定位 phase
+
+**真机结果**（capture `out/captures/20261225-034310-d6e95ccc1d/`）：
+
+- 镜像 `d6e95ccc1d2ac9cd50dbe77421ab5b8d47e253a1c811145566254bc47ea231da`，
+  source `0e16a683d3b6577af1a61446abbb057278697dcfdd088024a48b26b9f5addefe`。
+- `[maint] alloc 10/32888`、`[wc] passes=47 ms=1 MiB=32`，说明额外的五个
+  write-combined 分配维护已完成，且没有 per-barrier 16 MiB 维护。
+- 但 `X7` 仍为 `S running`，持久日志只到 10 秒，设备约 460 秒后由 idle
+  watchdog 返回 bootloader；未到 `publishMetal()` 或 SpringBoard UI。
+
+**下一步**：已为 `ShengGmuConfig` 增加可选 `progress(cookie, phase)`，在
+`ShengGmuLoadAndStartHfi()` 的 1..7 阶段、load 返回及 HFI 启动返回时报告。
+`GpuPowerProbe` 将最后阶段显示在 `X7`，下轮可区分 phase 5、HFI 或返回后的
+MMIO/`gpuOn()` 阻塞。

@@ -338,6 +338,13 @@ int coldNow(void *, uint64_t *us) {
     return 0;
 }
 int coldWait(void *, unsigned us) {IODelay(us); return 0;}
+void coldProgress(void *, uint32_t phase) {
+    char row[32];
+    if (phase & 0x100u) snprintf(row, sizeof row, "S proto %u", phase & 0xffu);
+    else if (phase & 0x80u) snprintf(row, sizeof row, "S load %u", phase & 0x7fu);
+    else snprintf(row, sizeof row, "S phase %u", phase);
+    setRow(7, row);
+}
 void readGmuState(uint32_t out[4]) {
     // The same four words gmuPrerequisites reads, through the cold-start windows.
     volatile uint8_t *core = gColdMmio.windows[0].cpu, *rscc = gColdMmio.windows[1].cpu, *misc = gColdMmio.windows[4].cpu;
@@ -2369,6 +2376,8 @@ void gmuColdStart(const gpb_result &r) {
     d = {};
     if (ShengGmuBindMmio(&gColdMmio, &d.io)) {setRow(7, "S bind refused"); return;}
     d.services = {nullptr, coldSha256, coldNow, coldWait};
+    gColdConfig.progress = coldProgress;
+    gColdConfig.progress_cookie = nullptr;
     gColdConfig.chip_id = 0x43030b00;
     gColdConfig.firmware = native_adreno_firmware_image;
     gColdConfig.firmware_bytes = static_cast<size_t>(native_adreno_firmware_image_size);

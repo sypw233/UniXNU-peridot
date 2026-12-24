@@ -88,6 +88,10 @@ static ShengGmuStatus validate(ShengGmuDevice *d,const ShengGmuConfig *c,ShengGm
     for(unsigned i=0;i<32;++i)if(r->complete_sha256[i]!=sheng_gmu_firmware_sha256[i])return ShengGmuFirmware;
     r->complete_hash_verified=1;return ShengGmuSuccess;
 }
+static void progress(const ShengGmuConfig *c,uint32_t phase)
+{
+    if(c->progress)c->progress(c->progress_cookie,phase);
+}
 ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c,ShengGmuResult *r)
 {
     if(!r)return ShengGmuArgument;
@@ -97,7 +101,7 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
     AdrenoFirmwareBlock blocks[32];size_t count=0;
     if(AdrenoFirmwarePlanGmu(c->firmware,c->firmware_bytes,regions,3,blocks,32,&count)!=AdrenoFirmwareSuccess || count!=15)
         return ShengGmuFirmware;
-    r->phase=1;uint32_t value;
+    r->phase=1;progress(c,1);uint32_t value;
     if(core_read(d,REG_GMU_CM3_SYSRESET,&value,r))return ShengGmuIoError;
     if(value!=1)return ShengGmuBusy;
     r->reset_verified=1;
@@ -108,7 +112,7 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
     if(core_read(d,REG_GMU_HFI_CTRL_STATUS,&value,r))return ShengGmuIoError;
     if(value&1)return ShengGmuStateMismatch; /* A stale ready bit cannot pass. */
     status=check_faults(d,r);if(status!=ShengGmuSuccess)return status;
-    r->phase=2;
+    r->phase=2;progress(c,2);
     d->boot_attempted=1;
     for(unsigned i=0;i<SHENG_GMU_RSC_SETUP_COUNT;++i) {
         const ShengGmuSetupWrite *w=sheng_gmu_rsc_setup+i;
@@ -128,7 +132,7 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
     if(AdrenoHfiInitializeStopped(&d->hfi,c->hfi.cpu,c->hfi.bytes,c->hfi.iova,d,notify)!=AdrenoHfiSuccess) {
         status=ShengGmuArgument;goto failed;
     }
-    r->phase=3;
+    r->phase=3;progress(c,3);
     for(size_t i=0;i<count;++i) {
         const AdrenoFirmwareBlock *b=blocks+i;
         /* Zero-size records authorize no allocation or write. The pinned
@@ -159,7 +163,7 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
             if(value!=le32(c->firmware+b->payload_offset+at)) {status=ShengGmuStateMismatch;goto failed;}
         }
     }
-    r->phase=4;
+    r->phase=4;progress(c,4);
     if(core_write(d,REG_GMU_CM3_FW_INIT_RESULT,0,r) ||
         core_write(d,REG_GMU_CM3_BOOT_CONFIG,2,r) ||
         core_write(d,REG_GMU_HFI_QTBL_ADDR,(uint32_t)c->hfi.iova,r) ||
@@ -187,17 +191,17 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
     }
     r->reset_verified=0;
     if(core_write(d,REG_GMU_CM3_SYSRESET,0,r) || d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
-    r->phase=5;
+    r->phase=5;progress(c,5);
     status=poll(d,REG_GMU_CM3_FW_INIT_RESULT,mask,ready,c->poll_budget,&r->firmware_init_result,r);
     if(status!=ShengGmuSuccess)goto failed;
     r->firmware_ready_observed=1;
     if(core_write(d,REG_GMU_HFI_CTRL_INIT,1,r) || d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
-    r->phase=6;
+    r->phase=6;progress(c,6);
     status=poll(d,REG_GMU_HFI_CTRL_STATUS,1,1,c->poll_budget,&r->hfi_status,r);
     if(status!=ShengGmuSuccess)goto failed;
     status=check_faults(d,r);if(status!=ShengGmuSuccess)goto failed;
     if(d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
-    r->hfi_ready_observed=1;r->phase=7;return ShengGmuSuccess;
+    r->hfi_ready_observed=1;r->phase=7;progress(c,7);return ShengGmuSuccess;
 failed:
     reset_after_failure(d,r);return status;
 }
@@ -240,8 +244,10 @@ ShengGmuStatus ShengGmuColdStart(ShengGmuDevice *d,const ShengGmuConfig *c,
     if(d->poisoned || d->startup.poisoned)return ShengGmuPoisoned;
     if(d->startup.attempted || d->startup.completed)return ShengGmuBusy;
     ShengGmuStatus status=ShengGmuLoadAndStartHfi(d,c,&r->load);
+    progress(c,0x80u|(uint32_t)status);
     if(status!=ShengGmuSuccess)return status;
     r->protocol_status=AdrenoHfiStartupRun(&d->startup,&d->hfi,config,&services,&r->protocol);
+    progress(c,0x100u|(uint32_t)r->protocol_status);
     if(r->protocol_status==AdrenoHfiStartupSuccess)return ShengGmuSuccess;
     switch(r->protocol_status) {
     case AdrenoHfiStartupClockError:case AdrenoHfiStartupWaitError:status=ShengGmuClockError;break;

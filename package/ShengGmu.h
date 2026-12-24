@@ -30,6 +30,8 @@ typedef struct {
     const uint8_t *firmware;size_t firmware_bytes;
     ShengGmuMemory icache,dummy,debug,log,hfi;
     unsigned poll_budget;
+    void (*progress)(void *, uint32_t);
+    void *progress_cookie;
 } ShengGmuConfig;
 typedef struct {
     ShengGmuIo io;ShengGmuServices services;AdrenoHfi hfi;

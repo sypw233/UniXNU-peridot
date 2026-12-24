@@ -243,6 +243,22 @@ barrier 上重复执行，最终停在 `X7 S running`，持久日志只到 10 �
 
 本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
 
+## 2026-12-25 write-combined 后仍卡住：增加 phase 回调
+
+镜像 `d6e95ccc1d2ac9cd50dbe77421ab5b8d47e253a1c811145566254bc47ea231da`
+（source `0e16a683d3b6577af1a61446abbb057278697dcfdd088024a48b26b9f5addefe`）
+在 capture `out/captures/20261225-034310-d6e95ccc1d/` 中临时启动，持久 BootLog
+归属通过。`[maint]` 为 `alloc 10/32888`，`[wc]` 为
+`passes=47 ms=1 MiB=32`：五个 payload 的 write-combined 分配维护已执行，后续
+barrier 不再做 16 MiB flush，但设备仍停在 `X7 S running`，持久日志只到 10 秒，
+约 460 秒后由 idle watchdog 返回 bootloader。
+
+因此卡点不在 cache flush，也不能仅凭 `X7 S running` 判断是 phase 5。已给
+`ShengGmuConfig` 增加可选 `progress(cookie, phase)` 回调：load 阶段报告 1..7，
+load 返回报告 `0x80|status`，HFI 启动返回报告 `0x100|protocol_status`。
+`GpuPowerProbe` 把它显示在 `X7` 行，下一镜像可区分 `FW_INIT`、HFI ready 和
+返回后的 `readGmuState()`/`gpuOn()` 路径。
+
 ## 2026-12-25 按 span 清理实验失败，改用页级 write-combined
 
 镜像 `a7c841d453d780248f721a380c2e246d2350d65018ae6a7fbff1648f0db156a6`
