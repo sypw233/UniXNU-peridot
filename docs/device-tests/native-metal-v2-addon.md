@@ -159,3 +159,22 @@ python3 pack/build-peridot-entry.py \
 把 descriptor 映射成 write-combined 的内核 CPU 视图。只有 `IOAcceleratorES`
 发布、`CAMetalContextCreate` 不再失败、`prepare calls` 增长或出现 SpringBoard
 UI，才视为显示栈推进。
+
+## 2026-12-25 GMU context 分配修复结果
+
+镜像 `f4adf215f644660e8ba2e6a5af0bfe1ff9056460ad761dbdc39b096e7c95ccd2`
+（source `20b45a9048dcd40fde62fedcdb6f62f32c408a4f32ff95417eba0a7eb771c83f`）
+在 capture `out/captures/20261225-013800-f4adf215f6/` 中临时启动，持久 BootLog
+归属通过。GMU payload 改为分散页后，`GMUCTX step 1` 不再阻塞：
+
+- `X4 GPU m9 io=0 pw11 G1/0/0/0`
+- `X5 C s7 f0 l3 u2/1 pe0000005 o1 h505 g303`
+- `X6 pe0000005 o1 l44440016 g0303 h505 b111013 v3`
+- `X7 S skip c7/0 p0 s1 i1`
+
+`C s7 f0` 表明时钟序列完成，`G1/0/0/0` 是 GMU reset/retention/RSC/HFI 状态。
+`S skip ... p0 s1 i1` 表明命令数据库解析成功，但
+`ShengGmuBuildStartup()` 返回 `AdrenoHfiStartupInvalid`，冷启动未开始。当前
+`scripts/data/peridot-gpu-inputs.json` 的 `gpu_opps` 按频率降序，而 HFI 启动
+配置要求升序；这是下一处修复点。`[display state]` 仍全零、`prepare calls=0`，
+`backboardd` 仍在 `EXC_ARM_DA_ALIGN` 崩溃，未出现 SpringBoard UI。

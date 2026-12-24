@@ -51,9 +51,9 @@ extern "C" IOReturn NativeAdrenoGmuContextBringup(volatile uint8_t *smmu,size_t 
     unsigned bank,unsigned asid,unsigned slot,unsigned sid,void (*progress)(uint32_t),
     NativeAdrenoGmuContextReport *report);
 /* The payloads of the context the board entry built, in ShengGmuConfig order (icache, dummy, debug,
- * log, hfi): physical base, size and GMU address of each physically contiguous object. Only after
- * that context reached Ready. The GMU maps them Normal non-cacheable (MAIR index 0), as Linux maps
- * the GMU buffers without IOMMU_CACHE; the caller gives the CPU a matching non-cacheable view. */
-struct NativeAdrenoGmuPayload {uint64_t physical,bytes,iova;};
+ * log, hfi): backing descriptor, size and GMU address of each object. Only after that context
+ * reached Ready. The GMU maps them Normal non-cacheable (MAIR index 0), as Linux maps the GMU
+ * buffers without IOMMU_CACHE; the caller maps each descriptor with a matching write-combined view. */
+struct NativeAdrenoGmuPayload {IOBufferMemoryDescriptor *descriptor;uint64_t bytes,iova;};
 extern "C" IOReturn NativeAdrenoGmuContextPayloads(NativeAdrenoGmuPayload out[5]);
 #endif

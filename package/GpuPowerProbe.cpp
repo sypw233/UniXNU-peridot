@@ -55,6 +55,7 @@
 // until a boot has shown it.
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <libkern/c++/OSSharedPtr.h>
 #include <kern/thread.h>
@@ -2358,11 +2359,8 @@ void gmuColdStart(const gpb_result &r) {
     if (got) {snprintf(row, sizeof row, "S payloads %x", static_cast<unsigned>(got)); setRow(7, row); return;}
     ShengGmuMemory *memory[5] = {&gColdConfig.icache, &gColdConfig.dummy, &gColdConfig.debug, &gColdConfig.log, &gColdConfig.hfi};
     for (unsigned i = 0; i < 5; ++i) {
-        IODeviceMemory *m = IODeviceMemory::withRange(payloads[i].physical, payloads[i].bytes);
-        if (m) {
-            gPayloadMaps[i] = OSSharedPtr<IOMemoryMap>(m->map(kIOMapAnywhere | kIOMapWriteCombineCache), OSNoRetain);
-            m->release();
-        }
+        IOBufferMemoryDescriptor *descriptor = payloads[i].descriptor;
+        if (descriptor) gPayloadMaps[i] = OSSharedPtr<IOMemoryMap>(descriptor->map(kIOMapAnywhere | kIOMapWriteCombineCache), OSNoRetain);
         if (!gPayloadMaps[i]) {setRow(7, "S nomap payload"); return;}
         *memory[i] = {reinterpret_cast<volatile uint32_t *>(gPayloadMaps[i]->getVirtualAddress()), payloads[i].bytes,
                       payloads[i].iova};

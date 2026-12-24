@@ -63,6 +63,20 @@ int main()
         CHECK((ttbr1&0x0000fffffffff000)==0);
         CHECK(context.bringUp(&io,1,1,2,5,nullptr,&report)==kIOReturnBusy);   /* one attempt per object */
     }
+    /* Scattered GMU payload pages still program the same context through the SMMU. */
+    {
+        reset();
+        fixture=MemoryFixture{};
+        fixture.mode=ScatterUnlessContiguous;
+        fixture.contiguous_limit=0x400000;   /* a contiguous 0xffc000 icache request would fail */
+        NativeAdrenoGmuContext context;
+        NativeAdrenoGmuContextReport report;
+        CHECK(context.bringUp(&io,1,1,2,5,nullptr,&report)==kIOReturnSuccess);
+        CHECK(report.step==NativeAdrenoGmuContext::Ready && context.ready());
+        CHECK(context.allocator().icache().spanCount()>1);
+        CHECK(report.spans>5);
+        fixture=MemoryFixture{};
+    }
     /* A S2CR that reads back other than FAULT (the apps SMMU stored BYPASS writes as FAULT; here the reverse
      * case) is refused at attach, after the bank was programmed; the SMR stays invalid. */
     {

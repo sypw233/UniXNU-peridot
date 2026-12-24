@@ -55,7 +55,16 @@ int main()
         CHECK(!allocator.ready() && fixture.live.empty());
         fixture.allocation_fail=false;
     }
-    std::printf("PASS: 1 fixed a6xx GMU layout allocation and release, 3 size/range refusals, 1 allocation failure and 1 repeat-allocation refusal over host doubles\n");
+    {
+        fixture=MemoryFixture{};
+        fixture.mode=ScatterUnlessContiguous;
+        fixture.contiguous_limit=0x400000;   /* a contiguous 0xffc000 icache request would fail */
+        NativeAdrenoGmuAllocator allocator;
+        CHECK(allocator.allocate(NativeAdrenoGmuDefaultSizes())==kIOReturnSuccess && allocator.ready());
+        CHECK(allocator.icache().spanCount()>1);
+        CHECK(allocator.release()==kIOReturnSuccess && fixture.live.empty());
+    }
+    std::printf("PASS: 1 fixed a6xx GMU layout allocation and release, 3 size/range refusals, 1 allocation failure, 1 repeat-allocation refusal and 1 scattered-page GMU payload allocation over host doubles\n");
 }
 /* Physical-page maintenance (imported BOs): record it; no host page is touched. */
 /* Host double: the page attribute change of user BOs has no host equivalent (no host page is touched). */

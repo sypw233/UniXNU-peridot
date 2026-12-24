@@ -28,7 +28,7 @@ IOReturn NativeAdrenoGmuAllocator::allocate(const NativeAdrenoGmuSizes &sizes,un
         {&hfi_,sizes.hfi,&layout_.hfi_iova,GmuUncachedBase+sizes.dummy+sizes.log}};
     for(const Selection &selection:selections) {
         const IOReturn status=selection.memory->allocate(static_cast<size_t>(selection.bytes),
-            address_bits,true,static_cast<size_t>(selection.bytes));
+            address_bits,false,static_cast<size_t>(selection.bytes));
         if(status) {
             (void)releaseAll();
             return status;

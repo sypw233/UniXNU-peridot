@@ -10,8 +10,9 @@
  * bank, as a6xx_gmu_memory_probe creates it): instruction cache payload, dummy,
  * debug and log buffers, HFI queues, plus the native4K table pages that will
  * translate them (taken on demand, no IOVA). Sizes are the ones the qualified GMU startup uses. All
- * objects are physically contiguous and page aligned; the allocator only
- * assigns addresses and never maps them or touches the SMMU. Any failure
+ * objects are page-aligned contiguous virtual extents whose physical pages may
+ * be scattered; the GMU SMMU maps those pages at the fixed IOVAs. The allocator
+ * only assigns addresses and never maps them or touches the SMMU. Any failure
  * releases what it allocated and leaves no layout. */
 enum : uint64_t {
     GmuIcacheIova=0x4000, GmuUncachedBase=0x60000000, GmuDebugIova=0x60400000,

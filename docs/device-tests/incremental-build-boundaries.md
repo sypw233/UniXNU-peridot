@@ -433,3 +433,37 @@ prelink**；`unixnu kernel` 的设备仓库参数要是 `-D /mnt/f/other_project
 申请会在到达 SMMU 映射前阻塞。GMU 已有自己的 SMMU context，payload 不需要物理
 连续。下一步改为分散物理页，并把每个 descriptor 映射成 write-combined 的内核
 CPU 视图，然后继续验证 GMU context、SMMU、冷启动和 Metal 发布链。
+
+## 2026-12-25 GMU context Allocate 修复：进入时钟与启动配置构建
+
+**修法**：`NativeAdrenoGmuAllocator::allocate()` 不再给五个 payload 加
+`kIOMemoryPhysicallyContiguous`，改为普通分散页；`NativeAdrenoGmuContextPayloads()`
+返回每个 payload 的 `IOBufferMemoryDescriptor`，由 `GpuPowerProbe::gmuColdStart()`
+用 `kIOMapWriteCombineCache` 建立 CPU 视图。GMU 通过自己的 SMMU context 把这些页
+映射到固定 IOVA。host 测试 `test_gmumem`、`test_gmumap`、`test_gmuctx` 均通过，
+其中 `test_gmumem`/`test_gmuctx` 增加了 `ScatterUnlessContiguous` 场景，确认
+`0xffc000` 字节 icache 在禁止物理连续申请时仍能分配并完成 context。
+
+**真机结果**（capture `out/captures/20261225-013800-f4adf215f6/`，临时
+`fastboot boot`，未写入任何分区）：
+
+- 镜像 SHA-256
+  `f4adf215f644660e8ba2e6a5af0bfe1ff9056460ad761dbdc39b096e7c95ccd2`；
+  kernel `source_sha256`
+  `20b45a9048dcd40fde62fedcdb6f62f32c408a4f32ff95417eba0a7eb771c83f`。
+- 持久 BootLog 归属通过；`A files=6 wr=6 same=0 fail=0 err=0 mount=5/0`。
+- `X4 GPU m9 io=0 pw11 G1/0/0/0`，`X5 C s7 f0 l3 u2/1 pe0000005 o1 h505 g303`，
+  `X6 pe0000005 o1 l44440016 g0303 h0505 b111013 v3`。GMU context 已到达
+  Ready，时钟序列 step 7 完成且 `f0`。
+- `X7 S skip c7/0 p0 s1 i1`：命令数据库解析 `p0` 成功，但
+  `ShengGmuBuildStartup()` 返回 `AdrenoHfiStartupInvalid`（`s1`），所以冷启动
+  被跳过；尚未进入 `ShengGmuColdStart()`、`publishMetal()` 或
+  `IOAcceleratorES` 发布。
+- `[display state]` 仍全零，`prepare calls=0`；`backboardd` 仍因
+  `EXC_ARM_DA_ALIGN` 退出（169.761s pid 65、206.405s pid 146、258.427s pid 172）。
+
+**下一步**：检查 `ShengGmuBuildStartup()` 的 OPP 输入。记录在
+`scripts/data/peridot-gpu-inputs.json` 的 `gpu_opps` 当前按频率降序排列，而
+`AdrenoHfiArcVotes()`/`AdrenoHfiStartupValidate()` 要求频率和 level 升序；
+`AdrenoHfiStartupValidate()` 会拒绝降序表。下一步把 GPU OPP 表规范为升序并
+增加回归检查，然后重新打包验证 GMU 冷启动。

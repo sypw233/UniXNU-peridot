@@ -115,8 +115,8 @@ extern "C" IOReturn NativeAdrenoGmuContextPayloads(NativeAdrenoGmuPayload out[5]
     const uint64_t iovas[5]={layout.icache_iova,layout.dummy_iova,layout.debug_iova,layout.log_iova,layout.hfi_iova};
     for(unsigned i=0;i<5;++i) {
         const NativeAdrenoMemory *m=objects[i];
-        if(m->spanCount()!=1 || m->spans()[0].bytes!=m->bytes())return kIOReturnUnsupported;
-        out[i]={m->spans()[0].physical,m->bytes(),iovas[i]};
+        if(!m->descriptor() || !m->bytes())return kIOReturnUnsupported;
+        out[i]={m->descriptor(),m->bytes(),iovas[i]};
     }
     return kIOReturnSuccess;
 }
