@@ -1,6 +1,6 @@
 # peridot 增量编译边界与高效调试路径（可持续更新）
 
-最后更新：2026-12-24 11:20（UTC+8）。本文记录当前实测结果；发现更优路径时直接更新本文。
+最后更新：2026-12-24 20:50（UTC+8）。本文记录当前实测结果；发现更优路径时直接更新本文。
 
 ## 1. 固定构建入口
 
@@ -280,3 +280,64 @@ Fix in progress (host sources patched this session):
 - 采集时用环境变量 `PERIDOT_CAMERA_EXPOSURE=-3`（`scripts/peridot-gridcam-hd.py` 已支持，会写入 camera.json 的 exposure）。FASTBOOT 屏和引导菜单均清晰可读。
 - 验证捕获：`out/captures/20261224-142530-ebfef15b29-root-trust-manexpo/`（同一 root-trust 镜像 ebfef15b29 临时 `fastboot boot`，无刷写）。
   - full0–10 OEM FASTBOOT；full11–13 **UniXNU 引导菜单**（logo + version 0.1.0，菜单项 `1 peridot unmappedPanic…`、`2 Restart`、`3 Power off`，底部 Booting… 行可读）；full14–201 是彩条+白块的画面（不是内核 verbose 文本，之前是过曝误读）；full202–235 黑屏；full236 起回 Android，elapsed 237.7 s（与上次一致）。
+
+## 2026-12-24 root-trust 1 s panic 根因：pairing map 的 native 地址整体滞后（已修，进入 iOS 用户态）
+
+**结论**：`kernel.map.json`（pairing pin 重基产物）里 5085/9541 条函数配对的 `native`
+地址已与当前 native 内核脱节（3001 条 −0x20、2077 条 −0x18、7 条重名条目也错），
+地址甚至不是 native 的 function start。emitted collection 用这张表把 corecrypto
+`__auth_stubs` 的 GOT slot 指到 `_panic_init+0xb8`（0xab5de4c）而不是 `_panic`
+入口（0xab5de6c），于是 root-trust 构建在引导菜单后 ~1 s 必 panic。
+
+**怎么发现的**（静态对照，未上机）：
+
+- corecrypto 36 条 auth stub → GOT slot → 目标：只有 panic 那条落在 `_panic_init`
+  体内的 0xab5de4c（`_panic` 前 0x20），其他 stub 也普遍落在“符号前 0x20/0x18”。
+- 原版 Apple kernelcache 同 slot raw = `0x8011000003a244f8` → `0xfffffff00aa284f8`
+  （pacibsp 函数入口）；我们 emitted collection 同 slot → 0xab5de4c（错）。
+- 用 kit `Side.name_at(0x7cb5e4c)` 返回 `('_panic_init', 0xb8)`，`_panic` 真符号在
+  0x7cb5e6c；`kernel.map.json` 却记 `_panic → 0x7cb5e4c`。
+- 统计：pin map 的 9541 条里只有 4659 条 native 地址在 `function_starts` 里；
+  按 `name`(+`addend`) 在 `llvm-nm` 里重解析：9525 条唯一命中且都在 starts。
+- 机制：`rebase-pairing-pin.py` 对 common key 取 “fresh” 的 native，而 `unixnu.kernel`
+  prelink 先跑 `ensure-pairing-pin.py` 把 pin 覆盖成 work map → “fresh” 就是 pin 自己，
+  重基等于把旧地址抄回自己，native 重编后地址漂移永远修不回来。
+
+**修法**：`scripts/repair-pairing-map.py`（自带备份，写到 pin + work + helper + 2 个
+artifact 副本）：
+
+```bash
+cd /mnt/f/other_project/UniXNU-peridot
+python3 scripts/repair-pairing-map.py            # dry-run
+python3 scripts/repair-pairing-map.py --apply    # 写回 5 处副本
+```
+
+- 每条形如 `new = nm(name) + addend`，必须落在 `function_starts`；重名 16 条按
+  同形 digest（`_panic_trapping_policy::trap` 克隆）→ 函数尺寸 → 与旧地址最近且
+  位移为 +0x18/+0x20 的顺序消歧，全部可判定。
+- 修复结果：9541 条全部落在 native function start（4456 条原样、5085 条修正）。
+- 旧 pin 备份：`helpers/pairing-pin/aligned-kernel.map.json.bak-797d7eb18375-stale`。
+
+**重编与验证**（踩坑：`build-entry-pacfix.sh` 只打包现成的 kernel.macho，**不重跑
+prelink**；`unixnu kernel` 的设备仓库参数要是 `-D /mnt/f/other_project/UniXNU-peridot`，
+`-D .` 会报 `feeds.toml needs a source with kind = "soc"`）：
+
+1. `rerun-prelink.sh`（等价于 `unixnu kernel -D /mnt/f/other_project/UniXNU-peridot`，环境同
+   `measure-incr.sh`）→ 新 kernel.macho `77a7170a…`。
+2. 校验 GOT slot：`0x80f6620` raw → `0xfffffff00ab5de6c`（`_panic` 入口）；
+   `0x80f65a0` → `0xfffffff00ab71924`（`___stack_chk_fail`）。
+3. `build-entry-pacfix.sh` → img `b8d2ad83…`（source_sha256 77a7170a…）。
+4. `prep-pacfix-capture.py repair-map` + `launch-current-capture.ps1`
+   （`PERIDOT_CAMERA_EXPOSURE=-3`）。
+
+**实测结果**（capture `out/captures/20261224-204456-b8d2ad83fd-repair-map/`，临时
+`fastboot boot`，未刷任何分区）：
+
+- 1 s panic 消失；屏幕停在 caller grid 页（无 panic 画面），full88–137 稳定显示。
+- `persistent-report.txt`：`boot_outcome=acknowledged`，`primary_source=persistent-log`
+  验证通过；launchd 走到 `Early boot complete. Continuing system boot.`（t≈105 s），
+  SpringBoard pid=29 / backboardd pid=65 / launchd pid=1 均在 mach_msg2_trap 睡眠，
+  amfid、keybagd、lockdownd、backboardd 等几十个守护进程已由 launchd 拉起。
+- t≈120 s 是测试自身的 `sheng-autoreset=120` 定时回 Android（非内核崩溃）；
+  Android 回来后 `boot_outcome=acknowledged`，`camera_frames=144 grid_frames=431`。
+- 下一步：桌面/显示栈（屏幕还停在 caller grid，未切到 SpringBoard UI）。
