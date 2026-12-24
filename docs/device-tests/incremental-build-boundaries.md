@@ -637,3 +637,19 @@ idle 策略；下一轮可观察 poll 是否真正超时或 `FW_INIT_RESULT` 是
 GPU context buffer 现改用分散页分配，`NativeAdrenoGpuBuffer` 返回 backing
 descriptor，`GpuPowerProbe` 通过 descriptor 建立完整 CPU 映射；分配循环增加
 `0x100+i` 进度码，下一轮 `Q step` 可指出具体 buffer。
+
+## 2026-12-25 GPU context Ready，CP 未从 ring 取指
+
+**真机结果**（capture `out/captures/20261225-051357-f106dc0edd/`）：
+
+- 镜像 `f106dc0eddd1ea38d216f1efc9731e2821790dfbd43f44223ea1d8ce7b3081cb`，
+  source `a1a1b95a25be5315f8b1904c74a089e1e73541aca325038743588995585695e3`。
+- `Q s7 st0 k0/0 p5e1 r4v1 n82`，`X7 C6sent R800005 I200 F0 r0/11 m0/0 s400`：
+  CP init 已提交，但 CP 的 RPTR 未从 0 前进到 WPTR 11，200 ms 后超时。
+- 同轮 `backboardd`、`SpringBoard` 均已有进程栈和退出记录，但未发布 Metal 服务。
+  随后用 `sheng-gpu-llcc=0` 复测（capture `20261225-052825-e74938cdbf/`）仍是
+  `R800005` 与 `r0/11`，已撤回该 boot arg。
+
+下一镜像在 CP wait 超时时把 `CP_INTERRUPT_STATUS`、`CP_PROTECT_STATUS`、
+`CP_STATUS_1`、`CP_RB_BASE/CNTL`、`CP_SQE_INSTR_BASE` 和 `CP_SQE_CNTL`
+读回写入 `msgbuf`，以区分 CP 硬件错误、保护错误和取指配置问题。

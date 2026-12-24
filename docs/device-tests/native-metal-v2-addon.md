@@ -344,3 +344,17 @@ OOB ack、preemption 重试、ring fallback 的短等待统一改为 `coldWait` 
 Adreno735 的 preemption record 为 0x225000 字节。现改为分散页分配，并通过
 `NativeAdrenoGpuBuffer::descriptor` 在 `GpuPowerProbe` 中映射完整 CPU 视图；
 分配循环增加 `0x100+i` 进度码，便于继续定位。
+
+## 2026-12-25 GPU context Ready：CP init 未取 ring
+
+镜像 `f106dc0eddd1ea38d216f1efc9731e2821790dfbd43f44223ea1d8ce7b3081cb`
+（source `a1a1b95a25be5315f8b1904c74a089e1e73541aca325038743588995585695e3`）
+在 capture `out/captures/20261225-051357-f106dc0edd/` 中临时启动，持久 BootLog
+归属通过。`Q s7 st0 k0/0 p5e1 r4v1 n82` 表明 GPU context Ready；
+`X7 C6sent R800005 I200 F0 r0/11 m0/0 s400` 表明 CP init 已提交但 CP 未取 ring。
+同轮 `backboardd`、`SpringBoard` 已启动并留有进程栈，但无 Metal 服务。
+
+用 `sheng-gpu-llcc=0` 的 capture `20261225-052825-e74938cdbf/` 复测仍为
+`R800005`、`r0/11`，因此已撤回该 boot arg。下一镜像在 CP wait 超时时记录
+`CP_INTERRUPT_STATUS`、`CP_PROTECT_STATUS`、`CP_STATUS_1` 及 CP RB/SQE
+寄存器读回，继续定位 CP 取指失败原因。

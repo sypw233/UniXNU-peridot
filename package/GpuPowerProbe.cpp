@@ -1912,7 +1912,16 @@ void gpuStart() {
     cpRow("sent");
     const NativeAdrenoRingClock clock{nullptr, ringNow, ringIdle};
     c[3] = gRing.wait(fence, &clock, 200000, &c[4]);
-    if (c[3]) {cpRow(c[3] == NativeAdrenoRingFenceTimeout ? "to" : "flt"); return;}
+    if (c[3]) {
+        const uint32_t ci = gpuRd(A740_CP_INTERRUPT_STATUS), cp = gpuRd(0x824), s1 = gpuRd(0x825);
+        const uint32_t rb = gpuRd(A740_CP_RB_BASE), rc = gpuRd(A740_CP_RB_CNTL);
+        const uint32_t sb = gpuRd(A740_CP_SQE_INSTR_BASE), sc = gpuRd(A740_CP_SQE_CNTL);
+        IOLog("UKE GPU CP wait status=%u seen=%u R=%x I=%x F=%x CI=%x CP=%x S1=%x RB=%x RC=%x SB=%x SC=%x\n",
+              c[3], c[4], gpuRd(A740_RBBM_STATUS), gpuRd(A740_RBBM_INT_0_STATUS), gpuRd(A740_CP_HW_FAULT),
+              ci, cp, s1, rb, rc, sb, sc);
+        cpRow(c[3] == NativeAdrenoRingFenceTimeout ? "to" : "flt");
+        return;
+    }
     // 6. First real command: CP_MEM_WRITE (opcode 0x3d: address lo/hi, data) into the scratch page, then its fence.
     c[0] = 7;
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(gGpuCpu[4]);
