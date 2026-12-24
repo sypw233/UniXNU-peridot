@@ -242,3 +242,21 @@ barrier 上重复执行，最终停在 `X7 S running`，持久日志只到 10 �
 的真实物理 span 清理，而不是按首地址和总长度清理。
 
 本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
+
+## 2026-12-25 按 span 清理实验失败，改用页级 write-combined
+
+镜像 `a7c841d453d780248f721a380c2e246d2350d65018ae6a7fbff1648f0db156a6`
+（source `9518988df017d901e9f15e3c382434bf9bab826e0d66e0083a4a4538287eaba8`）
+在 capture `out/captures/20261225-032633-a7c841d453/` 中临时启动，持久 BootLog
+归属通过。该镜像在 `coldBarrier()` 中按真实物理 span 对五个 GMU payload 做
+clean/invalidate。`[wc] maintenance passes=77 ms=6 MiB=128` 证明维护实际执行，
+但设备仍停在 `X7 S running`，持久日志只到 10 秒，约 460 秒后由 idle watchdog
+返回 bootloader。因此对已经通过 write-combined 视图使用的 GMU 页反复做物理
+cache 维护不是正确路径，该实现已撤回。
+
+改为在 `NativeAdrenoGmuAllocator::allocate()` 分配每个 payload 后调用
+`NativeAdrenoMemory::makeWriteCombined()`：由 pmap 把页本身的属性设为
+write-combined，并清理/失效分配时的零页，而不是只依赖调用方的
+`kIOMapWriteCombineCache` 映射选项。这样 CPU 写入直接到 DRAM，GMU 通过
+non-cacheable SMMU 映射读取，后续 barrier 不再需要 16 MiB 级别的 cache 维护。
+本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。

@@ -33,6 +33,11 @@ IOReturn NativeAdrenoGmuAllocator::allocate(const NativeAdrenoGmuSizes &sizes,un
             (void)releaseAll();
             return status;
         }
+        const IOReturn combined=selection.memory->makeWriteCombined();
+        if(combined) {
+            (void)releaseAll();
+            return combined;
+        }
         *selection.iova=selection.at;
     }
     layout_.end_iova=GmuDebugIova+sizes.debug;

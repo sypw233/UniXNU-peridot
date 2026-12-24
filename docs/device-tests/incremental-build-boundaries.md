@@ -533,3 +533,19 @@ barrier 中按首物理地址清理整块 16 MiB，导致设备停在 `X7 S runn
 只到 10 秒并在约 420 秒后由 idle watchdog 回收；该改动已撤回。后续必须遍历
 `NativeAdrenoMemory::spans()`，按真实 span 调用
 `NativeAdrenoMaintainPhysicalSpans()`，不能按首地址和总长度清理。
+
+## 2026-12-25 按 span 清理仍失败：改为页级 write-combined
+
+**失败实验**：capture `out/captures/20261225-032633-a7c841d453/` 的镜像
+`a7c841d453d780248f721a380c2e246d2350d65018ae6a7fbff1648f0db156a6` 使用
+`NativeAdrenoMaintainPhysicalSpans()` 按真实 span 在每次 GMU barrier 中做
+clean/invalidate。`[wc] maintenance passes=77 ms=6 MiB=128` 表明维护确实执行，
+但设备仍停在 `X7 S running`，持久日志只到 10 秒，并在约 460 秒后由 idle
+watchdog 返回 bootloader；该实现已撤回。
+
+**新修法**：`NativeAdrenoGmuAllocator::allocate()` 在每个 payload 分配后调用
+`NativeAdrenoMemory::makeWriteCombined()`，由 pmap 设置页本身的 write-combined
+属性并清理/失效零页。CPU 写入因此直接到 DRAM，GMU 的 non-cacheable stage-1
+映射无需每次 barrier 做 16 MiB 级物理 cache 维护。主机单测确认五个 payload
+均为 write-combined，且释放时恢复默认属性；下一步重新构建并真机验证
+`FW_INIT_RESULT`。

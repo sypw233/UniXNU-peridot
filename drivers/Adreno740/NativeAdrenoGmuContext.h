@@ -53,7 +53,8 @@ extern "C" IOReturn NativeAdrenoGmuContextBringup(volatile uint8_t *smmu,size_t 
 /* The payloads of the context the board entry built, in ShengGmuConfig order (icache, dummy, debug,
  * log, hfi): backing descriptor, size and GMU address of each object. Only after that context
  * reached Ready. The GMU maps them Normal non-cacheable (MAIR index 0), as Linux maps the GMU
- * buffers without IOMMU_CACHE; the caller maps each descriptor with a matching write-combined view. */
+ * buffers without IOMMU_CACHE; the allocator marks their pages write-combined so the caller's
+ * matching views and the GMU see each other without per-use cache maintenance. */
 struct NativeAdrenoGmuPayload {IOBufferMemoryDescriptor *descriptor;uint64_t bytes,iova;};
 extern "C" IOReturn NativeAdrenoGmuContextPayloads(NativeAdrenoGmuPayload out[5]);
 #endif

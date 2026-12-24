@@ -13,6 +13,7 @@ IOReturn NativeAdrenoMaintainOwnedPages(void *mapping,size_t bytes,NativeAdrenoC
     CHECK(mapping && bytes && op<=NativeAdrenoInvalidate);
     return kIOReturnSuccess;
 }
+static unsigned write_combined_calls, default_calls;
 int main()
 {
     {
@@ -60,15 +61,28 @@ int main()
         fixture.mode=ScatterUnlessContiguous;
         fixture.contiguous_limit=0x400000;   /* a contiguous 0xffc000 icache request would fail */
         NativeAdrenoGmuAllocator allocator;
+        const unsigned combined_before=write_combined_calls, default_before=default_calls;
         CHECK(allocator.allocate(NativeAdrenoGmuDefaultSizes())==kIOReturnSuccess && allocator.ready());
         CHECK(allocator.icache().spanCount()>1);
+        CHECK(allocator.icache().writeCombined());
+        CHECK(allocator.dummy().writeCombined());
+        CHECK(allocator.debug().writeCombined());
+        CHECK(allocator.log().writeCombined());
+        CHECK(allocator.hfi().writeCombined());
         CHECK(allocator.release()==kIOReturnSuccess && fixture.live.empty());
+        CHECK(write_combined_calls-combined_before==5);
+        CHECK(default_calls-default_before==5);
     }
     std::printf("PASS: 1 fixed a6xx GMU layout allocation and release, 3 size/range refusals, 1 allocation failure, 1 repeat-allocation refusal and 1 scattered-page GMU payload allocation over host doubles\n");
 }
 /* Physical-page maintenance (imported BOs): record it; no host page is touched. */
 /* Host double: the page attribute change of user BOs has no host equivalent (no host page is touched). */
-IOReturn NativeAdrenoSetPagesCacheMode(const NativeAdrenoPhysicalSpan *spans,size_t count,bool){return spans && count?kIOReturnSuccess:kIOReturnBadArgument;}
+IOReturn NativeAdrenoSetPagesCacheMode(const NativeAdrenoPhysicalSpan *spans,size_t count,bool combined)
+{
+    if(!spans || !count)return kIOReturnBadArgument;
+    if(combined)++write_combined_calls;else ++default_calls;
+    return kIOReturnSuccess;
+}
 IOReturn NativeAdrenoReassertWriteCombined(const NativeAdrenoPhysicalSpan *spans,size_t count,uint32_t *reset)
 {return spans && count && reset?kIOReturnSuccess:kIOReturnBadArgument;}
 IOReturn NativeAdrenoMaintainPhysicalPages(uint64_t physical,size_t bytes,NativeAdrenoCacheOperation op)
