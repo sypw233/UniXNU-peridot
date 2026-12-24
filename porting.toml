@@ -391,6 +391,7 @@ findings = [
   "Capture 20261225-041236-451813029e booted image 451813029e6c0f0d8b3690c571bbd2415f5fc6b723d8c5211d8ba8ec50b4eeb2 (source 3d8d70c3a65125d1eb4c9b98aebc935d60020b21a356fa3c8e548f7c2f46b3fd) with GMU context bank 2/ASID 3. X7 still reported S phase 5 and the device again returned to bootloader at 461s through the idle watchdog, so bank selection is not the phase 5 blocker. Added poll subphases 1..7 (fault check, register read, barrier, wait) and reset subphases 1..4 to the progress callback for the next image.",
   "Capture 20261225-042714-9df485dd5c booted image 9df485dd5cc17057b812cb2a29d454bb815de8e3623ffddfa0485ac9b0cd3d80 (source f37162235514419f86d869bc07ef81b1b7f0e4b6492c2532c5f4bb787677b2da) with the poll/reset subphase callbacks. Persistent X7 reported S poll 6, meaning the fault reads, FW_INIT_RESULT read and barrier all returned and execution reached the 100 us wait in poll(); the probe did not return from phase 5 before the idle watchdog. The 100 us wait now uses a local mach_absolute_time bounded spin instead of IODelay, whose timer sleep can be rounded far beyond the poll budget on this single-CPU bring-up configuration.",
   "Capture 20261225-044333-f9eec6e06c booted image f9eec6e06c8c7221dcb492e224f3664cf5431f1827d4f1e10a5cdb69072170c0 (source 3271b727b5acd6a39934422c2ef653a647a62e520df9d9803f66d69706842a07) with the bounded GMU poll wait. Persistent X7 became S0 ph7 h1 f100 H1 r11 a0 c1 v0 and X6 became P0 g8 kc6 e0 t0 n4 0ms, so GMU cold start and the startup HFI exchange succeeded. X4 showed G1/0/0/0>G0/1/0/1. The probe then remained inside gpuOn() until the idle watchdog, where the first blocking HFI vote still used IODelay through hfiWait. That wait, the OOB ack poll, preempt retry and ring fallback now use the same bounded spin, and gpuOn reports vote/oob/start stages on X7.",
+  "Capture 20261225-045757-3e67ef0fd3 booted image 3e67ef0fd3bb4c418c787b1c42cfe83f59a4374dc789768ccb52b19858b427bb (source df82614536148108be8eda2e50bb276174ee03d2b9abe6528312f43e725a3351) with the bounded GPU-on waits. X5 showed X v0/0 o3 x3>0 cf8222800 R00000001 H8 P1/1, confirming the initial HFI vote and OOB handshake, and X7 reached S gpuOn start. X6 stopped at Q step 1 running, which is NativeAdrenoGpuContext::bringUp Allocate. That path still requested physically contiguous buffers, including the 2.1 MiB Adreno735 preemption record, which can scan fragmented memory for a very long time. The GPU context buffers now allocate scattered pages, return their descriptors for the full CPU mapping, and report per-buffer progress codes.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -399,7 +400,7 @@ limits = [
   "The peridot component revisions are carried as device snapshots. GPU and Metal desktop behavior is unverified.",
 ]
 next_action = [
-  "Run the bounded GPU-on waits, read the gpuOn stage marker and continue through CP startup, submissions and IOAcceleratorES publication.",
+  "Run the scattered GPU context allocation, read the Q step marker and continue through SMMU programming, CP startup, submissions and IOAcceleratorES publication.",
 ]
 
 [[area.evidence]]

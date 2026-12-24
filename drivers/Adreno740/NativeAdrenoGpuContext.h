@@ -33,7 +33,7 @@ enum : size_t {
     GpuPreemptRecordBytes=4192*1024,
     GpuBufferCount=11
 };
-struct NativeAdrenoGpuBuffer {uint64_t physical,bytes,iova;};
+struct NativeAdrenoGpuBuffer {uint64_t physical,bytes,iova;IOBufferMemoryDescriptor *descriptor;};
 /* One GPU process's own address space: a table of the kernel table's shape (the same 0..2^ias aperture and attributes) under its
  * own ASID, switched into the bank's TTBR0 while the GPU runs that process's work (NativeAdrenoSubmit table switching). The kernel
  * buffers are mapped at the same GPU addresses as in the kernel table, so the CP finds its ring, SQE and memptrs whatever table runs. */

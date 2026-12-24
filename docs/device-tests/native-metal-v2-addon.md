@@ -330,3 +330,17 @@ watchdog 回收。
 `gpuOn()` 的首次频率投票仍通过 `hfiWait` 使用 `IODelay(100)`。现将该路径及
 OOB ack、preemption 重试、ring fallback 的短等待统一改为 `coldWait` 有界自旋，
 并在 `X7` 报告 `S gpuOn vote/oob/start`，以继续定位 GPU 启动停点。
+
+## 2026-12-25 `gpuOn()` 成功：GPU context 改为分散页分配
+
+镜像 `3e67ef0fd3bb4c418c787b1c42cfe83f59a4374dc789768ccb52b19858b427bb`
+（source `df82614536148108be8eda2e50bb276174ee03d2b9abe6528312f43e725a3351`）
+在 capture `out/captures/20261225-045757-3e67ef0fd3/` 中临时启动，持久 BootLog
+归属通过。`X5` 显示 `X v0/0 o3 x3>0 cf8222800 R00000001 H8 P1/1`，`X7` 到达
+`S gpuOn start`；随后 `X6` 停在 `Q step 1 running`，即 GPU context 的 buffer
+分配阶段。
+
+`NativeAdrenoGpuContext::bringUp()` 仍为 11 个 buffer 请求物理连续页，其中
+Adreno735 的 preemption record 为 0x225000 字节。现改为分散页分配，并通过
+`NativeAdrenoGpuBuffer::descriptor` 在 `GpuPowerProbe` 中映射完整 CPU 视图；
+分配循环增加 `0x100+i` 进度码，便于继续定位。

@@ -1844,10 +1844,15 @@ void gpuStart() {
     c[0] = 1;
     if (NativeAdrenoGpuContextBuffers(gGpuBuffers)) {setRow(7, "C1 buffers refused"); return;}
     for (unsigned i = 0; i < GpuBufferCount; ++i) {
-        IODeviceMemory *m = IODeviceMemory::withRange(gGpuBuffers[i].physical, gGpuBuffers[i].bytes);
-        if (m) {
-            gGpuMaps[i] = OSSharedPtr<IOMemoryMap>(m->map(kIOMapAnywhere | kIOMapWriteCombineCache), OSNoRetain);
-            m->release();
+        if (gGpuBuffers[i].descriptor) {
+            gGpuMaps[i] = OSSharedPtr<IOMemoryMap>(gGpuBuffers[i].descriptor->map(
+                kIOMapAnywhere | kIOMapWriteCombineCache), OSNoRetain);
+        } else {
+            IODeviceMemory *m = IODeviceMemory::withRange(gGpuBuffers[i].physical, gGpuBuffers[i].bytes);
+            if (m) {
+                gGpuMaps[i] = OSSharedPtr<IOMemoryMap>(m->map(kIOMapAnywhere | kIOMapWriteCombineCache), OSNoRetain);
+                m->release();
+            }
         }
         if (!gGpuMaps[i]) {setRow(7, "C1 nomap buffer"); return;}
         gGpuCpu[i] = reinterpret_cast<volatile uint8_t *>(gGpuMaps[i]->getVirtualAddress());

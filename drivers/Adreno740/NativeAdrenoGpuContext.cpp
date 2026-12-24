@@ -38,7 +38,8 @@ IOReturn NativeAdrenoGpuContext::bringUp(const ArmSmmu4KIo *io,unsigned bank,uns
         input_bits_=NativeAdrenoSmmuInputBits(report->id2);
     }
     for(unsigned i=0;!status && i<GpuBufferCount;++i) {
-        status=buffers_[i].allocate(kBytes[i],report->output_bits,true,kBytes[i]);
+        if(progress)progress(0x100u+i);
+        status=buffers_[i].allocate(kBytes[i],report->output_bits,false,kBytes[i]);
         /* The CPU's users of these buffers keep the GPU's view current themselves (a non-cacheable view, as the header asks, or a clean
          * after each store through the kernel's mapping, as probeBuffer does), so no table that maps them and no submission cleans
          * them. Every process table maps all of them: cleaning their 8548 KiB at each submission was 351 of a submission's 579 us
@@ -274,8 +275,8 @@ extern "C" IOReturn NativeAdrenoGpuContextBuffers(NativeAdrenoGpuBuffer out[GpuB
     if(!board_gpu_context || !board_gpu_context->ready())return kIOReturnNotReady;
     for(unsigned i=0;i<GpuBufferCount;++i) {
         const NativeAdrenoMemory &m=board_gpu_context->buffer(i);
-        if(m.spanCount()!=1 || m.spans()[0].bytes!=m.bytes())return kIOReturnUnsupported;
-        out[i]={m.spans()[0].physical,m.bytes(),kIovas[i]};
+        if(!m.descriptor() || !m.spanCount() || !m.bytes())return kIOReturnUnsupported;
+        out[i]={m.spans()[0].physical,m.bytes(),kIovas[i],m.descriptor()};
     }
     return kIOReturnSuccess;
 }

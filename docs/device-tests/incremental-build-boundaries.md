@@ -621,3 +621,19 @@ idle 策略；下一轮可观察 poll 是否真正超时或 `FW_INIT_RESULT` 是
 
 已将 `hfiWait`、OOB ack 轮询、preemption 重试和 ring fallback 的短等待改为
 `coldWait` 有界自旋，并在 `X7` 增加 `S gpuOn vote/oob/start` 阶段标记。
+
+## 2026-12-25 `gpuOn()` 成功，停在 GPU context 连续页分配
+
+**真机结果**（capture `out/captures/20261225-045757-3e67ef0fd3/`）：
+
+- 镜像 `3e67ef0fd3bb4c418c787b1c42cfe83f59a4374dc789768ccb52b19858b427bb`，
+  source `df82614536148108be8eda2e50bb276174ee03d2b9abe6528312f43e725a3351`。
+- `X5 X v0/0 o3 x3>0 cf8222800 R00000001 H8 P1/1`，`X7 S gpuOn start`，
+  说明 HFI 投票、OOB ack 和 GX 上电均完成。
+- `X6 Q step 1 running`，即 `NativeAdrenoGpuContext::bringUp()` 的 `Allocate`。
+  该路径的 11 个 buffer 仍要求物理连续，其中 Adreno735 preemption record 为
+  0x225000 字节，碎片化时连续页扫描可能极慢。
+
+GPU context buffer 现改用分散页分配，`NativeAdrenoGpuBuffer` 返回 backing
+descriptor，`GpuPowerProbe` 通过 descriptor 建立完整 CPU 映射；分配循环增加
+`0x100+i` 进度码，下一轮 `Q step` 可指出具体 buffer。
