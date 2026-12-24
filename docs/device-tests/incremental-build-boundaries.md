@@ -500,3 +500,36 @@ CPU 视图，然后继续验证 GMU context、SMMU、冷启动和 Metal 发布�
 **下一步**：对照 SM8635/A740 的 GMU cold-start 序列，核对释放复位前的
 TCM/icache 映射、启动配置和 CM3 时钟/复位极性，找出固件未写
 `FW_INIT_RESULT` 的原因。
+
+## 2026-12-25 A735 RSC/PDC 修正：phase 5 仍未前进
+
+**修法**：`scripts/data/peridot-gpu-inputs.json` 改为 A735 的 RSC/PDC 分支：
+`HIDDEN_TCS_CMD0_DATA+4=0x80000000`，sequencer memory 位于
+`0x600..0x610`。`scripts/prepare-peridot-gmu.py` 不再从 A740 条件分支取值，
+并新增 `validate_recorded_rsc()`；`tests/peridot/test_gmu_votes.py` 同时覆盖
+正确序列和 A740 序列拒绝。
+
+**真机结果**（capture `out/captures/20261225-025841-0b8a12551d/`，临时
+`fastboot boot`，未写入任何分区）：
+
+- 镜像 SHA-256
+  `0b8a12551d5bd2c7932ca8b126b12c3113cd7b597de7a3fe26abc409ce381cbc`；kernel
+  `source_sha256`
+  `d8cc1aa2fb1e01d1e1b754e1d96e95cc15c2921b118a467c3e3def86ca9dedd6`。
+- 持久 BootLog 归属通过；生成头已包含 A735 序列，但最终仍为
+  `X4 GPU m7 G1/0/0/0>G1/1/0/0`、
+  `X6 P1 g0 k0 e0 t0 n0 0ms s0 h0 r0`、
+  `X7 S6 ph5 h1 f0 H0 r00 a0 c0 v1`。
+- `[display state]` 全零、`prepare calls=0`，未到 `publishMetal()`、
+  `IOAcceleratorES` 或 SpringBoard UI。
+
+这说明 RSC/PDC 表不是 phase 5 的唯一阻塞。下一步检查分散页 GMU payload 的
+cache 可见性：`kIOMapWriteCombineCache` 可能只设置映射选项，页本身仍是
+可缓存属性，CPU 写入需要按实际物理 span clean 后 GMU 才能读到。
+
+**失败实验**：capture `out/captures/20261225-024058-cc7af0f8d8/` 的镜像
+`cc7af0f8d8f892344a65539ad5bc801af3902c8d1aaffd50baa7f52281c80098` 曾在每个
+barrier 中按首物理地址清理整块 16 MiB，导致设备停在 `X7 S running`，持久日志
+只到 10 秒并在约 420 秒后由 idle watchdog 回收；该改动已撤回。后续必须遍历
+`NativeAdrenoMemory::spans()`，按真实 span 调用
+`NativeAdrenoMaintainPhysicalSpans()`，不能按首地址和总长度清理。

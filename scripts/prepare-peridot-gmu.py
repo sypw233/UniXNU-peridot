@@ -217,6 +217,8 @@ def derive_registers(source, windows):
            'RSCC_PDC_MATCH_VALUE_LO', 'RSCC_PDC_MATCH_VALUE_HI', 'RSCC_SEQ_BUSY_DRV0']
     for name in rsc:
         regs['REG_' + name] = resolve(xml_dir, name, ['a6xx.xml'])
+    regs['REG_RSCC_SEQ_MEM_0_DRV0'] = resolve(
+        xml_dir, 'RSCC_SEQ_MEM_0_DRV0', ['a6xx.xml'])
     regs['REG_RSCC_SEQ_MEM_0_DRV0_A740'] = resolve(
         xml_dir, 'RSCC_SEQ_MEM_0_DRV0_A740', ['a6xx.xml'])
     regs['REG_CX_MISC_TCM_RET_CNTL'] = resolve(
@@ -234,12 +236,13 @@ def derive_registers(source, windows):
     def number(expression):
         expression = expression.strip()
         if '?' in expression:
-            if not expression.startswith('adreno_is_a740_family(adreno_gpu)'):
+            if ('adreno_is_a740_family' not in expression and
+                    'adreno_is_a722' not in expression):
                 raise SystemExit('unrecognized conditional: ' + expression)
-            expression = expression.split('?', 1)[1].split(':', 1)[0].strip()
+            expression = expression.split(':', 1)[1].strip()
         expression = re.sub(r'BIT\((\d+)\)', lambda m: str(1 << int(m[1])), expression)
         expression = expression.replace('seqmem0_drv0_reg',
-                                        str(regs['REG_RSCC_SEQ_MEM_0_DRV0_A740']))
+                                        str(regs['REG_RSCC_SEQ_MEM_0_DRV0']))
         for name, value in regs.items():
             original = name.replace('REG_', 'REG_A6XX_', 1)
             expression = re.sub(r'\b' + original + r'\b', str(value), expression)
@@ -255,7 +258,7 @@ def derive_registers(source, windows):
     for reg, value in re.findall(r'gmu_write_rscc\(gmu,\s*([^,]+),\s*([\s\S]*?)\);', prefix):
         setup.append((1, 4 * number(reg), number(value)))
     if 'seqmem0_drv0_reg = REG_A7XX_RSCC_SEQ_MEM_0_DRV0_A740;' not in init:
-        raise SystemExit('A740 sequencer selection absent from the pinned source')
+        raise SystemExit('A740 sequencer override absent from the pinned source')
     sequence = init[init.index('gmu_write_rscc(gmu, seqmem0_drv0_reg,'):
                     init.index('} else {', init.index('gmu_write_rscc(gmu, seqmem0_drv0_reg,'))]
     for reg, value in re.findall(r'gmu_write_rscc\(gmu,\s*([^,]+),\s*([^;]+)\);', sequence):
@@ -264,7 +267,7 @@ def derive_registers(source, windows):
     for reg, value in re.findall(r'pdc_write\(pdcptr,\s*([^,]+),\s*([^;]+)\);', tail):
         setup.append((2, 4 * number(reg), number(value)))
     if len(setup) != 19:
-        raise SystemExit('A740 RSC/PDC sequence length differs: %d' % len(setup))
+        raise SystemExit('A735 RSC/PDC sequence length differs: %d' % len(setup))
     for window, offset, value in setup:
         if offset & 3 or offset + 4 > windows[window]['bytes'] or not 0 <= value <= 0xffffffff:
             raise SystemExit('generated setup outside its window')
@@ -475,6 +478,26 @@ def validate_recorded_opps(data):
         raise SystemExit('recorded GPU bandwidth table is not a rising list with a zero level')
 
 
+def validate_recorded_rsc(data):
+    regs = data['registers']
+    if regs['defines'].get('REG_RSCC_SEQ_MEM_0_DRV0') != 0x180:
+        raise SystemExit('recorded A735 RSCC sequence memory offset is wrong')
+    setup = [tuple(write) for write in regs['rsc_setup']]
+    expected = [
+        (1, 0x48, 0x80000000),
+        (1, 0x600, 0xeaaae5a0),
+        (1, 0x604, 0xe1a1ebab),
+        (1, 0x608, 0xa2e0a581),
+        (1, 0x60c, 0xecac82e2),
+        (1, 0x610, 0x0020edad),
+    ]
+    missing = [write for write in expected if write not in setup]
+    if missing:
+        raise SystemExit('recorded RSC/PDC setup lacks the A735 sequence')
+    if any(write[0] == 1 and 0x550 <= write[1] <= 0x560 for write in setup):
+        raise SystemExit('recorded RSC/PDC setup contains the A740 sequence memory')
+
+
 def device_gpu():
     """The device repository's board.toml, when the derive mode runs there."""
     path = ROOT / 'board.toml'
@@ -518,6 +541,7 @@ def build(args):
         return
     data = load_inputs()
     validate_recorded_opps(data)
+    validate_recorded_rsc(data)
     board = recorded_board(data)
     target = device_gpu()
     if target:

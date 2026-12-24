@@ -34,6 +34,27 @@ class GmuVotesTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             GMU.validate_recorded_opps(data)
 
+    def test_a735_rsc_setup_uses_non_a740_sequence(self):
+        GMU.validate_recorded_rsc(self.data)
+        setup = [tuple(write) for write in self.data["registers"]["rsc_setup"]]
+        self.assertIn((1, 0x48, 0x80000000), setup)
+        self.assertNotIn((1, 0x48, 0x80000021), setup)
+        self.assertEqual(
+            [offset for window, offset, _ in setup if window == 1 and offset >= 0x600],
+            [0x600, 0x604, 0x608, 0x60c, 0x610],
+        )
+        self.assertFalse(
+            any(window == 1 and 0x550 <= offset <= 0x560 for window, offset, _ in setup)
+        )
+
+    def test_a740_rsc_setup_is_rejected(self):
+        data = copy.deepcopy(self.data)
+        setup = data["registers"]["rsc_setup"]
+        setup[6][2] = 0x80000021
+        setup[12][1] = 0x550
+        with self.assertRaises(SystemExit):
+            GMU.validate_recorded_rsc(data)
+
 
 if __name__ == "__main__":
     unittest.main()

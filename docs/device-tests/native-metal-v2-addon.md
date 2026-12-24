@@ -209,3 +209,36 @@ reset/retention/RSC/HFI 状态检查通过。`f0`、`H0` 和 `r00` 表示固件�
 
 下一步是核对 CM3 启动所需的寄存器写入、TCM/icache 映射和启动地址配置，定位
 固件为何在释放复位后没有产生 `FW_INIT_RESULT`。
+
+## 2026-12-25 A735 RSC/PDC 修正结果与缓存实验回退
+
+对照同代 Adreno 735 的成功启动记录后，发现
+`scripts/data/peridot-gpu-inputs.json` 的 RSC/PDC 序列误用了 A740 分支：
+`HIDDEN_TCS_CMD0_DATA+4` 写成了 `0x80000021`，sequencer memory 写在了
+`0x550..0x560`。A735 应使用 `0x80000000` 和 `0x600..0x610`。
+`scripts/prepare-peridot-gmu.py` 现在从非 A740 分支生成这两处，并新增
+`validate_recorded_rsc()` 拒绝旧序列；`tests/peridot/test_gmu_votes.py`
+覆盖正确序列和 A740 拒绝路径。
+
+镜像 `0b8a12551d5bd2c7932ca8b126b12c3113cd7b597de7a3fe26abc409ce381cbc`
+（source `d8cc1aa2fb1e01d1e1b754e1d96e95cc15c2921b118a467c3e3def86ca9dedd6`）
+在 capture `out/captures/20261225-025841-0b8a12551d/` 中临时启动，持久 BootLog
+归属通过。生成头已使用 A735 序列，但结果不变：
+
+- `X4 GPU m7 G1/0/0/0>G1/1/0/0`
+- `X6 P1 g0 k0 e0 t0 n0 0ms s0 h0 r0`
+- `X7 S6 ph5 h1 f0 H0 r00 a0 c0 v1`
+
+因此 RSC/PDC 分支不是 phase 5 的唯一原因。当前更可疑的是分散页 GMU payload
+的 CPU 写入没有到达 GMU 通过 SMMU 读取的位置：这些页通过
+`kIOMapWriteCombineCache` 映射，但 XNU 的映射选项不一定改变页本身的 cache
+属性，写入可能仍留在 CPU cache 中，`dsb sy` 只排空写缓冲而不回写脏行。
+
+此前镜像 `cc7af0f8d8f892344a65539ad5bc801af3902c8d1aaffd50baa7f52281c80098`
+在 capture `out/captures/20261225-024058-cc7af0f8d8/` 中尝试在每次 barrier 里按
+首物理地址清理整块 16 MiB。该做法对分散页会扫描错误的大段物理内存，并在多个
+barrier 上重复执行，最终停在 `X7 S running`，持久日志只到 10 秒，约 420 秒后
+被 idle watchdog 回收；该改动已撤回。后续应按 `NativeAdrenoMemory::spans()`
+的真实物理 span 清理，而不是按首地址和总长度清理。
+
+本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
