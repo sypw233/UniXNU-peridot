@@ -243,6 +243,19 @@ barrier 上重复执行，最终停在 `X7 S running`，持久日志只到 10 �
 
 本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
 
+## 2026-12-25 poll 子阶段定位到 wait：改为局部有界自旋
+
+镜像 `9df485dd5cc17057b812cb2a29d454bb815de8e3623ffddfa0485ac9b0cd3d80`
+（source `f37162235514419f86d869bc07ef81b1b7f0e4b6492c2532c5f4bb787677b2da`）
+在 capture `out/captures/20261225-042714-9df485dd5c/` 中临时启动，持久 BootLog
+归属通过。`X7` 显示 `S poll 6`：fault 读取、`FW_INIT_RESULT` 读取和 barrier 均
+已返回，阻塞位于进入 100 µs wait 之后；设备仍由 idle watchdog 回收。
+
+`coldWait()` 的 `IODelay(100)` 在无 CPU idle latency 的单核启动环境中会按定时
+器睡眠，短间隔可能被放大到远超轮询预算。现在改用 `mach_absolute_time` 的局部
+有界自旋，不改变系统级 CPU idle 策略。下一镜像可区分固件 `FW_INIT_RESULT`
+仍未就绪、poll 真正超时和失败后的 `reset_after_failure()` 路径。
+
 ## 2026-12-25 bank 2 仍卡 phase 5：细分 poll/reset 子阶段
 
 镜像 `451813029e6c0f0d8b3690c571bbd2415f5fc6b723d8c5211d8ba8ec50b4eeb2`

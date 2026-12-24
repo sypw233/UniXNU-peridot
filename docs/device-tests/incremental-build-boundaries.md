@@ -593,3 +593,17 @@ ASID 3（stream 5、SMR slot 2 不变），与成功案例一致；若仍停在 
 **下一诊断**：在 `poll()` 中报告 fault 检查、寄存器读取、barrier 和 wait 的进入/
 返回；在 `reset_after_failure()` 中报告 `SYSRESET=1` 写入、barrier 和回读的子阶段。
 下一镜像的 `X7` 将显示 `S poll N` 或 `S reset N`，据此定位具体 MMIO 操作。
+
+## 2026-12-25 poll 子阶段定位到 wait：改用局部有界自旋
+
+**真机结果**（capture `out/captures/20261225-042714-9df485dd5c/`）：
+
+- 镜像 `9df485dd5cc17057b812cb2a29d454bb815de8e3623ffddfa0485ac9b0cd3d80`，
+  source `f37162235514419f86d869bc07ef81b1b7f0e4b6492c2532c5f4bb787677b2da`。
+- 持久 `X7` 为 `S poll 6`：fault 读取、`FW_INIT_RESULT` 读取和 barrier 都已返回，
+  最后进入的是 100 µs wait；设备仍由 idle watchdog 回收。
+
+`coldWait()` 原先调用 `IODelay(100)`。单核启动配置没有 CPU idle latency 时，
+该调用会走定时睡眠，100 µs 间隔可能被定时器粒度放大到远超 100 ms 的轮询预算。
+现改为在 `GpuPowerProbe` 内用 `mach_absolute_time` 做有界自旋，不修改全局 CPU
+idle 策略；下一轮可观察 poll 是否真正超时或 `FW_INIT_RESULT` 是否就绪。

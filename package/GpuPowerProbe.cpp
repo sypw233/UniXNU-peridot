@@ -337,7 +337,17 @@ int coldNow(void *, uint64_t *us) {
     *us = ns / 1000;
     return 0;
 }
-int coldWait(void *, unsigned us) {IODelay(us); return 0;}
+int coldWait(void *, unsigned us) {
+    // IODelay blocks on a timer when the core has no idle latency; with one CPU the 100 us GMU poll
+    // interval is then rounded far past the poll's 100 ms budget. Keep this bring-up wait local and bounded.
+    uint64_t start = 0, deadline = 0, now = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &start);
+    deadline = start + static_cast<uint64_t>(us) * 1000;
+    do {
+        absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+    } while (now < deadline);
+    return 0;
+}
 void coldProgress(void *, uint32_t phase) {
     char row[32];
     if (phase & 0x200u) {
