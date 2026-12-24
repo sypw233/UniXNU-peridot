@@ -732,3 +732,18 @@ clean/invalidate，CPU 读 fence 前执行 invalidate；不改变页属性。
 
 现删除 CPU 预写 0，提交前对 scratch 物理页执行 clean-invalidate，GPU fence
 完成后再 invalidate 并读取。
+
+## 2026-12-25 提交前 scratch clean-invalidate 阻塞
+
+**真机结果**（capture `out/captures/20261225-072324-6292284f27/`）：
+
+- 镜像 `6292284f27ffa7480d7376223f23fc61a123ea348d2483f0777932511062b26b`，
+  source `fd871a19351b1aa803289882c69d792b4262d811027d1ac34ce580e30be5fb9c`。
+- `msgbuf` 到 `UKE GPU ADDON` 后停止，持久槽只到 12 秒且 `X0..X7` 全空，
+  463 秒后由空闲看门狗返回 bootloader。
+- 同镜像复跑（capture `out/captures/20261225-073213-6292284f27/`）结果相同，
+  确认是提交前 scratch `clean-invalidate` 引入的阻塞。
+
+现撤回提交前的 CPU clean-invalidate，也不再写 scratch；该页在分配阶段已由
+`declareSynchronized()` clean-invalidate，CPU 保持不触碰，只在 GPU fence 后
+invalidate 并读取。`cpRow` 同时写入 `msgbuf`，后续可看到最后到达的 CP 阶段。

@@ -420,3 +420,13 @@ CPU 脏行，读前 invalidate 可能把它回写并覆盖 GPU 结果。
 
 现删除该预写，提交前对 scratch 做 clean-invalidate，fence 后再 invalidate
 读取。
+
+## 2026-12-25 提交前 scratch clean-invalidate 阻塞
+
+镜像 `6292284f27ffa7480d7376223f23fc61a123ea348d2483f0777932511062b26b`
+（source `fd871a19351b1aa803289882c69d792b4262d811027d1ac34ce580e30be5fb9c`）
+在 capture `out/captures/20261225-072324-6292284f27/` 中只记录到
+`UKE GPU ADDON`，463 秒后返回 bootloader；同镜像复跑
+`out/captures/20261225-073213-6292284f27/` 结果相同。提交前 scratch
+clean-invalidate 被撤回，CPU 不再触碰 scratch，只依赖分配时的
+clean-invalidate 和 fence 后的 invalidate。

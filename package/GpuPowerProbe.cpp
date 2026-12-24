@@ -632,6 +632,7 @@ void cpRow(const char *what) {
              gpuRd(A740_RBBM_INT_0_STATUS), gpuRd(A740_CP_HW_FAULT), gpuRd(A740_CP_RB_RPTR), gpuRd(A740_CP_RB_WPTR),
              mem ? mem[0] : 0, mem ? mem[1] : 0, gpuFsr());
     setRow(7, row);
+    IOLog("UKE GPU %s\n", row);
 }
 // SIP SMC (qcom_scm-smc.c): x0 function, x1 arginfo, x2.. arguments. QCOM_SCM_INTERRUPTED (1) resumes with x0 = 1 and
 // the returned x6 (ARM_SMCCC_QUIRK_QCOM_A6); QCOM_SCM_V2_EBUSY (-12) retries after 30 ms, at most 20 times. WAITQ_SLEEP
@@ -1973,8 +1974,6 @@ void gpuStart() {
     // 6. First real command: CP_MEM_WRITE (opcode 0x3d: address lo/hi, data) into the scratch page, then its fence.
     c[0] = 7;
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(gGpuCpu[4]);
-    const IOReturn scratchReady = gpuBufferMaintain(4, NativeAdrenoCleanInvalidate);
-    if (scratchReady) {snprintf(row, sizeof row, "C7 scratch ready %x", unsigned(scratchReady)); setRow(7, row); return;}
     uint32_t words[4] = {};
     if (AdrenoPM4Type7(0x3d, 3, &words[0]) != AdrenoPM4Success) {cpRow("pm4"); return;}
     words[1] = uint32_t(gGpuBuffers[4].iova); words[2] = uint32_t(gGpuBuffers[4].iova >> 32); words[3] = 0x5e9a740;
