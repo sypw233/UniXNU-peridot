@@ -685,6 +685,7 @@ void zapRow() {
              c[0] >> 16, z[3], c[1] & 0xffff, c[1] >> 16, z[5], c[2] & 0xffff, c[2] >> 16, z[7],
              int32_t(native_gpu_zap_free[1] - native_gpu_zap_free[0]));
     setRow(2, row);
+    IOLog("UKE GPU %s\n", row);
 }
 void zapEnd() {
     IOSleep(2000);

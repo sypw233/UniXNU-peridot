@@ -430,3 +430,12 @@ CPU 脏行，读前 invalidate 可能把它回写并覆盖 GPU 结果。
 `out/captures/20261225-073213-6292284f27/` 结果相同。提交前 scratch
 clean-invalidate 被撤回，CPU 不再触碰 scratch，只依赖分配时的
 clean-invalidate 和 fence 后的 invalidate。
+
+## 2026-12-25 CP 与 scratch 全部成功
+
+镜像 `021676b7cae2a529a413e04185dd0cd8cafb4b9abf8d1dc34519fde9b7db330`
+（source `03e363a82f483c2abad92848693944fae03c85630f08cde76677fde831180300`）
+在 capture `out/captures/20261225-074631-021676b7ca/` 中记录
+`C6sent` 与 `C10ok R1 I100000 F0 r1c/1c`，证明 CP init、`CP_MEM_WRITE` 和
+scratch 值均成功。此后无日志并最终返回 bootloader，阻塞转入
+`zapAndSecure()`；下一镜像把 `zapRow` 阶段写入 `msgbuf`。

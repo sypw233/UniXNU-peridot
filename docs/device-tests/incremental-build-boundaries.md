@@ -747,3 +747,18 @@ clean/invalidate，CPU 读 fence 前执行 invalidate；不改变页属性。
 现撤回提交前的 CPU clean-invalidate，也不再写 scratch；该页在分配阶段已由
 `declareSynchronized()` clean-invalidate，CPU 保持不触碰，只在 GPU fence 后
 invalidate 并读取。`cpRow` 同时写入 `msgbuf`，后续可看到最后到达的 CP 阶段。
+
+## 2026-12-25 CP 与 scratch 全部成功，阻塞转入 zap
+
+**真机结果**（capture `out/captures/20261225-074631-021676b7ca/`）：
+
+- 镜像 `021676b7cae2a529a413e04185dd0cd8cafb4b9abf8d1dc34519fde9b7db330`，
+  source `03e363a82f483c2abad92848693944fae03c85630f08cde76677fde831180300`。
+- `msgbuf`：`C6sent Rc00015 I0 F0 r2/11`，随后
+  `C10ok R1 I100000 F0 r1c/1c m1c/2 s400`；CP init、`CP_MEM_WRITE` 与
+  scratch 值均成功。
+- 之后没有更多探针日志，系统在 463 秒后由空闲看门狗返回 bootloader；
+  说明阻塞发生在 C10 后的 `zapAndSecure()`，不再是 CP/cache 路径。
+
+下一镜像让 `zapRow` 同时写入 `msgbuf`，以定位 ELF/metadata、init_image、
+mem_setup、auth 或 secure-mode fence 的具体停点。
