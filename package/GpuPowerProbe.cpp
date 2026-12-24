@@ -376,7 +376,7 @@ extern "C" {
 uint32_t native_gpu_perf_vote[2];   // OPP and bandwidth index of the initial HFI vote
 uint32_t native_gpu_gx[8];   // vote status, fw error, oob ack polls, gx before, gx after, gx gdscr, RBBM_STATUS, GBIF_HALT
 }
-int hfiWait(void *) {IODelay(100); return 0;}
+int hfiWait(void *) {return coldWait(nullptr, 100);}
 // Mode 9. GPU register access through the cold-start GPU window (dword offsets), and the GMU core window.
 uint32_t gpuRd(uint32_t reg) {
     uint32_t v = 0xdeadbeef;
@@ -415,7 +415,7 @@ int preemptWrite(void *, uint32_t reg, uint32_t value) {
         uint32_t status = 0;
         if (gColdDevice.io.read32(gColdDevice.io.cookie, ShengGmuCore, kGmuReg(0x23b13), &status)) return 1;
         if (!(status & 2)) return 0;
-        IODelay(10);
+        coldWait(nullptr, 10);
     }
     return 1;
 }
@@ -444,7 +444,7 @@ int ringIdle(void *) {
         if (thread_block(THREAD_CONTINUE_NULL) == THREAD_TIMED_OUT) native_gpu_idle_timeouts = native_gpu_idle_timeouts + 1;
         native_gpu_idle_sleeps = native_gpu_idle_sleeps + 1;
     } else {
-        IODelay(20);
+        coldWait(nullptr, 20);
         native_gpu_idle_spins = native_gpu_idle_spins + 1;
     }
     return 0;
@@ -488,7 +488,7 @@ void gpuSetActlr() {
     __asm__ volatile("dsb sy" ::: "memory");
     base[(bank0 + 0x618) / 4] = 0;
     base[(bank0 + 0x7f0) / 4] = 0;
-    for (unsigned i = 0; i < 1000 && (base[(bank0 + 0x7f4) / 4] & 1); ++i) IODelay(1);
+    for (unsigned i = 0; i < 1000 && (base[(bank0 + 0x7f4) / 4] & 1); ++i) coldWait(nullptr, 1);
     gActlrSet = base[(bank0 + 0x4) / 4];
 }
 // Reads one 64-bit word of physical memory through a fresh uncached mapping (page tables and buffer contents as DRAM holds them).
@@ -2305,6 +2305,7 @@ void gpuOn() {
     uint32_t *g = native_gpu_gx;
     auto rd = [&](unsigned w, uint32_t at) {uint32_t v = 0xdeadbeef; io.read32(io.cookie, w, at, &v); return v;};
     native_gpu_power_stage = 0x81;
+    setRow(7, "S gpuOn vote");
     // a6xx_gmu_resume, after a successful a6xx_hfi_start: clear GMU2HOST and unmask only CM3_FAULT (A6XX_HFI_IRQ_MASK).
     io.write32(io.cookie, ShengGmuCore, kG2hClr, ~0u);
     io.write32(io.cookie, ShengGmuCore, kG2hMask, ~(1u << 23));
@@ -2324,13 +2325,14 @@ void gpuOn() {
     g[0] = AdrenoHfiExchange(&gColdDevice.hfi, 30, vote, 3, 1000, hfiWait, out, 16, &count, &error);
     g[1] = error;
     native_gpu_power_stage = 0x82;
+    setRow(7, "S gpuOn oob");
     if (!g[0]) {
         // hw_init: a6xx_gmu_set_oob(GMU_OOB_GPU_SET), non-legacy bits: request 30, ack 31, 10 ms at 100 us.
         io.write32(io.cookie, ShengGmuCore, kH2gSet, 1u << 30);
         io.barrier(io.cookie);
         for (g[2] = 1; g[2] <= 100; ++g[2]) {
             if (rd(ShengGmuCore, kG2hInfo) & (1u << 31)) break;
-            IODelay(100);
+            coldWait(nullptr, 100);
         }
         io.write32(io.cookie, ShengGmuCore, kG2hClr, 1u << 31);
         io.barrier(io.cookie);
@@ -2353,6 +2355,7 @@ void gpuOn() {
                    native_gpu_perf_vote[0], native_gpu_perf_vote[1]);
     setRow(5, row);
     native_gpu_power_stage = gx ? 0x87 : 0x8f;
+    setRow(7, gx ? "S gpuOn start" : "S gpuOn gx-off");
     if (gx && mode() >= 9) gpuStart();
     if (gHeartbeatThread) for (;;) IOSleep(60000);
     heartbeat();

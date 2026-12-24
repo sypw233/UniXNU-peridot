@@ -607,3 +607,17 @@ ASID 3（stream 5、SMR slot 2 不变），与成功案例一致；若仍停在 
 该调用会走定时睡眠，100 µs 间隔可能被定时器粒度放大到远超 100 ms 的轮询预算。
 现改为在 `GpuPowerProbe` 内用 `mach_absolute_time` 做有界自旋，不修改全局 CPU
 idle 策略；下一轮可观察 poll 是否真正超时或 `FW_INIT_RESULT` 是否就绪。
+
+## 2026-12-25 GMU 冷启动成功，阻塞推进到 `gpuOn()` 的 HFI wait
+
+**真机结果**（capture `out/captures/20261225-044333-f9eec6e06c/`）：
+
+- 镜像 `f9eec6e06c8c7221dcb492e224f3664cf5431f1827d4f1e10a5cdb69072170c0`，
+  source `3271b727b5acd6a39934422c2ef653a647a62e520df9d9803f66d69706842a07`。
+- `X7 S0 ph7 h1 f100 H1 r11 a0 c1 v0`，`X6 P0 g8 kc6 e0 t0 n4 0ms`：
+  GMU 固件 hash、`FW_INIT_RESULT`、HFI ready 和启动 HFI 交换均成功。
+- 设备仍未返回，随后由 idle watchdog 回收；`gpuOn()` 的首个频率投票仍通过
+  `hfiWait` 调用 `IODelay(100)`，与上一轮 wait 同类。
+
+已将 `hfiWait`、OOB ack 轮询、preemption 重试和 ring fallback 的短等待改为
+`coldWait` 有界自旋，并在 `X7` 增加 `S gpuOn vote/oob/start` 阶段标记。

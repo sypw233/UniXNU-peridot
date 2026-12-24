@@ -317,3 +317,16 @@ write-combined，并清理/失效分配时的零页，而不是只依赖调用�
 `kIOMapWriteCombineCache` 映射选项。这样 CPU 写入直接到 DRAM，GMU 通过
 non-cacheable SMMU 映射读取，后续 barrier 不再需要 16 MiB 级别的 cache 维护。
 本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
+
+## 2026-12-25 GMU 冷启动成功：推进到 `gpuOn()` HFI wait
+
+镜像 `f9eec6e06c8c7221dcb492e224f3664cf5431f1827d4f1e10a5cdb69072170c0`
+（source `3271b727b5acd6a39934422c2ef653a647a62e520df9d9803f66d69706842a07`）
+在 capture `out/captures/20261225-044333-f9eec6e06c/` 中临时启动，持久 BootLog
+归属通过。`X7` 为 `S0 ph7 h1 f100 H1 r11 a0 c1 v0`，`X6` 为
+`P0 g8 kc6 e0 t0 n4 0ms`，确认 GMU 冷启动及启动 HFI 交换成功；设备仍由 idle
+watchdog 回收。
+
+`gpuOn()` 的首次频率投票仍通过 `hfiWait` 使用 `IODelay(100)`。现将该路径及
+OOB ack、preemption 重试、ring fallback 的短等待统一改为 `coldWait` 有界自旋，
+并在 `X7` 报告 `S gpuOn vote/oob/start`，以继续定位 GPU 启动停点。
