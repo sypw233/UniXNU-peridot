@@ -1973,8 +1973,8 @@ void gpuStart() {
     // 6. First real command: CP_MEM_WRITE (opcode 0x3d: address lo/hi, data) into the scratch page, then its fence.
     c[0] = 7;
     volatile uint32_t *scratch = reinterpret_cast<volatile uint32_t *>(gGpuCpu[4]);
-    scratch[0] = 0;
-    __asm__ volatile("dsb sy" ::: "memory");
+    const IOReturn scratchReady = gpuBufferMaintain(4, NativeAdrenoCleanInvalidate);
+    if (scratchReady) {snprintf(row, sizeof row, "C7 scratch ready %x", unsigned(scratchReady)); setRow(7, row); return;}
     uint32_t words[4] = {};
     if (AdrenoPM4Type7(0x3d, 3, &words[0]) != AdrenoPM4Success) {cpRow("pm4"); return;}
     words[1] = uint32_t(gGpuBuffers[4].iova); words[2] = uint32_t(gGpuBuffers[4].iova >> 32); words[3] = 0x5e9a740;

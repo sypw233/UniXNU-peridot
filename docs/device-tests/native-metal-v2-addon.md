@@ -409,3 +409,14 @@ fence 前做 invalidate，不改页属性。
 探针停在 scratch 判定：GPU 写入后 CPU 直接读缓存别名，未先 invalidate，
 仍看到旧值 0。现于 fence 完成后对 scratch 物理页执行 invalidate，再读取
 `0x5e9a740`。
+
+## 2026-12-25 scratch 提交前仍有 CPU 脏行
+
+镜像 `7accd9527afaa0f14770dbce2ba0672e79af2be5e5764904c9b1ad7bc6804145`
+（source `72800460167c5ec7371e05007b978c125af967d8539d1879736644a19c0f93f8`）
+在 capture `out/captures/20261225-070611-7accd9527a/` 中运行 250 秒，
+`X4` 仍为 `r1c/1c`，scratch 判定仍未通过。提交前 `scratch[0]=0` 会留下
+CPU 脏行，读前 invalidate 可能把它回写并覆盖 GPU 结果。
+
+现删除该预写，提交前对 scratch 做 clean-invalidate，fence 后再 invalidate
+读取。

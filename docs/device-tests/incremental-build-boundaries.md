@@ -718,3 +718,17 @@ clean/invalidate，CPU 读 fence 前执行 invalidate；不改变页属性。
 
 现于 scratch fence 完成后对 buffer 4 执行物理页 invalidate，再判断 GPU 写入
 的 `0x5e9a740`。
+
+## 2026-12-25 scratch 提交前仍有 CPU 脏行
+
+**真机结果**（capture `out/captures/20261225-070611-7accd9527a/`）：
+
+- 镜像 `7accd9527afaa0f14770dbce2ba0672e79af2be5e5764904c9b1ad7bc6804145`，
+  source `72800460167c5ec7371e05007b978c125af967d8539d1879736644a19c0f93f8`。
+- 系统运行 250 秒，`[ring]` 仍为 fence 1/2，`X4` 仍为 `r1c/1c`；读前
+  invalidate 没有让 scratch 判定通过。
+- 提交前 CPU 执行 `scratch[0]=0`，可能在 cacheable 物理页上留下脏行；
+  读前直接 invalidate 时，该脏 0 可能回写并覆盖 GPU 写入。
+
+现删除 CPU 预写 0，提交前对 scratch 物理页执行 clean-invalidate，GPU fence
+完成后再 invalidate 并读取。
