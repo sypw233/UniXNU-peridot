@@ -40,11 +40,20 @@ __attribute__((weak)) volatile uint32_t sheng_idle_sigp_refused = 0;
 __attribute__((weak)) volatile uint32_t sheng_idle_enter[8] = {};
 __attribute__((weak)) volatile uint32_t sheng_idle_disallowed[8] = {};
 }
-// Starts the sheng-log writer (BootLog.c); the board page calls it when that page is built in.
-// A board that leaves the optional diagnostics out keeps these weak zero definitions.
-extern "C" __attribute__((weak)) void boot_log_tick(unsigned) {}
-extern "C" __attribute__((weak)) volatile uint32_t boot_log_state = 0, boot_log_rounds = 0, boot_log_errors = 0;
-extern "C" __attribute__((weak)) const char *volatile boot_log_open_refusal = nullptr;
+// Starts the sheng-log writer (BootLog.c). These used to be weak definitions in this
+// object; in the RELEASE link the weak boot_log_tick() stub won over BootLog.c's strong
+// definition, so the writer never started. Import the symbols weakly instead: the
+// diagnostic archive provides them when BootLog.c is built in, and a board without the
+// optional diagnostics resolves them to null and skips the call.
+extern "C" void boot_log_tick(unsigned) __attribute__((weak_import));
+extern "C" volatile uint32_t boot_log_state __attribute__((weak_import));
+extern "C" volatile uint32_t boot_log_rounds __attribute__((weak_import));
+extern "C" volatile uint32_t boot_log_errors __attribute__((weak_import));
+extern "C" const char *volatile boot_log_open_refusal __attribute__((weak_import));
+static inline uint32_t boot_log_state_now(void) { return &boot_log_state ? boot_log_state : 0; }
+static inline uint32_t boot_log_rounds_now(void) { return &boot_log_rounds ? boot_log_rounds : 0; }
+static inline uint32_t boot_log_errors_now(void) { return &boot_log_errors ? boot_log_errors : 0; }
+static inline const char *boot_log_refusal_now(void) { return &boot_log_open_refusal ? boot_log_open_refusal : nullptr; }
 
 // The writer is diagnostic infrastructure.  Losing or stalling it must never
 // stop a boot that can otherwise make progress.  `sheng-log-panic=1` is an
@@ -58,24 +67,24 @@ static bool boot_log_panic_on_stall(void)
 static void boot_log_check(void *, wait_result_t)
 {
     unsigned waited = 0;
-    for (; waited < 30 && !boot_log_rounds; ++waited) {
-        if (boot_log_state == 3) break;
+    for (; waited < 30 && !boot_log_rounds_now(); ++waited) {
+        if (boot_log_state_now() == 3) break;
         IOSleep(1000);
     }
-    if (!boot_log_rounds) {
+    if (!boot_log_rounds_now()) {
         if (boot_log_panic_on_stall())
-            panic("SourceStorage: sheng-log has no log (state %u, rounds %u, errors %u, open: %s)", boot_log_state,
-                  boot_log_rounds, boot_log_errors, boot_log_open_refusal ? boot_log_open_refusal : "no refusal");
+            panic("SourceStorage: sheng-log has no log (state %u, rounds %u, errors %u, open: %s)", boot_log_state_now(),
+                  boot_log_rounds_now(), boot_log_errors_now(), boot_log_refusal_now() ? boot_log_refusal_now() : "no refusal");
         return;
     }
-    uint32_t last = boot_log_rounds;
-    for (unsigned still = 0; boot_log_state == 2; IOSleep(1000)) {
-        const uint32_t now = boot_log_rounds;
+    uint32_t last = boot_log_rounds_now();
+    for (unsigned still = 0; boot_log_state_now() == 2; IOSleep(1000)) {
+        const uint32_t now = boot_log_rounds_now();
         still = now == last ? still + 1 : 0;
         last = now;
         if (still >= 20) {
             if (boot_log_panic_on_stall())
-                panic("SourceStorage: sheng-log writer stalled for 20 s after %u rounds (errors %u)", now, boot_log_errors);
+                panic("SourceStorage: sheng-log writer stalled for 20 s after %u rounds (errors %u)", now, boot_log_errors_now());
             return;
         }
     }
@@ -155,7 +164,7 @@ extern "C" void native_source_storage_start(void)
     // Data-disk registration can wait for APFS and userland dependencies. If
     // it stalls, delaying this call would leave the previous boot's log on
     // disk and remove the only durable evidence for the current boot.
-    boot_log_tick(0);
+    if (&boot_log_tick) boot_log_tick(0);
     start_data_disk(provider);
     unsigned log = 0;
     thread_t check;

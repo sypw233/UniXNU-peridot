@@ -77,11 +77,11 @@ def capture(folder):
     try:
         camera.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        # Measured on the current DirectShow camera with the handset awake.
-        # -6 keeps the display readable, while automatic exposure blooms
-        # adjacent cells together. Save the driver's responses as evidence.
+        # Default to the camera's own automatic exposure. A manual value
+        # (PERIDOT_CAMERA_EXPOSURE=-13..-1) is still accepted for a specific
+        # diagnostic, and the driver's responses are saved as evidence.
         exposure = configure_exposure(
-            camera, os.environ.get("PERIDOT_CAMERA_EXPOSURE", "-6")
+            camera, os.environ.get("PERIDOT_CAMERA_EXPOSURE", "auto")
         )
         image = None
         for _ in range(40):

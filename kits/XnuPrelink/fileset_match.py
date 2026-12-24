@@ -13,7 +13,7 @@ from kc_image import Image, scan
 from fileset_shape import checked_shape
 
 EXEC_SEGMENTS = ('__TEXT_EXEC', '__TEXT_BOOT_EXEC', '__KLD', '__LAST')
-MATCHER_VERSION = 8
+MATCHER_VERSION = 11
 
 
 def matcher_signature():
@@ -314,7 +314,11 @@ class Matcher:
                 if index + 1 < len(anchors) and anchors[index + 1] - target < 0x10000 and \
                         pairs[anchors[index + 1]] - ref != anchors[index + 1] - target:
                     continue
-            if reference.section_of(ref).split(',')[1] != self.original.section_of(target).split(',')[1]:
+            reference_section = reference.section_of(ref)
+            original_section = self.original.section_of(target)
+            if ',' not in reference_section or ',' not in original_section:
+                continue
+            if reference_section.split(',', 1)[1] != original_section.split(',', 1)[1]:
                 continue
             name, addend = reference.name_at(ref)
             if name is None or addend not in (0, 16) or (addend and not name.startswith('__ZTV')):
@@ -351,6 +355,46 @@ class Matcher:
             slots = pointed.get(native_object, set())
             if len(slots) == 1:
                 known[target] = (next(iter(slots)), 'slot')
+                added += 1
+        return added
+
+    def pair_vnode_ops(self, targets, known):
+        """Match 64-bit vnodeop_desc records by name and ABI (bsd/sys/vnode_internal.h)."""
+        def descriptor(side, address):
+            name_ptr = side.fixups.get(address + 8)
+            offsets_ptr = side.fixups.get(address + 24)
+            if not name_ptr or not offsets_ptr or name_ptr[1] or offsets_ptr[1]:
+                return None
+            try:
+                name = side.image.cstring(name_ptr[0])
+                if not name or not name.startswith('vnop_') or not name.isidentifier():
+                    return None
+                raw = side.image.read(address, 64)
+                offsets = []
+                for index in range(16):
+                    value, = struct.unpack('<i', side.image.read(offsets_ptr[0] + index * 4, 4))
+                    if value == -1:
+                        return name, raw[:8], raw[16:24], raw[32:], tuple(offsets)
+                    if value < 0 or value % 8:
+                        return None
+                    offsets.append(value)
+            except ValueError:
+                return None
+            return None
+
+        candidates = defaultdict(list)
+        for address, names in self.native.symbol_names.items():
+            if any(n.startswith('_vnop_') and n.endswith('_desc') for n in names):
+                key = descriptor(self.native, address)
+                if key and '_' + key[0] + '_desc' in names:
+                    candidates[key].append(address)
+        added = 0
+        for address in sorted(targets):
+            if address in known or self.original.in_exec(address):
+                continue
+            matches = candidates.get(descriptor(self.original, address), ())
+            if len(matches) == 1:
+                known[address] = (matches[0], 'vnodeop')
                 added += 1
         return added
 
@@ -775,7 +819,7 @@ class Matcher:
         votes = defaultdict(set)
         identified = set()
         for orig, (native, how) in known.items():
-            if how not in ('refs', 'vtable-layout', 'vtable-user', 'metaclass-vtable') or not any(name.startswith('__ZTV')
+            if how not in ('refs', 'reviewed', 'vtable-layout', 'vtable-user', 'metaclass-vtable') or not any(name.startswith('__ZTV')
                                        for name in self.native.symbol_names.get(native, ())):
                 continue
             if self.original.image.read(orig, 16) != bytes(16) or self.native.image.read(native, 16) != bytes(16):
@@ -1045,6 +1089,7 @@ def match_images(raw, native_data, entry_name='com.apple.kernel', max_rounds=40,
             break
     if pure_leaves:
         print(f'pure leaves: {matcher.pair_pure_leaves(targets)}')
+    print(f'vnode operations: {matcher.pair_vnode_ops(targets, data)}')
     print(f'data slots: {matcher.pair_data_slots(targets, data)}, data by users: {matcher.pair_data_by_users(targets, data)}, '
           f'sysctl: {matcher.pair_sysctl_variables(targets, data)}, fields: {matcher.pair_data_fields(targets, data)}')
     payload = matcher.report(data)

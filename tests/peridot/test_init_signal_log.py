@@ -37,10 +37,18 @@ class InitSignalLogTest(unittest.TestCase):
         self.assertNotIn('XNU_BOOT_PROGRESS', added)
         self.assertIn('XNU_PERIDOT_INIT_SIGNAL_LOG', added)
         self.assertIn('if (p == initproc)', added)
-        self.assertIn('[peridot-init-signal]', added)
+        self.assertIn('peridot_init_signal_log', added)
+        self.assertIn('__attribute__((weak_import))', added)
         for field in ('pc', 'lr', 'sp'):
             self.assertIn('get_saved_state_' + field + '(state)', added)
         self.assertNotRegex(added, r'\b(return|goto|panic|proc_exit|exception_return)\b')
+        # RELEASE XNU builds with CONFIG_NO_PRINTF_STRINGS, so the format text
+        # belongs to the BootLog archive helper the patch weakly imports.
+        self.assertNotIn('[peridot-init-signal]', added)
+        log = (ROOT / 'package/BootLog.c').read_text()
+        self.assertIn('void peridot_init_signal_log(', log)
+        self.assertIn('[peridot-init-signal] signal=%d proc=%s ns=%u code=0x%llx '
+                      'flags=0x%x pc=0x%llx lr=0x%llx sp=0x%llx desc=%s\\n', log)
 
     def test_mode_switch_invalidates_only_signal_object_and_link_outputs(self):
         script = (ROOT / 'scripts/build-xnu-4k-baseline.sh').read_text()

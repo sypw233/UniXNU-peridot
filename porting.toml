@@ -74,7 +74,8 @@ inputs = [
 ]
 configuration = [
   "board.toml [firmware] selects config peridot, DSC Platforms/Xiaomi/peridotPkg/peridot.dsc and FD Build/peridotPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd.",
-  "firmware.preflight is scripts/apply-peridot-firmware.py. The script copies the board platform files into Mu-Silicium, patches the SEC entry argument handoff and extracts Binaries/peridot.tar.gz when present.",
+  "firmware.preflight is scripts/apply-peridot-firmware.py. The script copies the board platform files into Mu-Silicium, patches the SEC entry argument handoff, extracts Binaries/peridot.tar.gz when present and stages Mu-Silicium Resources/DTBs/peridot.dtb as build/peridot/firmware.dtb in the build tree.",
+  "board.toml [bootimg] dtb = build/peridot/firmware.dtb. The stock bootloader needs the phone's own firmware tree; the small device-tree/hardware.dtb compiled from dts/peridot.dts is only the input the XNU ADT is generated from and is not a boot image device tree.",
   "bootimg.image uses header_version = 0 and pagesize = 4096. sync_initrd recomputes stale vendor initrd cells and the splash_region reserved-memory node is appended to the boot DTB.",
 ]
 procedure = [
@@ -86,6 +87,14 @@ findings = [
   "apply-peridot-firmware.py tolerates a missing vendor archive and still copies the platform description, but a complete firmware build then lacks those vendor DXE binaries.",
   "Historical board bring-up recorded that header v0 with 4096-byte pages is the accepted boot image format. That observation is not revalidated by this repository snapshot.",
   "The device DarwinBoot snapshot carries the arm64e v0 MH_FILESET member parser fix. This is a source change only; it is not yet tied to a fresh firmware build or device boot.",
+  "The format 2 package used to pack the 3,172-byte device-tree/hardware.dtb as the boot image device tree. Two temporary boots of that image (out/captures/20261223-204201-c1c164b8be) stayed black and returned to bootloader fastboot with an unchanged BootLog, while the pre-split repository packed the stock peridot.dtb and showed the UniXNU boot menu.",
+  "apply-peridot-firmware.py now stages Mu-Silicium Resources/DTBs/peridot.dtb (710,660 bytes, SHA-256 5dd198f8dfeb25883723aba93a22ee6a3b6194b4efec2cff2d04b1bb602c8e09) as build/peridot/firmware.dtb and rejects any other file. This mirrors the pre-split boot image input; a fresh build and device boot are still required to confirm the boot page returns.",
+  "2026-12-24 fileset candidate beb9d55d remains loadable=false / mapping_complete=false with closure_pointers_unmapped=235 (73 distinct missing targets, 243 stubbed). Top missing target 0xfffffff007c61550 (11 consumers) is an unreviewed libkern class-pointer-table slot in new.__DATA_CONST beside reviewed metaClassE entries; PAC-decoded it points at gMetaClass 0xfffffff00ad75af0 (0x28 before OSBoolean::gMetaClass). 0xfffffff007c61558 points at 0xfffffff00ad75dd8 (0x28 before OSString::gMetaClass). APFS owns most other missing targets. No reviewed fixture rows were invented and loadable was not forced.",
+  "2026-12-24 boot-page diagnosis: format-2 black screens packed the 3172-byte hardware.dtb; pre-split and current packaging use stock peridot.dtb (710660, sha256 5dd198f8). The diagnostic image embeds FDT size 710660 (sha256 19fdb17b after splash/initrd patches). loadable=false does not block the UniXNU boot menu; timeout=0 only skips auto-select. No fastboot boot this session.",
+  "2026-12-24 incremental: content-stamp caches in build-corecrypto-14.py, build-peridot-touch.py and build-adreno740-kits.py. Warm no-change unixnu kernel 59s (was ~100s with tree); candidate sha256 unchanged at beb9d55d.",
+  "2026-12-24 class-pointer: reviewed OSArray/OSSymbol metaClassE+gMetaClass for 0xfffffff007c61550/558 (ADRP getMetaClass + chained fixup). unmapped 235→215, missing 73→69. APFS still 55 BSS-like targets without class IDs. Cache extended to gop/sheng/arm-driver; adreno kits unlink before ar. Warm unixnu kernel 25.1s (gop/sheng/corecrypto/arm stamps); candidate sha 784c4890… held on no-change re-run.",
+  "2026-12-24 IOKit/platform reviewed: IOPMGR::gMetaClass, IOMapper::metaClassE, OSSet::superClassE, IOInterruptController::gMetaClass via getMetaClass ADRP/ADD and MetaClass ctor superclass/layout evidence. missing 14->10; closure_pointers_unmapped 29->23; candidate sha256 f32205e3e0342096d3ee55afb8532970782cb378e39dcf21d11d2a62e615ea08. 0xfffffff007c2fcb0 left unmapped (contiguous ZTV conflicts with existing __ZTV5OSSet). loadable/runtime_qualified untouched. No device boot.",
+  "2026-12-24 layout review: IOMapper::metaClassE at 0xfffffff007c26458 confirmed by slot fixup to IOMapper::gMetaClass 0xfffffff00ad76f30 (MetaClass initializer IOMapper). Layout-only OSSet::superClassE at 0xfffffff007c2fca8 contradicted (slot points at IOMemoryMap::gMetaClass, not OSCollection::gMetaClass) and reverted; slot reviewed as IOMemoryMap::metaClassE. Added reviewed OSSerialize::metaClassE and IOCommandGate/IOMapper/IOSubMemoryDescriptor/IODTPlatformExpert/IOPlatformIO/IOCPU/IOProviderPropertyMerger/IOBufferMemoryDescriptor/IONVRAMController gMetaClass mappings. missing 10->0; closure_pointers_unmapped 23->0; mapping_complete true; stubbed 27/242/438; candidate sha256 48d057972408f32f126ddad1ee604ed1f463cdc923e4c0cb22ee716ec2e371e6. loadable/runtime_qualified remain false. No device boot.",
 ]
 completion = [
   "A pinned Mu-Silicium checkout receives the peridot platform description and approved local firmware inputs, builds the intended FD, and the firmware publishes the framebuffer and loads DarwinBoot with documented memory handoff.",
@@ -213,7 +222,7 @@ inputs = [
 ]
 configuration = [
   "configs/peridot_defconfig enables XNU_SOURCE_STORAGE, XNU_SOURCE_STORAGE_DIAG, XNU_NATIVE_RAM_BLOCK, owner cache and data mounts, owner boot manifest and union SystemOS.",
-  "The defconfig sets XNU_OWNER_ROOT_TRUST=n so an Apple root-authentication failure is not accepted through the owner fallback during temporary fastboot validation.",
+  "The defconfig sets XNU_OWNER_ROOT_TRUST=y while XNU_OWNER_ROOT_AUDIT=y: Apple FSIOC_KERNEL_ROOTAUTH still fails for the source-mounted root, so the kernel accepts the owner verdict only when the root is read-only and native_verified_block_root_authorized confirms the UFS block provider's OS/SystemOS policy. bsd_init panics at rootvp not authenticated after mounting with root trust disabled.",
   "The local RAM Data volume UUID is CB57576B-CA86-4AE9-960C-88E4849B7B9A. board.toml [payload.adt] keeps persistent_data = false.",
   "scripts/build-sheng-source-storage.py builds the source UFS runtime and policy handoff. Its device copy searches the device package first so board diagnostics can override generic package files.",
 ]
@@ -248,7 +257,7 @@ result = "Source UFS runtime, policy reader and board package selection."
 [[area.evidence]]
 kind = "source"
 reference = "configs/peridot_defconfig"
-result = "Source storage, strict root trust, RAM Data and cache options."
+result = "Source storage, audited owner root trust with verified block-root binding, RAM Data and cache options."
 
 [[area.evidence]]
 kind = "source"
@@ -492,7 +501,7 @@ result = "Board power archive builder."
 id = "packaging"
 status = "implemented"
 components = ["XnuPrelink"]
-paths = ["kits/XnuPrelink/**", "patches/xnu/series", "patches/xnu/peridot-fcntl-csdiag.patch", "patches/xnu/lastkerneldataconst-pad.patch", "patches/xnu/loader-return.patch", "patches/xnu/peridot-loader-return-43bit.patch", "scripts/package.sh", "scripts/build-peridot-entry.py", "scripts/build-peridot-media.sh", "scripts/build-peridot-wsl.sh", "scripts/build-peridot-root.py", "scripts/build-peridot-kernel-stubs.py", "scripts/peridot-kernel-stubs.c", "scripts/make-peridot-adt.py", "scripts/peridot-caller.S", "scripts/peridot-timer.S", "scripts/patch-xnu-entry-probe.py", "scripts/peridot-stage-symbols.py", "scripts/peridot-startup.py", "scripts/peridot-fileset-report.py", "scripts/build-fileset-release-reference.py", "scripts/build-xnu-4k-baseline.sh", "scripts/build-arm-driver.py", ".github/workflows/package.yml", "docs/device-tests/**"]
+paths = ["kits/XnuPrelink/**", "patches/xnu/series", "patches/xnu/peridot-fcntl-csdiag.patch", "patches/xnu/lastkerneldataconst-pad.patch", "patches/xnu/loader-return.patch", "patches/xnu/peridot-loader-return-43bit.patch", "scripts/package.sh", "scripts/build-peridot-entry.py", "scripts/build-peridot-media.sh", "scripts/build-peridot-wsl.sh", "scripts/build-peridot-root.py", "scripts/build-peridot-kernel-stubs.py", "scripts/peridot-kernel-stubs.c", "scripts/make-peridot-adt.py", "scripts/peridot-caller.S", "scripts/peridot-timer.S", "scripts/patch-xnu-entry-probe.py", "scripts/peridot-stage-symbols.py", "scripts/peridot-startup.py", "scripts/peridot-fileset-report.py", "scripts/peridot_build_gate.py", "scripts/build-fileset-release-reference.py", "scripts/build-xnu-4k-baseline.sh", "scripts/build-arm-driver.py", "tests/peridot/test_build_gate.py", ".github/workflows/package.yml", "docs/device-tests/**"]
 inputs = [
   "XnuPrelink, XNU source, official 24A446 kernelcache, D17AP ABI inputs, peridot device tree and the local prepared WSL or macOS toolchain.",
   "Board kernel archives, patch series and diagnostic payload options in board.toml.",
@@ -504,15 +513,20 @@ configuration = [
   "kernel.patch_series applies arch, SoC, OS and device series in that order. patches/xnu/series contains the device series after the shared profiles.",
   "board.toml [payload] defines an 80 MiB PERIDOTES diagnostic volume, panic_screen = false and system-volume-auth inputs. [bootimg] defines the temporary Android boot image parameters.",
   "board.toml [package] points to the sibling UniXNU fork and maps ios-27.0.1-24A446 to peridot_defconfig. scripts/package.sh is copied unchanged from the core template.",
+  "scripts/peridot_build_gate.py validates candidate_written, candidate SHA-256 and size, mapping_complete versus missing references, loadable, runtime_qualified, allow_missing, stubbed targets and report statistics before payload or boot image assembly. build-peridot-entry.py requires --allow-unqualified-fileset for a loadable=false diagnostic candidate and copies the true gate state into entry.json; build-peridot-wsl.sh runs the same gate before unixnu payload and bootimg.",
+  "scripts/build-peridot-wsl.sh selects a complete CLANGPDB installation whose clang, lld-link, llvm-ar, llvm-lib and llvm-rc resolve to one directory and matching LLVM major release, honors PERIDOT_FIRMWARE_CLANG_BIN or CLANG_BIN, and clears RELEASE_CLANGPDB objects when the SHA-256 toolchain fingerprint changes or is unrecorded.",
 ]
 procedure = [
   "Use the format 2 commands in README with the paired core branch. The legacy scripts/build-peridot-wsl.sh workflow expects a prepared development checkout and cache; scripts/build-peridot-media.sh rebuilds host artifacts without touching the device.",
   "Use scripts/build-peridot-entry.py to package a temporary diagnostic image and verify the system-volume-auth payload digest before packaging.",
+  "A qualified candidate needs no override. For current experimental fileset bring-up, pass --allow-unqualified-fileset explicitly; this only permits a temporary diagnostic image and never changes loadable, runtime_qualified or boot_verified to true.",
   "Transfer only through the verified live fastboot session and boot temporarily. Do not flash or persist the diagnostic image.",
 ]
 findings = [
   "The board packages temporary fastboot boot images for diagnostics. persistent_data = false, panic_screen = false and no flash path are intentional safety constraints.",
   "The build scripts record image, payload, kernel and input digests so each device attempt can be tied to its build inputs.",
+  "Before scripts/peridot_build_gate.py, build-peridot-entry.py checked only candidate SHA-256 and a falsy missing map, and core kernel.py copied emit_prelink output without inspecting loadable/runtime_qualified; payload.py and bootimg.py also never read kernel.json. A loadable=false, runtime_qualified=false candidate could therefore enter payload and bootimg silently. The device gate now rejects stale or forged status and requires explicit diagnostic opt-in while preserving the real unqualified state. Core unixnu payload/bootimg still need their own kernel.json validation for the format 2 release path.",
+  "The Mu-Silicium RELEASE build previously mixed LLVM 21.1.6 clang/lld-link with LLVM 18.1.3 llvm-lib and retained stale LLVM 21 bitcode objects, producing Unknown attribute kind (102) and Invalid attribute group entry. scripts/build-peridot-wsl.sh now rejects mixed installations and invalidates the CLANGPDB build cache on toolchain change. A clean LLVM 18.1.3 RELEASE build produced the 3,145,728-byte SILICIUM_UEFI.fd with SHA-256 8a5cf67ff8f4591cfab3687e5ac9beed003b6cf1d7b0503e56960861f3d4c27b, identical to the preceding successful build; this is a host firmware result only, not a device boot claim.",
   "The legacy WSL script is preserved for a prepared development checkout and is not a standalone command in this repository. The format 2 commands in README are the documented entry point.",
   "The kernel root-auth guard reads UNIXNU_DEVICE/board.toml first, so the target-local XNU build validates the source board instead of searching only the old monorepo ancestry.",
   "The package workflow fixes the personal core branch and Mu-Silicium commit, stages the licensed vendor archive from a repository secret, and uploads only one-day Actions artifacts with contents: read permission.",
@@ -520,6 +534,10 @@ findings = [
   "A clean RELEASE host package with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 produced boot.img (85,450,752 bytes, SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5), payload.img (83,886,080 bytes, SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38), kernel.macho (78,692,352 bytes, SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3) and package.manifest.json (14,074 bytes, SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865).",
   "The recorded build used UNIXNU_UNIQUE_CHIP_ID=00000001 as a reproducible host packaging placeholder. A device-bound image needs the target device's real 8-hex-digit unique chip ID.",
   "Two 2026-12-23 device attempts with the exact RELEASE boot.img completed live OKAYperidot probes, image downloads and boot requests. Camera exposure -6 and, after setting Android brightness 255 and keeping the screen awake, camera exposure -2 both produced only dark frames and an unchanged BootLog. No XNU execution or desktop result is claimed. Verified non-writing fastboot reboots restored Android slot B.",
+  "The persistent BootLog already present before both 17:xx attempts has boot_id 400428784 and complete contiguous slot coverage through 213 seconds. It records launchd, backboardd, SpringBoard, AppleImage4/AMFI initialization, OS/SystemOS/Data mounts and the backboardd corpse limit, but predates these image transfers and is not attributable to them. It proves the board path has reached iOS userland, not that the exact 5718e15e7b image executed.",
+  "BootLog.c's boot_log_tick() returns unless sheng-log=1 is parsed, and the process-stack worker additionally needs sheng-diag=1 with boot-ui-trace=1. The 5718e15e7b RELEASE kernel_args carried none of these, so those two attempts could not have written a new persistent BootLog even if the kernel ran; the unchanged window is not evidence that the image failed to execute.",
+  "The earlier attributable log also carries the legacy display rows: [display state] d+5808 is all zero, [scanout prepare] reports prepare calls=0, and IOMFB reports CurrentPowerState=0 with CapabilityFlags=0. That boot reached userland but never prepared a scanout.",
+  "board.toml now enables the diagnostic set sheng-log=1, sheng-log-sync=0, sheng-diag=1, log-display=1, boot-ui-trace=1, cpus=1 and sheng-autoreset=300 so the next temporary boot writes an attributable BootLog, records [peridot-ui-exit] and process stacks, and requests one reset into fastboot at 300 s of log time. cpus=1 matches the earlier userland boot configuration. The reset probe in that earlier log reported the SDAM cell writable (ok=1). This is a diagnostic configuration; no new device result is claimed.",
 ]
 completion = [
   "A clean pinned base builds the kernel, payload and boot image, all pinned input digests match, the bootloader accepts only the temporary boot request and attributable logs identify the expected image and source revision.",
@@ -529,13 +547,24 @@ limits = [
   "Only temporary fastboot boot validation is in scope. Flash support and persistent installation are not claimed.",
 ]
 next_action = [
-  "Run a fresh OKAYperidot live-session probe, build with the target device's real unique chip ID, boot temporarily and record attributable persistent BootLog and independent camera evidence before changing any area to device-verified.",
+  "Build the diagnostic payload, run a fresh OKAYperidot live-session probe, boot temporarily and use an attributable persistent BootLog with [peridot-ui-exit] plus independent camera evidence to identify the first backboardd or SpringBoard failure before changing any area to device-verified.",
 ]
 
 [[area.evidence]]
 kind = "source"
 reference = "scripts/build-peridot-entry.py"
 result = "Temporary diagnostic image assembly and digest checks."
+
+[[area.evidence]]
+kind = "source"
+reference = "tests/peridot/test_build_gate.py"
+result = "Host tests for candidate hash/size, candidate_written, mapping completeness, truthful loadable/runtime-qualified propagation, explicit diagnostic opt-in and CLI exit status."
+
+[[area.evidence]]
+kind = "source"
+reference = "kits/XnuPrelink/fixtures/fileset-d17ap-24A446-symbols.json"
+result = "Reviewed vnodeop_desc (55) plus IOPMGR::gMetaClass, IOMapper::metaClassE, OSSet::superClassE, IOInterruptController::gMetaClass; missing 69->10; closure_pointers_unmapped 215->23; candidate sha256 f32205e3e0342096d3ee55afb8532970782cb378e39dcf21d11d2a62e615ea08; later layout review confirmed IOMapper::metaClassE, reverted OSSet::superClassE (slot is IOMemoryMap::metaClassE) and added reviewed gMetaClass/metaClassE rows; missing 10->0; mapping_complete true; candidate sha256 48d057972408f32f126ddad1ee604ed1f463cdc923e4c0cb22ee716ec2e371e6; loadable/runtime_qualified remain hardcoded false in fileset_emit; stubbed 27/242/438."
+
 
 [[area.evidence]]
 kind = "host"
@@ -566,7 +595,7 @@ result = "The exact RELEASE boot.img completed live OKAYperidot probes, 85,450,7
 [[area.evidence]]
 kind = "source"
 reference = "scripts/build-peridot-wsl.sh"
-result = "Development checkout build workflow for kernel, payload and diagnostic image artifacts."
+result = "Development checkout build workflow with single-installation CLANGPDB validation, toolchain fingerprinting and stale LLVM bitcode cache invalidation before kernel, payload and diagnostic image assembly."
 
 [[area.evidence]]
 kind = "source"

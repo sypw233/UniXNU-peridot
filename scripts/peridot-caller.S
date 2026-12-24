@@ -36,7 +36,7 @@ _start:
   ldr w0, [sp]                /* unmapped import, saved LR */
   b tag_unmapped
 panic_entry:
-  mov w0, w30                 /* direct panic, before frame setup */
+  ldr w0, [x29, #8]           /* caller LR saved in the panicking frame */
   b tag_panic
 fault_entry:
   b tag_fault
@@ -337,7 +337,8 @@ tag_panic:
   mov w1, #2
   b tag_pc
 tag_fault:
-  ldr w0, [sp, #8]            /* saved PC in Darwin panic varargs */
+  ldr w0, [sp, #0x138]        /* diagnostic: saved ESR from the Darwin panic state */
+  lsr w0, w0, #4              /* keep EC/ISS out of the tag nibble */
   mov w1, #3
 tag_pc:
   bfi w0, w1, #28, #4

@@ -50,9 +50,16 @@ for source in sources:
                 '-Wno-unused-parameter', '-Wno-incompatible-sysroot', '-Wno-c99-designator',
                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-unnecessary-virtual-specifier']
+    stamp = out / (obj.name + '.stamp')
+    identity = hashlib.sha256(source.read_bytes() + b'\0' + json.dumps(command).encode()).hexdigest()
+    if obj.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
+        objects.append(obj)
+        continue
     result = subprocess.run(command, cwd=recipe['directory'], capture_output=True, text=True)
     if result.returncode:
+        stamp.unlink(missing_ok=True)
         sys.exit(str(source) + ':\n' + result.stderr[-2500:])
+    stamp.write_text(identity + '\n')
     objects.append(obj)
 # GMU, SQE and ZAP firmware as strong definitions over NativeAdrenoFirmwareDefaults.cpp's weak empty
 # ones. The bytes come from the ignored local copies and must match the pins recorded in
@@ -92,6 +99,7 @@ if present:
     objects.remove(out / 'firmware.o')
     objects.insert(0, out / 'firmware.o')
 archive = out / 'libAdreno740.a'
+archive.unlink(missing_ok=True)
 subprocess.run(['xcrun', 'ar', 'rcs', archive, *objects], check=True)
 defined = subprocess.run(['xcrun', 'llvm-nm', '-g', archive],
                          capture_output=True, text=True).stdout

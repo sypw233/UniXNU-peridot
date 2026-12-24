@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile the generic platform expert against the actual source-kernel ABI."""
 import argparse
+import hashlib
 import json
 import tomllib
 from pathlib import Path
@@ -84,7 +85,8 @@ while index < len(arguments):
     index += 1
 command.extend(['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                 '-Wno-c99-designator', '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
-                '-Wno-unnecessary-virtual-specifier', '-I', str(ROOT / '.cache/xnu-work/osfmk')])
+                '-Wno-unnecessary-virtual-specifier', '-Wno-missing-designated-field-initializers',
+                '-I', str(ROOT / '.cache/xnu-work/osfmk')])
 if component in ('NativeVirtioBlock', 'NativeRamBlock', 'NativeUfs'):
     command += ['-I', str(ROOT / 'build/storage-abi/include')]
     if args.verified_root:
@@ -105,17 +107,32 @@ if component == 'NativeLegacyDisplay':
 if component == 'NativeAdreno':
     command += ['-I', str(ROOT / 'kits/ArmSmmu4K'), '-I', str(ROOT / 'kits/AdrenoPM4'),
                 '-I', str(ROOT / 'kits/AdrenoFirmware'),
-                '-I', str(ROOT / 'build/sheng-gmu'), '-I', str(ROOT / 'build/adreno740/include')]
+                '-I', str(ROOT / 'build/sheng-gmu'), '-I', str(ROOT / 'build/adreno740/include'),
+                '-I', str(ROOT / 'package')]
     for kit in ('peridot', 'sheng', 'Sm8550Platform'):
         if (ROOT / 'kits' / kit).is_dir():
             command += ['-I', str(ROOT / 'kits' / kit)]
-(out / 'compile-command.json').write_text(json.dumps(command, indent=2) + '\n')
-result = subprocess.run(command, cwd=record['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-(out / 'compile.log').write_text(result.stdout)
-if result.returncode:
-    raise SystemExit(result.stdout[-3500:])
-check_object(destination.read_bytes(), component)
+(out / 'compile-command.json').write_text(json.dumps(command, indent=2) + chr(10))
+stamp = destination.with_suffix(destination.suffix + '.stamp')
+identity = hashlib.sha256(
+    Path(source).read_bytes() + bytes([0]) + json.dumps(command).encode() + bytes([0]) + str(destination).encode()
+).hexdigest()
 archive = out / ('lib' + identifier + '.a')
-archive.unlink(missing_ok=True)
-subprocess.run(['xcrun', 'ar', 'rcs', archive, destination], check=True)
-print(f'{identifier}: -Werror build and {TRIPLE} object audit passed')
+manifest_path = out / (identifier + '-archive-objects.sha256')
+manifest = hashlib.sha256(destination.name.encode()).hexdigest()
+if (destination.is_file() and stamp.is_file() and stamp.read_text().strip() == identity
+        and archive.is_file() and manifest_path.is_file()
+        and manifest_path.read_text().strip() == manifest):
+    print(f'{identifier}: reusing cached object and archive ({TRIPLE})')
+else:
+    result = subprocess.run(command, cwd=record['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (out / 'compile.log').write_text(result.stdout)
+    if result.returncode:
+        stamp.unlink(missing_ok=True)
+        raise SystemExit(result.stdout[-3500:])
+    check_object(destination.read_bytes(), component)
+    stamp.write_text(identity + chr(10))
+    archive.unlink(missing_ok=True)
+    subprocess.run(['xcrun', 'ar', 'rcs', archive, destination], check=True)
+    manifest_path.write_text(manifest + chr(10))
+    print(f'{identifier}: -Werror build and {TRIPLE} object audit passed')

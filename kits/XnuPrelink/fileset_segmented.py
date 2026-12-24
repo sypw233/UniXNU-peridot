@@ -70,10 +70,129 @@ class SegmentedEmit(Emit):
 
     def rewrite_native_chains(self):
         self.native_pointers, counts = relocate_native(self.data, self.layout)
+        self.bind_peridot_power()
+        self.bind_peridot_display()
         self.original_branches = relocate_original_stubs(self.data, self.layout)
         self.report['native_original_branches_rebound'] = len(self.original_branches)
         self.report['native_split_relocations'] = dict(counts)
         self.report['native_chain_sites'] = len(self.native_pointers)
+
+    def bind_peridot_power(self):
+        # Unlike a flat slide, the final __TEXT_EXEC placement is determined
+        # only after all native archives have been linked. Resolve forward
+        # imports here, before encoding the collection's authenticated chains.
+        if b'__ZTV12PeridotPower\0' not in self.native.data:
+            return
+        symbols = {name: self.layout.translate(pc) for pc, names in self.native.symbols().items()
+                   for name in names if name in ('__ZTV12PeridotPower', '__ZN9ApplePMGRC2EPK11OSMetaClass',
+                                                 '__ZN9ApplePMGRD2Ev', '_peridot_pmgr_nub_create')}
+        owner = 'com.apple.driver.ApplePMGR'
+        if not self.in_closure(0xfffffff008f7a928) or self.owner(0xfffffff008f7a928) != owner:
+            raise ValueError('PeridotPower needs the D17AP 24A446 ApplePMGR image')
+        driver = Image(self.cache.data, self.cache.entries[owner][1])
+        starts = set(driver.function_starts())
+        for name, target in [('__ZN9ApplePMGRC2EPK11OSMetaClass', 0xfffffff008f2867c),
+                             ('__ZN9ApplePMGRD2Ev', 0xfffffff008f2884c),
+                             ('_peridot_pmgr_nub_create', 0xfffffff008f7a928)]:
+            address = symbols[name]
+            at = address - self.cache.base
+            delta = target - address - 4
+            if (self.data[at:at+8] != bytes.fromhex('5f2403d5200020d4') or target not in starts or
+                    delta % 4 or not -(1 << 27) <= delta < 1 << 27):
+                raise ValueError(f'Unexpected PeridotPower import {name}')
+            struct.pack_into('<I', self.data, at+4, 0x14000000 | ((delta >> 2) & 0x3ffffff))
+        original = self.cache.fixups()
+        table = symbols['__ZTV12PeridotPower'] + 16
+        inherited = {266: 0xfffffff008f68a3c, 280: 0xfffffff008f68a98, 281: 0xfffffff008f68aa4}
+        if table + 439 * 8 in self.native_pointers:
+            raise ValueError('Unexpected PeridotPower vtable size')
+        for index in range(439):
+            site = table + index * 8
+            target, auth, key, diversity, addrdiv = self.native_pointers[site]
+            old = original[0xfffffff007e85af8 + 16 + index * 8]
+            if (auth, key, addrdiv) != (1, 0, 1) or (index < 177 and diversity != old[3]):
+                raise ValueError(f'PeridotPower inherited slot mismatch at {index}')
+            if index in inherited:
+                if old[0] != inherited[index] or old[0] not in starts:
+                    raise ValueError(f'Unexpected ApplePMGR method {index}')
+                target = old[0]
+            # The C++ compiler knows the public IOPMGR methods. Private
+            # extension slots use the original declaring class's ABI metadata.
+            self.native_pointers[site] = (target,) + old[1:]
+        self.report['peridot_power_slots'] = 439
+        self.report['peridot_power_imports'] = len(inherited) + 3
+
+    def bind_peridot_display(self):
+        if b'__ZTV19NativeLegacyDisplay\0' not in self.native.data:
+            return
+        names = {name: pc for pc, aliases in self.native.symbols().items() for name in aliases}
+        table = self.layout.translate(names['__ZTV19NativeLegacyDisplay']) + 16
+        original = self.cache.fixups()
+        base = 0xfffffff008023970
+        meta = 0xfffffff00af0c258
+        getter = original[base + 7*8][0]
+        if (getter != 0xfffffff009a8c034 or
+                scan(self.cache.read(getter, 16), getter)[1] != [(getter+8, meta, 'add')]):
+            raise ValueError('Unexpected D17AP Legacy framebuffer class')
+        drivers = ('com.apple.iokit.IOMobileGraphicsFamily', 'com.apple.iokit.IOSurface')
+        starts = {key: set(Image(self.cache.data, self.cache.entries[key][1]).function_starts())
+                  for key in drivers}
+        imports = {}
+        for name, pc in names.items():
+            if not ('25IOMobileFramebufferLegacy' in name or name.startswith('_native_legacy_')):
+                continue
+            if (self.native.section(pc) or {}).get('name') != '__text':
+                continue
+            code = self.native.read(pc, 12)
+            if code[:8] != bytes.fromhex('5f2403d5200020d4'):
+                continue
+            site = self.layout.translate(pc)
+            target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
+            owner = drivers[int(name.startswith('_native_legacy_surface_'))]
+            delta = target - site - 4
+            if (target not in starts[owner] or not self.in_closure(target) or self.owner(target) != owner
+                    or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
+                raise ValueError(f'Invalid Legacy display import {name} -> {target:#x}')
+            struct.pack_into('<I', self.data, site + 4 - self.cache.base,
+                             0x14000000 | ((delta >> 2) & 0x3ffffff))
+            imports[site] = target
+        inherited = 0
+        # The imported iPadOS fixture records the pure-virtual vtable entry's
+        # own diversity. Original callers authenticate these overridden slots
+        # with different strings, so the owned vtable must carry the caller's
+        # PAC value rather than the __cxa_pure_virtual entry's value.
+        caller_diversity = {214: 0xb486, 216: 0xbd70, 257: 0x358b}
+        for i in range(379):
+            new = self.native_pointers[table + 8*i]
+            old = original[base + 8*i]
+            expected_diversity = caller_diversity.get(i, old[3])
+            if (new[1], new[2], new[4]) != (old[1], old[2], old[4]) or new[3] != expected_diversity:
+                raise ValueError(f'Legacy display slot {i} differs from the original ABI')
+            if new[0] in imports and imports[new[0]] != old[0]:
+                raise ValueError(f'Legacy display slot {i} differs from the original ABI')
+            inherited += new[0] in imports
+        if len(imports) != 213 or inherited != 201 or table + 379*8 in self.native_pointers:
+            raise ValueError('Rebuild the D17AP Legacy display archive for segmented prelink')
+
+        # ld emits absolute imports without chained fixups. Only the two GOT
+        # entries and the derived class superClass reference are data imports.
+        got, = [s for s in self.native.sections if s['name'] == '__got']
+        refs = {names['__ZN19NativeLegacyDisplay10superClassE']: meta}
+        for target in (meta, base - 16):
+            word = struct.pack('<Q', target)
+            blob = self.native.read(got['va'], got['size'])
+            if blob.count(word) != 1 or blob.index(word) % 8:
+                raise ValueError(f'Unexpected Legacy display GOT target {target:#x}')
+            refs[got['va'] + blob.index(word)] = target
+        for pc, target in refs.items():
+            site = self.layout.translate(pc)
+            if (site in self.native_pointers or not self.in_closure(target) or
+                    self.native.read(pc, 8) != struct.pack('<Q', target)):
+                raise ValueError(f'Unexpected Legacy display data import {pc:#x}')
+            self.native_pointers[site] = (target, 0, 0, 0, 0)
+        self.report['peridot_display_imports'] = len(imports)
+        self.report['peridot_display_data'] = len(refs)
+        self.report['peridot_display_slots'] = 379
 
     def rebuild_linkedit(self):
         # Read original chains before any native bytes were placed in vacated

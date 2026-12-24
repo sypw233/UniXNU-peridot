@@ -131,6 +131,19 @@ class BootLogPolicyTest(unittest.TestCase):
         self.assertIn('-Wl,-force_load,{tree}/build/sheng-source-storage/libShengSourceStorage.a',
                       config['XNU_EXTRA_LD_ARCHIVES'])
 
+    def test_source_storage_weakly_imports_the_boot_log_writer(self):
+        source = (ROOT / 'package/SourceStorage.cpp').read_text()
+        self.assertNotIn('__attribute__((weak)) void boot_log_tick', source)
+        self.assertIn('extern "C" void boot_log_tick(unsigned) __attribute__((weak_import));', source)
+        self.assertIn('if (&boot_log_tick) boot_log_tick(0);', source)
+
+    def test_reference_link_force_loads_diagnostics_archive_only(self):
+        source = (ROOT / 'scripts/build-fileset-release-reference.py').read_text()
+        self.assertIn('forced.append(source_storage)', source)
+        self.assertNotIn('archives.append(source_storage)', source)
+        self.assertIn('forced.append(platform_power)', source)
+        self.assertNotIn('archives.append(platform_power)', source)
+
     def test_writer_starts_before_data_disk_registration(self):
         source = (ROOT / 'package/SourceStorage.cpp').read_text()
         self.assertLess(source.index('boot_log_tick(0);'),

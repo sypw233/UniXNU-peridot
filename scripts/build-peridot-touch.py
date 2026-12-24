@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the peridot touch archive against the actual source-kernel ABI."""
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -53,14 +54,29 @@ objects = []
 sources = ((ROOT / 'kits/peridot/GoodixBerlin.c', True),
            (ROOT / 'drivers/QcomGeniSpi/GeniSpi.c', True),
            (ROOT / 'kits/peridot/TouchProbe.cpp', False))
+cached = 0
 for source, c_mode in sources:
     destination = OUT / (source.stem + '.o')
     directory, parts = command(source, destination, c_mode)
-    run(parts, cwd=directory)
+    stamp = OUT / (source.stem + '.stamp')
+    identity = hashlib.sha256(
+        source.read_bytes() + b'\0' + json.dumps(parts).encode() + b'\0' + str(destination).encode()
+    ).hexdigest()
+    if destination.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
+        cached += 1
+    else:
+        run(parts, cwd=directory)
+        stamp.write_text(identity + '\n')
     objects.append(destination)
 
 archive = OUT / 'libPeridotTouch.a'
-if archive.exists():
-    archive.unlink()
-run(['ar', 'rcs', archive, *objects])
-print(archive)
+manifest = hashlib.sha256('\n'.join(obj.name for obj in objects).encode()).hexdigest()
+manifest_path = OUT / 'archive-objects.sha256'
+if archive.is_file() and manifest_path.is_file() and manifest_path.read_text().strip() == manifest and cached == len(objects):
+    print(f'Reusing unchanged archive {archive} ({cached}/{len(objects)} objects cached)')
+else:
+    if archive.exists():
+        archive.unlink()
+    run(['ar', 'rcs', archive, *objects])
+    manifest_path.write_text(manifest + '\n')
+    print(archive, f'cached={cached}/{len(objects)}')

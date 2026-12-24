@@ -15,6 +15,7 @@ diagnostics=()
 if [[ $mode == --ufs-root ]]; then
     diagnostics=(--sheng-log --sheng-log-sync --sheng-diag --sheng-autoreset 360)
 fi
-unshare -Ur -m "$cache/ns" python3 scripts/build-peridot-entry.py --fileset --timer \
+unshare -Ur -m "$cache/ns" python3 scripts/build-peridot-entry.py --fileset \
+    --allow-unqualified-fileset --timer \
     --ipsw-trust --cpu-init 3 --checkpoint unmappedPanic --progress-grid --lock-grid "$mode" \
     "${diagnostics[@]}" "$@"

@@ -5,13 +5,15 @@ import json
 import subprocess
 import sys
 
+SCRIPTS = Path(__file__).resolve().parent
+
 
 def persistent_report(folder, *, run=subprocess.run):
     """Require the pre-boot baseline before attributing a report to this test."""
     folder = Path(folder)
     output = folder / "persistent-report.txt"
     report = run(
-        [sys.executable, "scripts/peridot-trace-report.py",
+        [sys.executable, str(SCRIPTS / "peridot-trace-report.py"),
          str(folder / "persistent"), "--entry", str(folder / "entry.json"),
          "--baseline", str(folder / "persistent-before")],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -70,7 +72,7 @@ def finish_evidence(folder, persistent, camera_available, *, run=subprocess.run)
         print(f"Using camera grid fallback. {persistent.get('reason', '')}")
         attempts = evidence["grid"]["attempts"] = []
         for mode in grid_modes(folder):
-            command = [sys.executable, "scripts/peridot_grid.py", str(folder)]
+            command = [sys.executable, str(SCRIPTS / "peridot_grid.py"), str(folder)]
             if mode == "full-frames":
                 command.append("--full-frames")
             attempt = {"mode": mode}

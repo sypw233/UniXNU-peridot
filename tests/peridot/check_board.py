@@ -70,8 +70,12 @@ def main():
         check(chosen.get('kernel-ctrr-to-be-enabled') == bytes(4), 'SM8635 CTRR status')
         check(tree["compatible"].split(b"\0")[0] == b"D17AP", "missing D17 identity")
         check(int.from_bytes(chosen["chip-id"], "little") == ipsw["chip_id"] == 0x8110, "chip-id")
-        check("root-matching" not in chosen and not payload.get("root_policies"), "unexpected root")
-        check(not any(a.startswith(("native-source-storage=", "native-ufs-probe=", "peridot-touch="))
+        root = bool(payload.get("root_policies"))
+        check(("root-matching" in chosen) == root, "root selection mismatch")
+        check(("native-source-storage=1" in payload["kernel_args"]) == root, "root storage argument mismatch")
+        check(("native-ufs-root=1" in payload["kernel_args"]) == root, "root UFS argument mismatch")
+        check(("sheng-pmgr=2" in payload["kernel_args"]) == root, "root PMGR argument mismatch")
+        check(not any(a.startswith(("native-ufs-probe=", "peridot-touch="))
                       for a in payload["kernel_args"]), "hardware probe selected")
         for i in range(8):
             cpu = tree["cpus"][f"cpu{i}"]

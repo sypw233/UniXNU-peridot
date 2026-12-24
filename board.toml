@@ -173,9 +173,12 @@ native_cpu_owner = true
 # kits/peridot/PeridotPower.cpp (the board kit in package/) reads sheng-pmgr=2.
 pmgr_arg = "sheng-pmgr"
 volume = "PERIDOTES"
-size_mib = 80
-# No root policies in the early boot payload.
+size_mib = 88
+# Signed OS and SystemOS root-policy bundle built by build-sheng-source-storage.py;
+# DarwinBoot hands it to XNU as the kernel.macho.vroot sidecar.
+root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
 loader = "firmware"
+timeout = 3
 title = "peridot D17AP kernel diagnostics"
 dram_size = "0x80000000"
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
@@ -206,6 +209,16 @@ kernel_args = [
   "offline-mobile-graphics-load=1",
   "offline-apfs-load=1",
   "boot-progress=2",
+  "boot-ui-trace=1",
+  "sheng-log=1",
+  "sheng-log-sync=0",
+  "sheng-diag=1",
+  "log-display=1",
+  "cpus=1",
+  "sheng-autoreset=300",
+  "native-source-storage=1",
+  "native-ufs-root=1",
+  "sheng-pmgr=2",
   "sheng-gpu-power=9",
   "sheng-gpu-owned-coherent=1",
   "sheng-gpu-metal=2",
@@ -224,6 +237,7 @@ kernel_args = [
 chip_id = "0x8110"
 unique_chip_id = "required"
 owned_memory_size = "0x80000000"
+root_match_volume_uuid = "B08D232D-F181-419C-A87D-CE38D6352193"
 packed_data_ramdisk = true
 persistent_data = false
 
@@ -246,8 +260,12 @@ os_version = "15.0.0"
 os_patch_level = "2025-06"
 
 [bootimg]
-# build device-tree runs beside tree/; bootimg resolves this path from tree/.
-dtb = "../device-tree/hardware.dtb"
+# The stock bootloader reads the phone's own firmware device tree. The small
+# hardware.dtb compiled from dts/peridot.dts is only the input the XNU ADT is
+# generated from and never reaches the kernel when packed here. The firmware
+# preflight (scripts/apply-peridot-firmware.py) copies Mu-Silicium's
+# Resources/DTBs/peridot.dtb to this path inside the build tree.
+dtb = "build/peridot/firmware.dtb"
 # The vendor FDT has stale Android initrd pointers. Compute both cells from
 # the v0 header and actual payload length, or omit them for firmware-only.
 sync_initrd = true

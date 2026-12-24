@@ -39,7 +39,7 @@ def devices():
 
 
 @contextlib.contextmanager
-def _claim(dev, trace):
+def _claim(dev, trace, product='peridot'):
     try:
         try:
             dev.default_timeout = 4000
@@ -56,7 +56,7 @@ def _claim(dev, trace):
             trace(f'Claiming interface={interface.bInterfaceNumber} endpoints=01/81 packet={packet}')
             usb.util.claim_interface(dev, interface.bInterfaceNumber)
             session = Session(dev, trace, packet)
-            session.check_product()
+            session.check_product(product)
         except StaleFastboot:
             raise
         except (OSError, RuntimeError, ValueError) as exc:
@@ -82,6 +82,23 @@ def connect(serial, trace=print):
         yield session
 
 
+@contextlib.contextmanager
+def connect_resident(trace=print):
+    """Claim the resident DarwinBoot fastboot server (product unixnu-peridot).
+
+    This is the UEFI-side server kept alive by fastbootdebug=1, not the
+    bootloader's fastboot.  Its USB serial string is the fixed xunloader, so the
+    exact product reply is the identity check.
+    """
+    found = enumerated_devices()
+    if len(found) != 1:
+        for dev in found:
+            usb.util.dispose_resources(dev)
+        raise StaleFastboot(f'stale-fastboot: expected one 18d1:d00d interface, got {len(found)}')
+    with _claim(found[0], trace, product='unixnu-peridot') as session:
+        yield session
+
+
 class Session:
     def __init__(self, device, trace, packet=512):
         self.dev, self.trace = device, trace
@@ -89,6 +106,7 @@ class Session:
         self.submitted = False
         self.capacity = None
         self.product_verified = False
+        self.product = None
         self.stale = False
 
     def _write(self, data):
@@ -125,17 +143,73 @@ class Session:
         self.trace(f'IN OKAY {name}={result!r} in {(time.monotonic()-sent)*1000:.1f} ms')
         return result
 
-    def check_product(self):
+    def check_product(self, expected='peridot'):
         if not self.product_verified:
-            if self._get('product') != 'peridot':
+            product = self._get('product')
+            if product != expected:
                 self.stale = True
-                raise StaleFastboot('stale-fastboot: unexpected fastboot product')
+                raise StaleFastboot(f'stale-fastboot: unexpected fastboot product {product!r}')
+            self.product = product
             self.product_verified = True
 
     def check_bootloader(self):
         self.check_product()
         if self._get('is-userspace') != 'no':
             raise ValueError('Expected bootloader fastboot')
+
+    def check_resident(self):
+        """Verify the DarwinBoot resident fastboot server."""
+        self.check_product('unixnu-peridot')
+        state = self._get('kernel')
+        if state not in ('started', 'idle'):
+            raise ValueError(f'Unexpected resident kernel state {state!r}')
+        return state
+
+    def resident_result(self):
+        self.check_product('unixnu-peridot')
+        return self._get('result')
+
+    def resident_log(self, timeout=30000):
+        """Stage and fetch the resident log (UEFI log, kernel log and msgbuf)."""
+        if not self.product_verified or self.product != 'unixnu-peridot' or self.submitted:
+            raise ValueError('Resident log requires a verified DarwinBoot session')
+        self.trace('OUT oem log')
+        self._write(b'oem log')
+        staged = self._reply().decode('ascii', 'replace')
+        self.trace(f'IN OKAY oem log={staged!r}')
+        self.trace('OUT get_staged')
+        self._write(b'get_staged')
+        deadline = time.monotonic() + timeout / 1000
+        buffer = bytearray()
+        need = None
+        while True:
+            if need is not None and len(buffer) >= 12 + need:
+                return bytes(buffer[12:12 + need])
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                raise TimeoutError('Resident log transfer deadline')
+            chunk = bytes(self.dev.read(0x81, self.packet, timeout=remaining))
+            if not chunk:
+                raise RuntimeError('Empty resident log chunk')
+            buffer += chunk
+            if need is None and len(buffer) >= 12:
+                header = bytes(buffer[:12])
+                if not header.startswith(b'DATA'):
+                    raise RuntimeError(f'Unexpected resident log header {header!r}')
+                need = int(header[4:].decode('ascii'), 16)
+
+    def reboot(self):
+        """Cold reset through the resident DarwinBoot fastboot server."""
+        if not self.product_verified or self.submitted:
+            raise ValueError('Reboot requires an unsubmitted verified session')
+        self.submitted = True
+        self.trace('OUT reboot')
+        self._write(b'reboot')
+        try:
+            self._reply(timeout=5000)
+            self.trace('IN OKAY reboot')
+        except (OSError, RuntimeError, TimeoutError) as exc:
+            self.trace(f'IN reboot status unavailable: {exc}')
 
     def check(self):
         self.capacity = None

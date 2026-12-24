@@ -12,7 +12,9 @@ import tomllib
 from types import SimpleNamespace
 
 from unixnu import bootimg, kernel, payload, ipsw
+from unixnu.config import parse_config
 from unixnu.util import sha256_file
+from peridot_build_gate import BuildGateError, validate_fileset_candidate
 from peridot_cpu import stage_armcpu
 from peridot_data import inspect_data
 from peridot_recovery import autoreset_metadata
@@ -133,7 +135,14 @@ diagnostic.add_argument('--timer', action='store_true',
 parser.add_argument('--checkpoint', choices=('PE_init_platform', 'ml_parse_cpu_topology',
                     'thread_bootstrap', 'rtclock_early_init', 'arm_vm_init', 'PE_init_cpu', *bootstrap, *thread,
                     *iokit, 'InitIOKit', *bsd, *cpu_calls, 'trustFirstPanic', 'unmappedPanic'))
-parser.add_argument('--fileset', action='store_true', help='temporary driver collection checkpoint')
+parser.add_argument('--fileset', action='store_true',
+                    help='temporary driver collection checkpoint; unqualified candidates need '
+                         '--allow-unqualified-fileset')
+parser.add_argument(
+    '--allow-unqualified-fileset',
+    action='store_true',
+    help='allow an explicitly experimental loadable=false fileset in a temporary diagnostic image',
+)
 parser.add_argument('--artifact-label', metavar='LABEL',
                     help='append a filesystem-safe version label to the artifact directory')
 parser.add_argument('--progress-grid', action='store_true', help='display BSD call sites until a fatal grid replaces them')
@@ -228,8 +237,8 @@ if args.gpu_addon and args.gpu_addon.read_bytes()[:8] != b'NGPUADD2':
     parser.error(f'not an NGPUADD2 GPU addon: {args.gpu_addon}')
 if args.owner_trust_cache and not args.owner_trust_cache.is_file():
     parser.error(f'owner trust cache not found: {args.owner_trust_cache}')
-if args.data_ramdisk and not (args.fileset and (args.pmgr_check or args.ufs_root)):
-    parser.error('--data-ramdisk requires --fileset and either --pmgr-check or --ufs-root')
+if args.data_ramdisk and not (args.fileset and (args.pmgr_check or args.ufs_root or args.progress_grid)):
+    parser.error('--data-ramdisk requires --fileset and either --pmgr-check, --ufs-root or --progress-grid')
 if args.legacy_display_scale and not (args.fileset and args.ufs_root):
     parser.error('--legacy-display-scale requires --fileset --ufs-root')
 if args.sheng_log and not (args.fileset and args.ufs_root):
@@ -269,6 +278,8 @@ if (args.reset_at_mmu_enable or args.reset_at_arm_init or args.reset_before_plat
     parser.error('the early reset checkpoint requires the timed UFS root probe')
 if args.caller_shift is not None and args.checkpoint != 'unmappedPanic':
     parser.error('caller timing requires unmappedPanic')
+if args.allow_unqualified_fileset and not args.fileset:
+    parser.error('--allow-unqualified-fileset requires --fileset')
 if args.fileset:
     if not ((args.timer or args.panic_only) and args.ipsw_trust and args.cpu_init == 3):
         parser.error('--fileset requires --timer or --panic-only, --ipsw-trust and --cpu-init 3')
@@ -278,8 +289,14 @@ if args.fileset:
     release_native = tree / 'build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf'
     development_native = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
     plan = json.loads(collection.with_suffix('.json').read_text())
-    if sha256_file(collection) != plan['candidate_sha256'] or plan['missing']:
-        raise SystemExit('Rebuild the fileset and matching native symbols first')
+    try:
+        gate = validate_fileset_candidate(
+            collection,
+            plan,
+            allow_unqualified=args.allow_unqualified_fileset,
+        )
+    except BuildGateError as error:
+        raise SystemExit(str(error)) from error
     if sha256_file(release_native) == plan['inputs']['native_sha256']:
         native = release_native
     elif development_native.is_file() and sha256_file(development_native) == plan['inputs']['native_sha256']:
@@ -390,6 +407,8 @@ board['payload'] = dict(volume='PERIDOT', size_mib=32, title='peridot XNU MMU te
                         adt=board['payload']['adt'], dram_size=board['payload']['dram_size'],
                         system_volume_auth_sha256=auth_sha256,
                         system_volume_auth_source=device_config['payload'].get('system_volume_auth_source'))
+if device_config['payload'].get('root_policies'):
+    board['payload']['root_policies'] = device_config['payload']['root_policies']
 if args.panic_only:
     # Skip the UEFI menu event loop entirely.  The peridot input path can
     # report phantom key events, which stops the countdown and leaves the
@@ -503,7 +522,7 @@ if symbol in ('trustFirstPanic', 'unmappedPanic'):
 if args.timer:
     board['payload'].update(
         peridot_timer=True,
-        timeout=0,
+        timeout=3,
         watchdog_idle_seconds=args.watchdog_idle,
         watchdog_max_seconds=args.watchdog_max,
         watchdog_reset_grace_seconds=args.watchdog_grace,
@@ -516,7 +535,10 @@ os.environ.pop('PYTHONOPTIMIZE', None)
 os.environ['SOURCE_DATE_EPOCH'] = str(payload.EPOCH)
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
+    config_path = tree / '.config'
     ctx = SimpleNamespace(schema_version=2, device=repo, board=board, tree=repo, work=work,
+                          config=parse_config(config_path.read_text()) if config_path.is_file() else {},
+                          config_path=config_path, config_name='peridot_defconfig',
                           logs=work, uefi=uefi, args=SimpleNamespace(unique_chip_id='50455249444f5427',
                               data_ramdisk=str(args.data_ramdisk.resolve()) if args.data_ramdisk else None,
                               gpu_addon=str(args.gpu_addon.resolve()) if args.gpu_addon else None,
@@ -618,7 +640,24 @@ with tempfile.TemporaryDirectory() as tmp:
                   checkpoint=f'{caller}:after {symbol}' if delay else 'after MMU',
                   flash_supported=False, kernelcache_kexts_added=False, boot_verified=False)
     if args.fileset:
-        report.update(mode='fileset-probe', kernelcache_kexts_added=True, source_sha256=plan['candidate_sha256'])
+        report.update(
+            mode='fileset-probe',
+            kernelcache_kexts_added=True,
+            source_sha256=plan['candidate_sha256'],
+            kernel_loadable=gate['loadable'],
+            kernel_runtime_qualified=gate['runtime_qualified'],
+            kernel_mapping_complete=gate['mapping_complete'],
+            kernel_candidate_written=gate['candidate_written'],
+            kernel_allow_missing=gate['allow_missing'],
+            kernel_missing_modules=gate['missing_modules'],
+            kernel_missing_references=gate['missing_references'],
+            kernel_stubbed_modules=gate['stubbed_modules'],
+            kernel_stubbed_targets=gate['stubbed_targets'],
+            kernel_stubbed_references=gate['stubbed_references'],
+            experimental_unqualified=gate['experimental_unqualified'],
+            unqualified_override=gate['unqualified_override'],
+            build_gate_mode=gate['gate_mode'],
+        )
         report['native_cpu_owner'] = cpu_owner
         report['iortc_timeout_seconds'] = 1
     if args.sheng_diag:

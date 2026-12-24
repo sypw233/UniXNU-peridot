@@ -1,0 +1,282 @@
+# peridot 增量编译边界与高效调试路径（可持续更新）
+
+最后更新：2026-12-24 11:20（UTC+8）。本文记录当前实测结果；发现更优路径时直接更新本文。
+
+## 1. 固定构建入口
+
+- 构建树：WSL `/home/sypw/.cache/peridot27/port`（纯核心 UniXNU），设备仓库用 `-D /mnt/f/other_project/UniXNU-peridot` 传入。
+- 不要运行 `scripts/build-peridot-wsl.sh` 的旧流程：它会把设备仓库覆盖进 port 根目录并用 `-D .`，破坏 format 2 的核心/设备分层（feeds.toml 被覆盖、ShengGmu.h 路径丢失都源于此）。
+- 辅助脚本放在持久目录 `/home/sypw/.cache/peridot27/helpers/`，不要放 `/tmp`（WSL 重启后会被清空）。
+  - `helpers/peridot-tree-kernel.sh`：`unixnu tree` + `unixnu kernel`。
+  - `helpers/build-payload-diag.sh`：`unixnu payload`（需要 `--data-ramdisk .local-inputs/data/peridot-24A446.dbr`）。
+  - `helpers/build-bootimg-diag.sh`：payload + `unixnu bootimg`。
+- 所有命令都经 `unshare -Ur -m /home/sypw/.cache/peridot27/ns` 运行，命名空间内工具链路径显示为 `/opt/unixnu-linux`。
+
+## 2. 实测耗时（无改动重复构建，tree + kernel）
+
+| 场景 | 耗时 | 说明 |
+| --- | --- | --- |
+| 无改动，修复前第 1 次 | 120.6 s | reference 重链 + DEVELOPMENT 内核重编 kern_exec.o 并重链 |
+| 无改动，修复前第 2 次 | 108.5 s | reference 复用（present），kern_exec.o 仍被重编 |
+| 修复 owner 头文件 mtime 后第 1 次 | 109.8 s | 脚本自身变化导致 reference 增量重链一次 |
+| 修复后第 2 次 | 102.5 s | reference 复用，kern_exec.o 不再重编，DEVELOPMENT 内核只重链 |
+
+按阶段（以各阶段日志 mtime 估算，2026-12-24 02:26–02:27 一轮）：
+
+| 阶段 | 约耗时 | 无改动时是否重新编译 |
+| --- | --- | --- |
+| `unixnu tree` + 预检 | ~2 s | 否 |
+| 组件 component-*（8 个） | ~15 s | 基本复用；ShengUfs 约 10 s |
+| archive-09/10 corecrypto-14（含 namespace） | ~34 s | **是**：1058/1058 个 .o 每次重编 |
+| archive-16 adreno740-kits | ~14 s | **是**：46/47 个 .o 每次重编 |
+| archive-19 sheng-source-storage | ~11 s | **是**：22/22 个 .o 每次重编 |
+| archive-18 gop-legacy-display | ~6 s | **是**：10/10 个 .o 每次重编 |
+| archive-20 peridot-touch | ~1–13 s | **是**：3/3 个 .o 每次重编并重建 .a |
+| archive-21 power / 22 stubs | ~1 s | 复用 |
+| archive-23 RELEASE reference | ~1 s（复用）/ ~9 s（脚本或输入变化后增量重链） | 由 source-state 判断 |
+| DEVELOPMENT XNU（build-xnu-4k-baseline.sh） | ~5 s | 修复后只重链 |
+| prelink（emit_prelink） | ~7 s | 每次重新生成 kernel.macho |
+
+结论：当前“无改动”也要约 100 s，主要浪费在 corecrypto、adreno kits、source storage、legacy display、touch 这几个 archive 脚本每次全量重编。这是下一步优化的重点（给这些脚本加基于源文件/编译命令哈希的对象缓存）。
+
+## 3. 修改什么会触发什么
+
+| 修改内容 | 触发的重建 | 生效所需步骤 |
+| --- | --- | --- |
+| 设备 package/（板级 kit，如 BootLog.c、SourceStorage.cpp） | 对应 archive；reference 身份包含板级 archive 哈希，因此 reference 增量重链 | tree + kernel |
+| drivers/、kits/ 下组件源码 | 对应 component/archive | tree + kernel |
+| patches/xnu-12377/*.patch（XNU 补丁） | XNU 源变化；DEVELOPMENT 内核与 RELEASE reference 增量编译受影响文件 | tree（重新打补丁）+ kernel |
+| configs/peridot_defconfig、board.toml 的 kernel 选项 | 传入环境变量变化；reference 身份包含 UNIXNU_/XNU_ 环境变量，变化会增量重编相关对象 | tree + kernel |
+| scripts/build-fileset-release-reference.py | 脚本哈希计入 reference 身份 → reference 增量重链（约 9 s） | kernel |
+| board.toml 的 payload/kernel_args、payload 大小 | 只影响 payload | payload（约 2 s） |
+| board.toml 的 bootimg、FD、DTB | 只影响 bootimg | bootimg（约 2 s） |
+| 工具链或编译器版本、模式变化 | reference 的 incremental-state 不兼容 → 清空并全量重建 reference（数分钟） | kernel |
+
+注意：
+
+- RELEASE reference 是对照内核，强制关闭 DEVELOPMENT 专用的 owner 开关（owner_cache_mount、owner_cache_startup、owner_boot_manifest、owner_data_mount、native_ram_block、owner_union_systemos、native_air_init、owner_cryptex_files、owner_cache_carrier*）。defconfig 打开这些开关只作用于 DEVELOPMENT 内核。
+- reference 编译器身份已去掉 `InstalledDir:` 行，避免 `/home` 与 `/opt` 路径差异导致缓存失效。
+- `build/xnu/owner-data-volume.h` 内容不变时不再重写，避免每次都重编 kern_exec.o。
+
+## 4. 构建门禁
+
+```bash
+python3 scripts/peridot_build_gate.py <kernel.macho> <kernel.json>            # 严格：拒绝不可加载候选
+python3 scripts/peridot_build_gate.py <kernel.macho> <kernel.json> --allow-unqualified   # 仅临时诊断镜像
+```
+
+## 5. 已知待办
+
+- fileset 候选仍 loadable=false（missing 10、stubbed 243 / refs 439）；APFS vnodeop 已清零；需要按 metaclass/vtable 证据继续映射，禁止无 ADRP 证据的假映射。
+- RELEASE reference / prelink 仍占无改动热测的主要剩余时间（对象 archive 已基本命中）。
+- RELEASE reference / prelink 仍是无改动热测的主要剩余耗时。
+
+## 2026-12-24 content-stamp caching (corecrypto / touch / Adreno kits)
+
+Measured on WSL Ubuntu against the existing port tree (no source edits between runs). Helper scripts live under `/home/sypw/.cache/peridot27/helpers/` (not `/tmp`).
+
+### Before (prior session, no-change `unixnu tree` + `unixnu kernel`)
+
+- Wall time about **100 s**.
+- `build-corecrypto-14.py` recompiled all **1058** objects across plain + namespaced variants (~34 s dominant).
+- `build-adreno740-kits.py`, `build-gop-legacy-display.py`, `build-sheng-source-storage.py`, and `build-peridot-touch.py` also rebuilt objects every time.
+
+### After (this session)
+
+Content identity for each object = SHA-256(source bytes || compile command || relative path). A `.stamp` next to the `.o` records that identity. Archives are reused when every object is cached and the object-name manifest matches.
+
+| Run | `unixnu kernel` wall | plain corecrypto | namespaced corecrypto | candidate sha256 |
+| --- | --- | --- | --- | --- |
+| complete (first full after fix) | **92 s** | 529/529 cached | 0/529 cached (first ns fill) | `beb9d55d…` unchanged |
+| warm (immediate re-run) | **59 s** | 529/529 cached | 529/529 cached | `beb9d55d…` unchanged |
+
+Scripts updated (sources of truth + synced into the port tree):
+
+- `../UniXNU/scripts/build-corecrypto-14.py`
+- `scripts/build-peridot-touch.py`
+- `scripts/build-adreno740-kits.py`
+
+Still rebuild-heavy on a no-change kernel pass: `build-gop-legacy-display.py`, `build-sheng-source-storage.py`, several `build-arm-driver.py` components, and the RELEASE fileset reference / prelink steps. Those are the next stamp targets if wall time must drop further.
+
+### Boundary reminder
+
+| Change | Rebuilds |
+| --- | --- |
+| corecrypto `.c` only | that object + both archives if namespaced depends on plain |
+| peridot touch / GeniSpi / TouchProbe | `libPeridotTouch.a` only when stamp misses |
+| Adreno kit `.c`/`.cpp` | matching kit object + `libAdreno740.a` |
+| XnuPrelink matcher / reviewed fixtures | fileset map + `kernel.macho` (archives unchanged) |
+| nothing | warm `unixnu kernel` ~59 s today (was ~100 s with tree) |
+
+## 2026-12-24 class-pointer mappings + remaining archive stamps
+
+### Reviewed mappings added to `kits/XnuPrelink/fixtures/fileset-d17ap-24A446-symbols.json`
+
+| original | native_symbol | evidence summary |
+| --- | --- | --- |
+| `0xfffffff00ad75af0` | `__ZN7OSArray10gMetaClassE` | `OSArray::getMetaClass` ADRP/ADD at `0xfffffff00a8759b0`; map names site by vtable |
+| `0xfffffff007c61550` | `__ZN7OSArray9metaClassE` | chained fixup rebases to OSArray gMetaClass; 11 kext clients match v57ap fixture |
+| `0xfffffff00ad75dd8` | `__ZN8OSSymbol10gMetaClassE` | `OSSymbol::getMetaClass` ADRP/ADD at `0xfffffff00a8aeb14` |
+| `0xfffffff007c61558` | `__ZN8OSSymbol9metaClassE` | chained fixup rebases to OSSymbol gMetaClass; 5 kext clients |
+
+Rejected: map.json `reference-data` label of `0xad75af0` as `OSObject::gMetaClass` (ADRP proves OSObject gMetaClass is `0xad786b8`).
+
+### Fileset counts
+
+| metric | before | after |
+| --- | --- | --- |
+| candidate sha256 | `beb9d55d…` | `784c4890…` after fixture+adreno-archive repair; warm no-change then held |
+| loadable | false | false |
+| closure_pointers_unmapped | 235 | 215 |
+| missing targets | 73 | 69 |
+| stubbed targets / refs | 243 / 439 | 243 / 439 |
+| APFS missing targets | 55 | 55 (all in `__DATA`, file bytes zero / BSS-like; need getMetaClass/vtable IDs) |
+
+### Archive content-stamp expansion
+
+Also stamped: `build-gop-legacy-display.py`, `build-sheng-source-storage.py` (plus flag_key so component vs `--peridot-firmware-ufs` do not clobber), `build-arm-driver.py`.
+`build-adreno740-kits.py` now `unlink`s `libAdreno740.a` before `ar` so warm rebuilds do not keep prior accelerator members and duplicate them via libtool merge.
+
+| Run | `unixnu kernel` wall | notes |
+| --- | --- | --- |
+| after mappings (first) | **117.6 s** | stamps filling for new builders |
+| failed warm (adreno dups) | 54.7 s then link fail | fixed by kits unlink |
+| clean rebuild after adreno fix | **113.5 s** | kits archive rebuilt |
+| true warm no-change | **25.1 s** | gop 6/6, sheng 19/19, corecrypto 529/529, arm-driver reuse; sha held `784c4890…` |
+
+Still rebuild-heavy relative to object stamps: ShengUfs/archive-19 until flag_key stamps are warm, RELEASE reference, prelink.
+
+## 2026-12-24 vnop_*_desc APFS closure (host-only)
+
+- Evidence: each of 55 APFS-reported missing kernel `__DATA` slots is a `vnodeop_desc` object whose chained fixup at +0x8 targets the operation name C string (`default` / `vnop_*`). Anchors `_vnop_default_desc` and `_vnop_mkdir_desc` validate the same field. Native `llvm-nm` defines the matching `_vnop_*_desc` symbols.
+- Added 55 reviewed `data` entries to `kits/XnuPrelink/fixtures/fileset-d17ap-24A446-symbols.json` (device + port cache copies). Backups under `~/.cache/peridot27/helpers/backups/`.
+- Rebuild: `unixnu kernel` exit 0 in 81.11 s (fixture change; not a no-op warm).
+- Counts before → after: missing targets 69 → 14 (APFS 55 → 0); `closure_pointers_unmapped` 215 → 29; stubbed modules/targets/refs still 27 / 243 / 439.
+- Candidate sha256: `263728535559f65039a7ba0157dcb5cadb6f8c4e5aa1d0da376b942c17554331`.
+- `mapping_complete` still false (14 non-APFS missing remain). `loadable` remains false: `fileset_emit.py` hardcodes `loadable: False`; `mapping_complete = not bool(emit.missing)` only. Stubbed refs do not block `mapping_complete`.
+- Remaining missing (14 unique): IOKit/platform BSS and a few `__DATA_CONST` slots near `IOMapper` / `OSSet::metaClassE` — need getMetaClass ADRP/string evidence before mapping.
+- Helper scripts stayed in `~/.cache/peridot27/helpers/` (scratch/backups) and `C:\Users\wumxi\unixnu-peridot-helpers\`; nothing of ours in `/tmp`.
+- Recorded: 2026-12-24 03:34 Asia/Shanghai
+
+- Diagnostic image rebuilt host-only: `peridot-ios27-diag-newfd.img` sha256 `84e65aa5099dca3e65fa566b5a23f9d1738242f82a37d23b927b49c7766bd4c6`; payload embeds kernel `263728535559f65039a7ba0157dcb5cadb6f8c4e5aa1d0da376b942c17554331`; embedded firmware DTB FDT totalsize 710660.
+- Warm no-change `unixnu kernel` after mappings: 28.90 s, sha unchanged. RELEASE reference and prelink still rerun every build (no input-unchanged skip found in this pass).
+
+
+## 2026-12-24 IOKit/platform missing closure (host-only)
+
+- Added 4 reviewed `data` entries to `kits/XnuPrelink/fixtures/fileset-d17ap-24A446-symbols.json` (device + port cache):
+  - `__ZN6IOPMGR10gMetaClassE` @ `0xfffffff00ad76d20` — IOPMGR getMetaClass ADRP/ADD/RET at `0xfffffff00a935968`.
+  - `__ZN8IOMapper9metaClassE` @ `0xfffffff007c26458` — `__ZTV8IOMapper` mapped at +0x10; native metaClassE/superClassE/ZTV stride 0x8/0x10.
+  - `__ZN5OSSet10superClassE` @ `0xfffffff007c2fca8` — +0x8 from mapped OSSet::metaClassE; did **not** map +0x10 as ZTV (`__ZTV5OSSet` already at `0xfffffff007c1ea50`).
+  - `__ZN21IOInterruptController10gMetaClassE` @ `0xfffffff00ad77430` — getMetaClass ADRP/ADD/RET; both IOCPUInterruptController and IOSharedInterruptController MetaClass ctors pass this address as superclass; nm-adjusted native sits +0x28 after mapped IODMAController::gMetaClass.
+- Rebuilds: `unixnu kernel` exit 0 (~81–83 s with fixture change). Warm path unchanged otherwise.
+- Counts before (post-vnop) → after: missing targets **14 → 10**; modules **7 → 6**; `closure_pointers_unmapped` **29 → 23**; stubbed still **27 / 243 / 439**.
+- Candidate sha256: `f32205e3e0342096d3ee55afb8532970782cb378e39dcf21d11d2a62e615ea08`.
+- `mapping_complete` still false. `loadable` / `runtime_qualified` remain **false** and are still hardcoded i- `fileset_emit.py` (~line 753); the build gate never invents true values — `qualified` requires loadable ∧ runtime_qualified ∧ mapping_complete ∧ zero stubbed refs ∧ not allow_missing. No gate/loadable code changed.
+- Remaining 10 missing (unique): `0xfffffff007c2fcb0, 0xfffffff00ad76dc8, 0xfffffff00ad76f30, 0xfffffff00ad770a8, 0xfffffff00ad77190, 0xfffffff00ad77248, 0xfffffff00ad77270, 0xfffffff00ad78268, 0xfffffff00ad784f8, 0xfffffff00ad78520`. Still need getMetaClass ADRP / class-name / fixup evidence; `0xfffffff007c2fcb0` left unmapped because contiguous ZTV view conflicts with existing `__ZTV5OSSet` mapping.
+- `loadable` meaning (report only): emit always writes False; `mapping_complete = not bool(emit.missing)`; stubs do not clear mapping_complete; `runtime_qualified` also hardcoded False until a future qualification step exists. Gate `allow_unqualified` only permits experimental diagnostic packaging without rewriting those fields.
+- Stubbed 243 targets: kext TEXT addresses rebound to `_unixnu_fileset_unmapped`; **none** currently named in `kernel.map.json` functions/data. Top consumers include nearly every selected kext for `0xfffffff00a871144` (26 refs). No evidence-based un-stubbing in this pass.
+- Diagnostic image `peridot-ios27-diag-newfd.img` still embeds older kernel `26372853…` (sha `84e65aa5…`); not rebuilt this pass; not device-tested. Temporary boot expectations unchanged: UEFI/UniXNU menu can appear before fileset load (`loadable=false` does not block the menu); prepare persistent BootLog first, camera fallback, ~180 s observation. Do not flash/reboot from this pass.
+- Helper scripts stayed in `~/.cache/peridot27/helpers/` and `C:\Users\wumxi\unixnu-peridot-helpers\`; `/tmp` has no peridot/unixnu leftovers.
+- Recorded: 2026-12-24 04:05 Asia/Shanghai
+
+## 2026-12-24 layout-only review + remaining gMetaClass closure (host-only)
+
+- Layout-only entry `0xfffffff007c26458` -> `__ZN8IOMapper9metaClassE`: **confirmed** by independent fixup evidence and kept. The chained fixup stored in the slot targets `0xfffffff00ad76f30`; the IOMapper MetaClass initializer at `0xfffffff00a947d8c` constructs that object with class-name string `IOMapper` and superclass `IOService::gMetaClass`, so it is `IOMapper::gMetaClass`. The next slot `0xfffffff007c26460` holds `IOService::gMetaClass` (superClass). The AppleARMPlatform pointer table at `0xfffffff007ce12d0` lists the slot among other `*::metaClassE` pointers. Evidence text appended in the fixture. No ADRP reference to the slot itself.
+- Layout-only entry `0xfffffff007c2fca8` -> `__ZN5OSSet10superClassE`: **contradicted** and reverted. The slot's chained fixup targets `0xfffffff00ad77020`, which `__ZNK11IOMemoryMap12getMetaClassEv` (`0xfffffff00a94d57c`) returns. `OSSet::superClassE` would point at `OSCollection::gMetaClass` `0xfffffff00ad75db0`: the OSSet MetaClass initializer at `0xfffffff00a8aca7c` passes `'OSSet'` with superclass `0xfffffff00ad75db0`, and the OSCollection initializer at `0xfffffff00a877824` constructs `0xfffffff00ad75db0` with name `'OSCollection'`. (Map label of `0xfffffff00ad75db0` is `__ZN8OSString10gMetaClassE`, duplicated with `0xfffffff00ad75e00`; pre-existing, not changed here.) The slot is instead reviewed as `__ZN11IOMemoryMap9metaClassE` (points at its own class gMetaClass). Backup before change: `~/.cache/peridot27/helpers/backups/fileset-d17ap-24A446-symbols.json.20261224-041658.before-osset-revert.bak`.
+- Added reviewed `data` entries (device + port cache), each backed by MetaClass initializer this/class-name/superclass arguments, getMetaClass ADRP/ADD/RET, and/or the `metaClassE` slot chained fixup:
+  - `0xfffffff007c2fca8` `__ZN11IOMemoryMap9metaClassE` (replaces the reverted OSSet::superClassE row)
+  - `0xfffffff007c2fcb0` `__ZN11OSSerialize9metaClassE` (fixup -> `0xfffffff00ad75d38` = OSSerialize::gMetaClass via getMetaClass `0xfffffff00a8aa050` and initializer `'OSSerialize'`)
+  - `0xfffffff00ad76dc8` `__ZN13IOCommandGate10gMetaClassE`
+  - `0xfffffff00ad76f30` `__ZN8IOMapper10gMetaClassE`
+  - `0xfffffff00ad770a8` `__ZN21IOSubMemoryDescriptor10gMetaClassE`
+  - `0xfffffff00ad77190` `__ZN18IODTPlatformExpert10gMetaClassE`
+  - `0xfffffff00ad77248` `__ZN12IOPlatformIO10gMetaClassE`
+  - `0xfffffff00ad77270` `__ZN5IOCPU10gMetaClassE`
+  - `0xfffffff00ad78268` `__ZN24IOProviderPropertyMerger10gMetaClassE`
+  - `0xfffffff00ad784f8` `__ZN24IOBufferMemoryDescriptor10gMetaClassE`
+  - `0xfffffff00ad78520` `__ZN17IONVRAMController10gMetaClassE`
+- Rebuild: `unixnu kernel` exit 0, 81.31 s. Candidate sha256 `48d057972408f32f126ddad1ee604ed1f463cdc923e4c0cb22ee716ec2e371e6`.
+- Counts before -> after: missing targets **10 -> 0** (modules 6 -> 0); `closure_pointers_unmapped` **23 -> 0** (key no longer emitted); `mapping_complete` **false -> true**; stubbed **27 modules / 242 targets / 438 refs** (was 27 / 243 / 439).
+- `loadable` and `runtime_qualified` remain **false** (hardcoded in `fileset_emit.py`); gate unchanged. `mapping_complete=true` only means no missing closure targets; stubbed refs remain.
+- Diagnostic image not repacked; `peridot-ios27-diag-newfd.img` still embeds older kernel `26372853...`. No device access.
+- Helper scripts stayed in `~/.cache/peridot27/helpers/` and `C:/Users/wumxi/unixnu-peridot-helpers/`; `/tmp` has no peridot/unixnu leftovers.
+- Recorded: 2026-12-24 04:25 Asia/Shanghai
+
+
+## 2026-12-24 pairing pin survives normal kernel rebuild
+
+Last update: 2026-12-24 11:10 (UTC+8).
+
+Problem: restored fileset pairings (9541 functions / 799 data, matcher 11) lived only in a
+manual pin. A normal `unixnu kernel` rematch rewrote `kernel.map.json` to ~8520/589 and
+stubbed ApplePMGR again (27 modules). Aligned candidate `23a10ea3` needs the restored map.
+
+Fix (do not swap in an old kernel binary):
+
+1. Pin directory: `/home/sypw/.cache/peridot27/helpers/pairing-pin/`
+   - `aligned-kernel.map.json` sha256 `a1b2035e742acf1adc525019b4075469afaf09e4e02577053125e4b35cdaf6de`
+   - `ensure-pairing-pin.py` installs the pin into the work map when native+kernelcache
+     hashes still match the pin inputs; refuses a stale pin unless `--allow-mismatch`.
+2. Device copy: `scripts/ensure-pairing-pin.py`
+3. Automatic hooks:
+   - `helpers/peridot-tree-kernel.sh` runs ensure before `unixnu kernel`
+   - `scripts/build-peridot-wsl.sh` runs ensure when `PERIDOT_DRIVER_FILESET=1`
+   - `scripts/unixnu/kernel.py` `prelink()` runs ensure with the real native/kc paths
+     immediately before map reuse / emit_prelink (survives native rebuild ordering)
+
+Verification (this session): planted a degraded 8520/589 map, ran `unixnu kernel` only.
+
+| metric | before ensure | after rebuild |
+| --- | --- | --- |
+| work map functions/data | 8520 / 589 | 9541 / 799 |
+| `kernel.macho` sha256 | `9485a359…` | `23a10ea3…` (aligned) |
+| stubbed modules | (ordinary) | **17** |
+| ApplePMGR stubbed | yes on ordinary | **no** |
+| wall time | | ~44 s warm |
+
+If native sha changes, the pin inputs no longer match: ensure leaves the map alone
+(`--allow-mismatch` in the prelink hook) and prelink rematches. Re-derive pairings for
+the new native; do not force-install a stale map.
+
+
+## 2026-12-24 timeout=3 temporary boot: menu reached, countdown frozen
+
+Capture: `out/captures/20261224-110404-5bc0d8a756-timeout3-aligned/`
+Image sha256 `5bc0d8a7563e970d98409978e67dd0dbd8deb3bd60e65ec490eba42cfdcb418a`
+(kernel artifact `23a10ea3…`, timeout=3). Temporary `fastboot boot` only; nothing flashed.
+
+Observed on camera (180 s host window):
+
+| frame | screen |
+| --- | --- |
+| full0 | OEM FASTBOOT |
+| full3 | black |
+| full10 | Apple-style connect/restore glyph |
+| full30–full179 | UniXNU menu (smiley, Chinese “白屏重启”, entry tiles) — stayed here |
+
+Result: menu appeared, but the default kernel entry was never entered. Device did not
+return to Android before the host deadline; later `sheng-autoreset` brought Android
+back. No checkerboard/progress-grid attributed to XNU; BootLog after return not used
+as primary evidence for this attempt.
+
+Cause: `package/UniXNUPkg/Library/UniXNULib/Menu.c` cancels the countdown on the
+**first** `ReadKeyStroke` success. peridot’s input path can report phantom keys
+(`build-peridot-entry.py` already documents this). With timeout=3 those phantoms
+freeze the menu at “Select an entry”.
+
+Fix in progress (host sources patched this session):
+
+- Drain queued keystrokes before the menu loop starts.
+- Ignore unrecognized scan/unicode values during countdown; only Up/Down/Home/End/
+  Enter/Space/digits/Esc cancel the timer.
+- Sources: `UniXNU/package/.../Menu.c` and the port tree copy. Rebuilding the
+  payload `UniXNU.efi` / boot image is required before the next temporary boot can
+  validate the fix. Keep timeout=3.
+
+## 2026-12-24 摄像头曝光：引导界面要用手动曝光 -3
+
+- 内置摄像头（1280x720）默认自动曝光会把亮屏拍成过曝白块，无法判读。手动曝光其实可用：OpenCV `CAP_PROP_AUTO_EXPOSURE=0.25` + `CAP_PROP_EXPOSURE=-3`（此前“手动曝光全黑”的结论是误判，已复测推翻）。不要去改手机 `screen_brightness`：对 bootloader/内核阶段无效，已还原并把 `svc power stayon` 关掉。
+- 采集时用环境变量 `PERIDOT_CAMERA_EXPOSURE=-3`（`scripts/peridot-gridcam-hd.py` 已支持，会写入 camera.json 的 exposure）。FASTBOOT 屏和引导菜单均清晰可读。
+- 验证捕获：`out/captures/20261224-142530-ebfef15b29-root-trust-manexpo/`（同一 root-trust 镜像 ebfef15b29 临时 `fastboot boot`，无刷写）。
+  - full0–10 OEM FASTBOOT；full11–13 **UniXNU 引导菜单**（logo + version 0.1.0，菜单项 `1 peridot unmappedPanic…`、`2 Restart`、`3 Power off`，底部 Booting… 行可读）；full14–201 是彩条+白块的画面（不是内核 verbose 文本，之前是过曝误读）；full202–235 黑屏；full236 起回 Android，elapsed 237.7 s（与上次一致）。

@@ -11,7 +11,9 @@ import usb.core
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from peridot_test import BootStatusLost, check, IMAGE, run
-from peridot_fastboot import Session, StaleFastboot, connect, enumerated_devices, _serial_number
+from peridot_fastboot import (
+    Session, StaleFastboot, connect, connect_resident, enumerated_devices, _serial_number,
+)
 
 
 class TestFastboot(unittest.TestCase):
@@ -121,6 +123,85 @@ class TestFastboot(unittest.TestCase):
                 else:
                     self.assertEqual(run('-s', 'x', 'boot', 'img'), text)
                 cli.assert_called_once()
+
+    def test_resident_session_reads_staged_log(self):
+        class Interface(list):
+            bInterfaceNumber = 0
+            bInterfaceClass = 255
+            bInterfaceSubClass = 66
+            bInterfaceProtocol = 3
+
+        class Device:
+            serial_number = 'xunloader'
+            bus, port_numbers, address = 2, (2, 3), 6
+
+            def __init__(self, replies):
+                self.replies = iter(replies)
+                self.writes = []
+
+            def get_active_configuration(self):
+                return [Interface([
+                    SimpleNamespace(bEndpointAddress=ep, bmAttributes=2, wMaxPacketSize=512)
+                    for ep in (0x01, 0x81)
+                ])]
+
+            def write(self, endpoint, data, timeout):
+                self.writes.append(data)
+                return len(data)
+
+            def read(self, endpoint, length, timeout):
+                assert endpoint == 0x81
+                return next(self.replies)
+
+        payload = b'UEFI fastboot log\nkernel log:\nhello\n'
+        header = b'DATA%08x' % len(payload)
+        replies = [b'OKAYunixnu-peridot', b'OKAYstarted', b'OKAYlog staged\n',
+                   header[:5], header[5:] + payload[:10], payload[10:], b'OKAYrebooting\n']
+        dev = Device(replies)
+        with patch('peridot_fastboot.usb.util.claim_interface'), patch(
+            'peridot_fastboot.usb.util.dispose_resources'
+        ), patch('libusb_package.find', return_value=[dev]):
+            with connect_resident(lambda _: None) as session:
+                self.assertEqual(session.check_resident(), 'started')
+                self.assertEqual(session.resident_log(), payload)
+                session.reboot()
+        self.assertEqual(dev.writes, [
+            b'getvar:product', b'getvar:kernel', b'oem log', b'get_staged', b'reboot',
+        ])
+
+    def test_resident_rejects_bootloader_product(self):
+        class Device:
+            bus, port_numbers, address = 2, (2, 3), 6
+
+            def __init__(self, replies):
+                self.replies = iter(replies)
+                self.writes = []
+
+            def get_active_configuration(self):
+                interface = type('Interface', (list,), {
+                    'bInterfaceNumber': 0, 'bInterfaceClass': 255,
+                    'bInterfaceSubClass': 66, 'bInterfaceProtocol': 3,
+                })([
+                    SimpleNamespace(bEndpointAddress=ep, bmAttributes=2, wMaxPacketSize=512)
+                    for ep in (0x01, 0x81)
+                ])
+                return [interface]
+
+            def write(self, endpoint, data, timeout):
+                self.writes.append(data)
+                return len(data)
+
+            def read(self, endpoint, length, timeout):
+                return next(self.replies)
+
+        dev = Device([b'OKAYperidot'])
+        with patch('peridot_fastboot.usb.util.claim_interface'), patch(
+            'peridot_fastboot.usb.util.dispose_resources'
+        ), patch('libusb_package.find', return_value=[dev]):
+            with self.assertRaisesRegex(StaleFastboot, 'unexpected fastboot product'):
+                with connect_resident(lambda _: None):
+                    self.fail('bootloader product is not a resident session')
+        self.assertEqual(dev.writes, [b'getvar:product'])
 
     def test_usb(self):
         class Device:

@@ -744,10 +744,22 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
                 if source.name in bsd_sources:
                     bsd_sources.add(defaults.name)
     objects, inputs = [], {}
+    cached_objects = 0
     objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
     for source in sources:
         record = (bsd if source.name in bsd_sources else c) if source.suffix == '.c' else cpp
-        output = out / (source.stem + '.o')
+        # Stamp key includes flag fingerprint so component-ShengUfs (no firmware ufs)
+        # and archive-19 (--peridot-firmware-ufs) do not clobber each other's cache.
+        flag_key = hashlib.sha256(json.dumps({
+            'peridot_firmware_ufs': bool(getattr(args, 'peridot_firmware_ufs', False)),
+            'policy_dir': str(getattr(args, 'policy_dir', '')),
+            'diagnostics': bool(diagnostics),
+            'sanitize': bool(sanitize),
+        }, sort_keys=True).encode()).hexdigest()[:10]
+        # Object files must be variant-specific too. A shared NativeUfs.o let the
+        # later non-firmware component overwrite the firmware object, and the
+        # firmware stamp then reused that unpatched object.
+        output = out / (source.stem + '.' + flag_key + '.o')
         command = build.compile_command(record, source, output, includes, flags)
         if not sanitize:
             command = [argument for argument in command if not argument.startswith('-fsanitize')]
@@ -759,23 +771,44 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             command.append('-Wno-error=missing-designated-field-initializers')
         if source == base:
             command.append('-Wno-error')
+        stamp = out / (source.stem + '.' + flag_key + '.stamp')
+        identity = hashlib.sha256(
+            source.read_bytes() + bytes([0]) + json.dumps(command).encode() + bytes([0]) + source.name.encode()
+        ).hexdigest()
+        late_names = ('IOBlockStorageDevice.cpp', 'NativeUfs.cpp', 'NativeRamBlock.cpp')
+        final_output = output.with_name(output.name[:-2] + '.late.o') if source.name in late_names else output
+        if final_output.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
+            cached_objects += 1
+            objects.append(final_output)
+            inputs[str(source)] = build.sha(source)
+            continue
         result = subprocess.run(command, cwd=record['directory'], text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (out / (source.stem + '.command.json')).write_text(json.dumps(command, indent=2) + '\n')
+        (out / (source.stem + '.command.json')).write_text(json.dumps(command, indent=2) + chr(10))
         (out / (source.stem + '.log')).write_text(result.stdout)
         if result.returncode:
+            stamp.unlink(missing_ok=True)
             raise SystemExit(result.stdout[-6000:])
         target.check_object(output.read_bytes(), source.name)
-        if source.name in ('IOBlockStorageDevice.cpp', 'NativeUfs.cpp', 'NativeRamBlock.cpp'):
-            late = output.with_suffix('.late.o')
+        if source.name in late_names:
+            late = output.with_name(output.name[:-2] + '.late.o')
             subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
                             f'--globalize-symbol=__GLOBAL__sub_I_{source.name}', output, late], check=True)
             output = late
+        stamp.write_text(identity + chr(10))
         objects.append(output)
         inputs[str(source)] = build.sha(source)
     archive = out / 'libShengSourceStorage.a'
-    archive.unlink(missing_ok=True)
-    subprocess.run(['xcrun', 'ar', 'rcs', archive, *objects], check=True)
+    manifest = hashlib.sha256(chr(10).join(obj.name for obj in objects).encode()).hexdigest()
+    manifest_path = out / 'archive-objects.sha256'
+    if (archive.is_file() and manifest_path.is_file() and manifest_path.read_text().strip() == manifest
+            and cached_objects == len(objects)):
+        print(f'Reusing unchanged archive {archive.name} ({cached_objects}/{len(objects)} objects cached)', flush=True)
+    else:
+        archive.unlink(missing_ok=True)
+        subprocess.run(['xcrun', 'ar', 'rcs', archive, *objects], check=True)
+        manifest_path.write_text(manifest + chr(10))
+        print(f'{cached_objects}/{len(objects)} objects cached before archiving', flush=True)
     # Keep the catalog's archive output stable for the resolved-tree copier.
     catalog_output = tree / 'build/sheng-ufs/libShengUfs.a'
     catalog_output.parent.mkdir(parents=True, exist_ok=True)

@@ -4571,119 +4571,9 @@
   ],
   "data": [
     {
-      "original": "0xfffffff00ad75b18",
-      "native_symbol": "__ZN9OSBoolean10gMetaClassE",
-      "evidence": "OSBoolean getMetaClass at 0xfffffff00a8767a0 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff007c61518",
-      "native_symbol": "__ZN9OSBoolean9metaClassE",
-      "evidence": "Constant pointer to OSBoolean::gMetaClass at 0xfffffff00ad75b18 from the libkern class pointer table."
-    },
-    {
-      "original": "0xfffffff00ad75b68",
-      "native_symbol": "__ZN6OSData10gMetaClassE",
-      "evidence": "OSData getMetaClass at 0xfffffff00a879814 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff007c61548",
-      "native_symbol": "__ZN6OSData9metaClassE",
-      "evidence": "Constant pointer to OSData::gMetaClass at 0xfffffff00ad75b68 from the libkern class pointer table."
-    },
-    {
-      "original": "0xfffffff00ad75b90",
-      "native_symbol": "__ZN12OSDictionary10gMetaClassE",
-      "evidence": "OSDictionary getMetaClass at 0xfffffff00a87c720 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff007c61510",
-      "native_symbol": "__ZN12OSDictionary9metaClassE",
-      "evidence": "Constant pointer to OSDictionary::gMetaClass at 0xfffffff00ad75b90 from the libkern class pointer table."
-    },
-    {
-      "original": "0xfffffff00ad75ce8",
-      "native_symbol": "__ZN8OSNumber10gMetaClassE",
-      "evidence": "OSNumber getMetaClass at 0xfffffff00a8a65bc returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff007c61520",
-      "native_symbol": "__ZN8OSNumber9metaClassE",
-      "evidence": "Constant pointer to OSNumber::gMetaClass at 0xfffffff00ad75ce8 from the libkern class pointer table."
-    },
-    {
-      "original": "0xfffffff00ad772e8",
-      "native_symbol": "__ZN9IODTNVRAM10gMetaClassE",
-      "evidence": "IODTNVRAM getMetaClass at 0xfffffff00a974268 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff007c5cce8",
-      "native_symbol": "__ZN9IODTNVRAM9metaClassE",
-      "evidence": "Constant pointer to IODTNVRAM::gMetaClass at 0xfffffff00ad772e8 from the libkern class pointer table."
-    },
-    {
-      "original": "0xfffffff00ad786b8",
-      "native_symbol": "__ZN8OSObject10gMetaClassE",
-      "evidence": "OSObject getMetaClass at 0xfffffff00a873da4 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff00ad78758",
-      "native_symbol": "__ZN9IOService10gMetaClassE",
-      "evidence": "IOService getMetaClass at 0xfffffff00a902cd8 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
-    },
-    {
-      "original": "0xfffffff007c60fb8",
-      "native_symbol": "__ZTV9IOService",
-      "evidence": "IOService getMetaClass at +72, Dispatch at +112 and free at +128. All 168 virtual slot discriminators match the RELEASE reference."
-    },
-    {
-      "original": "0xfffffff007c61890",
-      "native_symbol": "__ZTV8OSObject",
-      "evidence": "OSObject getMetaClass at +72, Dispatch at +112 and free at +128. All 15 virtual slot discriminators match the RELEASE reference."
-    },
-    {
-      "original": "0xfffffff00ad78160",
-      "native_symbol": "__ZN12IOUserClient10gMetaClassE",
-      "evidence": "Returned by getMetaClass at 0xfffffff00a980078, also passed as superclass of IOUserClient2022 at 0xfffffff00a983700."
-    },
-    {
-      "original": "0xfffffff007c323e0",
-      "native_symbol": "__ZTV12IOUserClient",
-      "evidence": "IOUserClient::Dispatch at +112 and getter at +72 returning IOUserClient::gMetaClass. All 186 virtual slot discriminators match DEVELOPMENT."
-    },
-    {
-      "original": "0xfffffff007c61538",
-      "native_symbol": "__ZN8OSString9metaClassE",
-      "evidence": "Constant slot points to 0xfffffff00ad75e00, OSString gMetaClass returned by 0xfffffff00a8ad7a4 and independently paired via refs."
-    },
-    {
-      "original": "0xfffffff007bc5918",
-      "native_symbol": "_PAGE_SHIFT_CONST",
-      "evidence": "Read-only page shift compared with 12 at 0xfffffff00a344324 and used to form stack page mask in AMFI at 0xfffffff008ea5fb0. The data target remains the page ABI for the non-AMFI consumer. AMFI's pointer site is overridden separately below."
-    },
-    {
-      "original": "0xfffffff00ad78ce0",
-      "native_symbol": "__NSConcreteStackBlock",
-      "evidence": "Stack block isa signed with discriminator 0x6ae1 at 0xfffffff00a1bfef0 in ipc_entry_grow_table. Same block construction in mach_port_get_set_status."
-    },
-    {
-      "original": "0xfffffff00ad77dc8",
-      "native_symbol": "_gIOPublishNotification",
-      "evidence": "IOService::initialize stores the symbol for IOServicePublish at 0xfffffff00a909e18 immediately before IOServiceFirstPublish."
-    },
-    {
-      "original": "0xfffffff007c63108",
-      "native_symbol": "_kernproc",
-      "evidence": "Null process fallback for proc queries in mach_port_guard_ast at 0xfffffff00a1cff70 and AMFI process identity comparison at 0xfffffff008e8c230."
-    },
-    {
-      "original": "0xfffffff007c5f790",
-      "native_symbol": "_kernel_map",
-      "evidence": "Global VM map used in stackshot and as destination of vm_map_copyout at 0xfffffff008e97448 in AMFI."
-    },
-    {
-      "original": "0xfffffff00ad787a8",
-      "native_symbol": "_gIOPowerPlane",
-      "evidence": "IOService::initialize stores makePlane(IOPower) at 0xfffffff00a909918, used throughout IOService power management."
+      "original": "0xfffffff0070437c8",
+      "native_symbol": "_PE_arm_debug_panic_hook",
+      "evidence": "AppleARMWatchdogTimer::start installs panic_notify with OSCompareAndSwapPtr at 0xfffffff0083387a8. Only exported arm64 panic callback pointer in IOKit.arm64.exports."
     },
     {
       "original": "0xfffffff007bbf2a8",
@@ -4691,149 +4581,9 @@
       "evidence": "mach_port_get_set_status obtains initial page size via this map at 0xfffffff00a1e2ad0 as in osfmk/ipc/mach_port.c. AMFI uses it for vm_deallocate."
     },
     {
-      "original": "0xfffffff00acee748",
-      "native_symbol": "_NDR_record",
-      "evidence": "MIG reply NDR record, identical eight bytes to native, referenced by ipc_kobject_server and 16 corresponding MIG routines."
-    },
-    {
-      "original": "0xfffffff007c62378",
-      "native_symbol": "_kOSBooleanTrue",
-      "evidence": "Sole kernel slot for singleton compared to reslide at 0xfffffff00a8a46fc, with reslid shared cache string in OSKext::requestDaemonLaunch."
-    },
-    {
-      "original": "0xfffffff007c61540",
-      "native_symbol": "_kOSBooleanFalse",
-      "evidence": "Second Boolean singleton immediately after true, sole slot to 0xfffffff00adb6d60, shared across IOKit drivers."
-    },
-    {
-      "original": "0xfffffff007c61530",
-      "native_symbol": "__ZN9IOService9metaClassE",
-      "evidence": "Shared class pointer table entry for IOService gMetaClass next to OSString and OSData, used across nine independent modules."
-    },
-    {
-      "original": "0xfffffff007c2f670",
-      "native_symbol": "__ZN15IORegistryEntry9metaClassE",
-      "evidence": "Shared class pointer to IORegistryEntry gMetaClass, same object used by IOService superclass at 0xfffffff007c20438 and constructor at 0xfffffff00a908810."
-    },
-    {
-      "original": "0xfffffff007c26f88",
-      "native_symbol": "__ZN18IOMemoryDescriptor9metaClassE",
-      "evidence": "Shared IOMemoryDescriptor class slot across IOHID, IOReport, IOStorage and IOSurface referencing gMetaClass identified by RELEASE reference."
-    },
-    {
-      "original": "0xfffffff007c5d380",
-      "native_symbol": "__ZTV16IOUserClient2022",
-      "evidence": "187 virtual slots match, getMetaClass returns 0xfffffff00ad78308 and externalMethod at +1360 is IOUserClient2022, not IOUserServer."
-    },
-    {
-      "original": "0xfffffff00ad76940",
-      "native_symbol": "_gIOParentMatchKey",
-      "evidence": "IOService::initialize stores IOParentMatch at 0xfffffff00a9099b8."
-    },
-    {
-      "original": "0xfffffff00ad78780",
-      "native_symbol": "_gIOGeneralInterest",
-      "evidence": "IOService::initialize stores IOGeneralInterest at 0xfffffff00a909cd0."
-    },
-    {
-      "original": "0xfffffff00ad77dd0",
-      "native_symbol": "_gIOFirstPublishNotification",
-      "evidence": "IOService::initialize stores IOServiceFirstPublish at 0xfffffff00a909e2c."
-    },
-    {
-      "original": "0xfffffff00ad77dd8",
-      "native_symbol": "_gIOFirstMatchNotification",
-      "evidence": "IOService::initialize stores IOServiceFirstMatch at 0xfffffff00a909e54."
-    },
-    {
-      "original": "0xfffffff00ad78940",
-      "native_symbol": "_gIOAllCPUInitializedKey",
-      "evidence": "IOService::initialize stores IOAllCPUInitialized at 0xfffffff00a90a164."
-    },
-    {
-      "original": "0xfffffff00ad78a20",
-      "native_symbol": "_kdebug_enable",
-      "evidence": "Trace gating variable used by 78 matched functions referencing kdebug_enable including ast_taken_user and clock_get_calendar_absolute_and_microtime."
-    },
-    {
-      "original": "0xfffffff007c5ff10",
-      "native_symbol": "_kernel_task",
-      "evidence": "Read-only task pointer initialized by task_init and compared in task_conversion_eval_internal, task_freeze and 48 further kernel_task users."
-    },
-    {
-      "original": "0xfffffff00ad772d0",
-      "native_symbol": "_gIOPlatformActiveActionKey",
-      "evidence": "IOPlatformActiveAction symbol stored at 0xfffffff00a966204."
-    },
-    {
-      "original": "0xfffffff00ad77338",
-      "native_symbol": "_gIOPlatformWakeActionKey",
-      "evidence": "IOPlatformWakeAction symbol stored at 0xfffffff00a9661d4."
-    },
-    {
-      "original": "0xfffffff00ad76678",
-      "native_symbol": "_gIODTPHandleKey",
-      "evidence": "AAPL,phandle symbol stored at 0xfffffff00a8e0ca8 in device tree initialization."
-    },
-    {
-      "original": "0xfffffff00ad772c0",
-      "native_symbol": "_gIOPlatformSleepActionKey",
-      "evidence": "IOPlatformSleepAction symbol stored at 0xfffffff00a9661bc."
-    },
-    {
-      "original": "0xfffffff00ad772c8",
-      "native_symbol": "_gIOPlatformQuiesceActionKey",
-      "evidence": "IOPlatformQuiesceAction symbol stored at 0xfffffff00a9661ec."
-    },
-    {
-      "original": "0xfffffff00ad76ee0",
-      "native_symbol": "__ZN9IOCommand10gMetaClassE",
-      "evidence": "Getter 0xfffffff00a93c0a0 in IOCommand table, superclass argument to IOPMRequest constructor."
-    },
-    {
-      "original": "0xfffffff007c32330",
-      "native_symbol": "__ZN8OSObject9metaClassE",
-      "evidence": "Shared external class slot pointing to OSObject gMetaClass inside the OSCollection and OSObject class pointer group."
-    },
-    {
-      "original": "0xfffffff007c61760",
-      "native_symbol": "__ZN24IOBufferMemoryDescriptor9metaClassE",
-      "evidence": "Shared pointer to IOBufferMemoryDescriptor gMetaClass 0xfffffff00ad784f8 identified by RELEASE reference."
-    },
-    {
-      "original": "0xfffffff00ad7507c",
-      "native_symbol": "_rootdev",
-      "evidence": "APFS publishes 32-bit root device number at 0xfffffff00a0294a8. Sandbox imports between kernproc and rootvp. Used by all three paired rootdev consumers."
-    },
-    {
-      "original": "0xfffffff00ad750e0",
-      "native_symbol": "_rootvp",
-      "evidence": "VNOP_IOCTL loads this 64-bit pointer at 0xfffffff00a3ff7b4 and compares it with vp after testing DKIOCISSOLIDSTATE, immediately before checking rootvp_is_ssd."
-    },
-    {
-      "original": "0xfffffff00ad772e0",
-      "native_symbol": "_gIOPlatformPanicActionKey",
-      "evidence": "IOPlatformPanicAction symbol stored at 0xfffffff00a966234."
-    },
-    {
-      "original": "0xfffffff00ad763f0",
-      "native_symbol": "__ZN8OSAction10gMetaClassE",
-      "evidence": "OSAction metaclass constructor uses OSAction string at 0xfffffff00a8cb028 and OSObject superclass."
-    },
-    {
-      "original": "0xfffffff00acf0680",
-      "native_symbol": "_apfs_smr",
-      "evidence": "VFS SMR shared by three paired VFS consumers, same initial state and alias of __vfs_smr in config/Private.exports."
-    },
-    {
-      "original": "0xfffffff00ad784a8",
-      "native_symbol": "__ZN23IOMultiMemoryDescriptor10gMetaClassE",
-      "evidence": "Getter 0xfffffff00a959134 between IOMultiMemoryDescriptor complete and getPageCounts, in derived memory descriptor table."
-    },
-    {
-      "original": "0xfffffff0070437c8",
-      "native_symbol": "_PE_arm_debug_panic_hook",
-      "evidence": "AppleARMWatchdogTimer::start installs panic_notify with OSCompareAndSwapPtr at 0xfffffff0083387a8. Only exported arm64 panic callback pointer in IOKit.arm64.exports."
+      "original": "0xfffffff007bc5918",
+      "native_symbol": "_PAGE_SHIFT_CONST",
+      "evidence": "Read-only page shift compared with 12 at 0xfffffff00a344324 and used to form stack page mask in AMFI at 0xfffffff008ea5fb0. The data target remains the page ABI for the non-AMFI consumer. AMFI's pointer site is overridden separately below."
     },
     {
       "original": "0xfffffff007c25670",
@@ -4846,9 +4596,25 @@
       "evidence": "IOCommand init at +120 and class getter at +72. All 15 slot discriminators match DEVELOPMENT."
     },
     {
+      "original": "0xfffffff007c26f88",
+      "native_symbol": "__ZN18IOMemoryDescriptor9metaClassE",
+      "evidence": "Shared IOMemoryDescriptor class slot across IOHID, IOReport, IOStorage and IOSurface referencing gMetaClass identified by RELEASE reference."
+    },
+    {
       "original": "0xfffffff007c273b0",
       "native_symbol": "__ZTV23IOMultiMemoryDescriptor",
       "evidence": "Getter at +72 and IOMemoryDescriptor Dispatch at +112. All 38 slot discriminators match DEVELOPMENT."
+    },
+    {
+      "original": "0xfffffff007c278d0",
+      "native_symbol": "__ZTV18IOMemoryDescriptor",
+      "addend": -16,
+      "evidence": "Three independent GOT entries, in AGXG14P, AppleOnboardSerial and IOStorageFamily, target this zero-filled address point immediately before __ZTV18IOMemoryDescriptor. Their loads use that address as a class-relative vtable base: +0x78 resolves to OSObject::init, +0x80 to IOMemoryDescriptor::free, and +0xb0 to IOMemoryDescriptor::getPreparationID. The same relative layout exists in the native image, where __ZN18IOMemoryDescriptor9metaClassE occupies this address point at __ZTV18IOMemoryDescriptor-16. Binding to the named vtable with addend -16 preserves the explicit relative relationship rather than inventing a live object in the original padding."
+    },
+    {
+      "original": "0xfffffff007c2f670",
+      "native_symbol": "__ZN15IORegistryEntry9metaClassE",
+      "evidence": "Shared class pointer to IORegistryEntry gMetaClass, same object used by IOService superclass at 0xfffffff007c20438 and constructor at 0xfffffff00a908810."
     },
     {
       "original": "0xfffffff007c32270",
@@ -4861,9 +4627,133 @@
       "evidence": "Slot refers to OSCollection gMetaClass at 0xfffffff00ad75db0, identified by class references."
     },
     {
+      "original": "0xfffffff007c32330",
+      "native_symbol": "__ZN8OSObject9metaClassE",
+      "evidence": "Shared external class slot pointing to OSObject gMetaClass inside the OSCollection and OSObject class pointer group."
+    },
+    {
       "original": "0xfffffff007c323b8",
       "native_symbol": "__ZN12IOUserClient9metaClassE",
       "evidence": "Slot refers to IOUserClient gMetaClass at 0xfffffff00ad78160 used by IOUserClient2022."
+    },
+    {
+      "original": "0xfffffff007c323e0",
+      "native_symbol": "__ZTV12IOUserClient",
+      "evidence": "IOUserClient::Dispatch at +112 and getter at +72 returning IOUserClient::gMetaClass. All 186 virtual slot discriminators match DEVELOPMENT."
+    },
+    {
+      "original": "0xfffffff007c5cce8",
+      "native_symbol": "__ZN9IODTNVRAM9metaClassE",
+      "evidence": "Constant pointer to IODTNVRAM::gMetaClass at 0xfffffff00ad772e8 from the libkern class pointer table."
+    },
+    {
+      "original": "0xfffffff007c5d380",
+      "native_symbol": "__ZTV16IOUserClient2022",
+      "evidence": "187 virtual slots match, getMetaClass returns 0xfffffff00ad78308 and externalMethod at +1360 is IOUserClient2022, not IOUserServer."
+    },
+    {
+      "original": "0xfffffff007c5f790",
+      "native_symbol": "_kernel_map",
+      "evidence": "Global VM map used in stackshot and as destination of vm_map_copyout at 0xfffffff008e97448 in AMFI."
+    },
+    {
+      "original": "0xfffffff007c5ff10",
+      "native_symbol": "_kernel_task",
+      "evidence": "Read-only task pointer initialized by task_init and compared in task_conversion_eval_internal, task_freeze and 48 further kernel_task users."
+    },
+    {
+      "original": "0xfffffff007c60fb8",
+      "native_symbol": "__ZTV9IOService",
+      "evidence": "IOService getMetaClass at +72, Dispatch at +112 and free at +128. All 168 virtual slot discriminators match the RELEASE reference."
+    },
+    {
+      "original": "0xfffffff007c61510",
+      "native_symbol": "__ZN12OSDictionary9metaClassE",
+      "evidence": "Constant pointer to OSDictionary::gMetaClass at 0xfffffff00ad75b90 from the libkern class pointer table."
+    },
+    {
+      "original": "0xfffffff007c61518",
+      "native_symbol": "__ZN9OSBoolean9metaClassE",
+      "evidence": "Constant pointer to OSBoolean::gMetaClass at 0xfffffff00ad75b18 from the libkern class pointer table."
+    },
+    {
+      "original": "0xfffffff007c61520",
+      "native_symbol": "__ZN8OSNumber9metaClassE",
+      "evidence": "Constant pointer to OSNumber::gMetaClass at 0xfffffff00ad75ce8 from the libkern class pointer table."
+    },
+    {
+      "original": "0xfffffff007c61530",
+      "native_symbol": "__ZN9IOService9metaClassE",
+      "evidence": "Shared class pointer table entry for IOService gMetaClass next to OSString and OSData, used across nine independent modules."
+    },
+    {
+      "original": "0xfffffff007c61538",
+      "native_symbol": "__ZN8OSString9metaClassE",
+      "evidence": "Constant slot points to 0xfffffff00ad75e00, OSString gMetaClass returned by 0xfffffff00a8ad7a4 and independently paired via refs."
+    },
+    {
+      "original": "0xfffffff007c61540",
+      "native_symbol": "_kOSBooleanFalse",
+      "evidence": "Second Boolean singleton immediately after true, sole slot to 0xfffffff00adb6d60, shared across IOKit drivers."
+    },
+    {
+      "original": "0xfffffff007c61548",
+      "native_symbol": "__ZN6OSData9metaClassE",
+      "evidence": "Constant pointer to OSData::gMetaClass at 0xfffffff00ad75b68 from the libkern class pointer table."
+    },
+    {
+      "original": "0xfffffff007c61550",
+      "native_symbol": "__ZN7OSArray9metaClassE",
+      "evidence": "Libkern class-pointer-table slot in new.__DATA_CONST. Chained fixup 0x10000003d71af0 rebases to 0xfffffff00ad75af0 (TEXT base 0xfffffff007004000 + 0x3d71af0), the OSArray::gMetaClass object above. Eleven independent kext clients match the reviewed OSArray::metaClassE client set on the v57ap fileset fixture. Native __ZN7OSArray9metaClassE is the matching single pointer slot."
+    },
+    {
+      "original": "0xfffffff007c61558",
+      "native_symbol": "__ZN8OSSymbol9metaClassE",
+      "evidence": "Libkern class-pointer-table slot beside OSArray::metaClassE. Chained fixup 0x10000003d71dd8 rebases to 0xfffffff00ad75dd8, the OSSymbol::gMetaClass object above. Five independent kext clients reference this slot. Native __ZN8OSSymbol9metaClassE is the matching single pointer slot."
+    },
+    {
+      "original": "0xfffffff007c61760",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor9metaClassE",
+      "evidence": "Shared pointer to IOBufferMemoryDescriptor gMetaClass 0xfffffff00ad784f8 identified by RELEASE reference."
+    },
+    {
+      "original": "0xfffffff007c61890",
+      "native_symbol": "__ZTV8OSObject",
+      "evidence": "OSObject getMetaClass at +72, Dispatch at +112 and free at +128. All 15 virtual slot discriminators match the RELEASE reference."
+    },
+    {
+      "original": "0xfffffff007c62378",
+      "native_symbol": "_kOSBooleanTrue",
+      "evidence": "Sole kernel slot for singleton compared to reslide at 0xfffffff00a8a46fc, with reslid shared cache string in OSKext::requestDaemonLaunch."
+    },
+    {
+      "original": "0xfffffff007c63108",
+      "native_symbol": "_kernproc",
+      "evidence": "Null process fallback for proc queries in mach_port_guard_ast at 0xfffffff00a1cff70 and AMFI process identity comparison at 0xfffffff008e8c230."
+    },
+    {
+      "original": "0xfffffff00a3698b0",
+      "original_size": 396,
+      "original_sha256": "9b6df6497f4b29b18962106171636abc96dba938a865535e0bc32827240c45e2",
+      "native_symbol": "_copyinstr",
+      "evidence": "The old kernel function takes source, destination, maximum length and copied-length pointers in x0 through x3, validates the user range and returns EFAULT or EINVAL before the copy. The sandbox call at 0xfffffff009f82f6c passes exactly those four arguments with a 0x35-byte limit. The same target is imported by AMFI, AppleImage4 and APFS, matching the shared copyinstr kernel API."
+    },
+    {
+      "original": "0xfffffff00a98224c",
+      "original_size": 68,
+      "original_sha256": "406433c4e7e240a19c77a6f5b3ac6d9ea45a9f2bba00ab66caee6b7781f0e3c4",
+      "native_symbol": "__ZN12IOUserClient19setAsyncReference64EPyP8ipc_portyyP4task",
+      "evidence": "IOMobileGraphicsFamily and AppleM2ScalerCSCDriver reach this D17AP function through authenticated GOT slot 0xfffffff008025c10. Its first six instructions match the four-argument overload immediately before it, but it also consumes x4 as the task, authenticates task->map at +0x28 and tests the map state at +0x18 before setting the async-reference bit. Native five-argument setAsyncReference64 has the same stores, then passes x4 through get_task_map and vm_map_is_64bit before applying the same bit. The four-argument overload at 0xfffffff00a982230 is already paired separately."
+    },
+    {
+      "original": "0xfffffff00acee748",
+      "native_symbol": "_NDR_record",
+      "evidence": "MIG reply NDR record, identical eight bytes to native, referenced by ipc_kobject_server and 16 corresponding MIG routines."
+    },
+    {
+      "original": "0xfffffff00acf0680",
+      "native_symbol": "_apfs_smr",
+      "evidence": "VFS SMR shared by three paired VFS consumers, same initial state and alias of __vfs_smr in config/Private.exports."
     },
     {
       "original": "0xfffffff00acf0bc8",
@@ -4886,14 +4776,119 @@
       "evidence": "APFS installs callback at 0xfffffff009fe556c. vnode_is_rsr checks VREG and VT_APFS before calling with matching 0x307a discriminator in kern_exec.c."
     },
     {
+      "original": "0xfffffff00ad7507c",
+      "native_symbol": "_rootdev",
+      "evidence": "APFS publishes 32-bit root device number at 0xfffffff00a0294a8. Sandbox imports between kernproc and rootvp. Used by all three paired rootdev consumers."
+    },
+    {
+      "original": "0xfffffff00ad750e0",
+      "native_symbol": "_rootvp",
+      "evidence": "VNOP_IOCTL loads this 64-bit pointer at 0xfffffff00a3ff7b4 and compares it with vp after testing DKIOCISSOLIDSTATE, immediately before checking rootvp_is_ssd."
+    },
+    {
+      "original": "0xfffffff00ad75af0",
+      "native_symbol": "__ZN7OSArray10gMetaClassE",
+      "evidence": "OSArray getMetaClass at 0xfffffff00a8759ac/0xfffffff00a8759b0 returns this object via ADRP/ADD. Map names that site __ZNK7OSArray12getMetaClassEv by vtable match; neighboring BSS places this object 0x28 before reviewed OSBoolean::gMetaClass. Native nm has __ZN7OSArray10gMetaClassE at 0xfffffff007acf378, likewise immediately before OSBoolean::gMetaClass. Prior reference-data label OSObject::gMetaClass at this address is rejected: OSObject getMetaClass ADRP/ADD returns 0xfffffff00ad786b8 instead."
+    },
+    {
+      "original": "0xfffffff00ad75b18",
+      "native_symbol": "__ZN9OSBoolean10gMetaClassE",
+      "evidence": "OSBoolean getMetaClass at 0xfffffff00a8767a0 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad75b68",
+      "native_symbol": "__ZN6OSData10gMetaClassE",
+      "evidence": "OSData getMetaClass at 0xfffffff00a879814 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad75b90",
+      "native_symbol": "__ZN12OSDictionary10gMetaClassE",
+      "evidence": "OSDictionary getMetaClass at 0xfffffff00a87c720 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad75ce8",
+      "native_symbol": "__ZN8OSNumber10gMetaClassE",
+      "evidence": "OSNumber getMetaClass at 0xfffffff00a8a65bc returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad75dd8",
+      "native_symbol": "__ZN8OSSymbol10gMetaClassE",
+      "evidence": "OSSymbol getMetaClass at 0xfffffff00a8aeb10/0xfffffff00a8aeb14 returns this object via ADRP/ADD. Map names that site __ZNK8OSSymbol12getMetaClassEv by vtable match. Native nm has __ZN8OSSymbol10gMetaClassE at 0xfffffff007acf660."
+    },
+    {
+      "original": "0xfffffff00ad763f0",
+      "native_symbol": "__ZN8OSAction10gMetaClassE",
+      "evidence": "OSAction metaclass constructor uses OSAction string at 0xfffffff00a8cb028 and OSObject superclass."
+    },
+    {
+      "original": "0xfffffff00ad76678",
+      "native_symbol": "_gIODTPHandleKey",
+      "evidence": "AAPL,phandle symbol stored at 0xfffffff00a8e0ca8 in device tree initialization."
+    },
+    {
+      "original": "0xfffffff00ad76940",
+      "native_symbol": "_gIOParentMatchKey",
+      "evidence": "IOService::initialize stores IOParentMatch at 0xfffffff00a9099b8."
+    },
+    {
+      "original": "0xfffffff00ad76ee0",
+      "native_symbol": "__ZN9IOCommand10gMetaClassE",
+      "evidence": "Getter 0xfffffff00a93c0a0 in IOCommand table, superclass argument to IOPMRequest constructor."
+    },
+    {
       "original": "0xfffffff00ad77008",
       "native_symbol": "_page_mask",
       "evidence": "arm_vm_init writes 0x3fff just before storing page shift 14. Used by IODMACommand::prepare as page_mask and IODART alignment test."
     },
     {
+      "original": "0xfffffff00ad772c0",
+      "native_symbol": "_gIOPlatformSleepActionKey",
+      "evidence": "IOPlatformSleepAction symbol stored at 0xfffffff00a9661bc."
+    },
+    {
+      "original": "0xfffffff00ad772c8",
+      "native_symbol": "_gIOPlatformQuiesceActionKey",
+      "evidence": "IOPlatformQuiesceAction symbol stored at 0xfffffff00a9661ec."
+    },
+    {
+      "original": "0xfffffff00ad772d0",
+      "native_symbol": "_gIOPlatformActiveActionKey",
+      "evidence": "IOPlatformActiveAction symbol stored at 0xfffffff00a966204."
+    },
+    {
       "original": "0xfffffff00ad772d8",
       "native_symbol": "_gIOPlatformHaltRestartActionKey",
       "evidence": "IOPlatformHaltRestartAction symbol stored at 0xfffffff00a96621c."
+    },
+    {
+      "original": "0xfffffff00ad772e0",
+      "native_symbol": "_gIOPlatformPanicActionKey",
+      "evidence": "IOPlatformPanicAction symbol stored at 0xfffffff00a966234."
+    },
+    {
+      "original": "0xfffffff00ad772e8",
+      "native_symbol": "__ZN9IODTNVRAM10gMetaClassE",
+      "evidence": "IODTNVRAM getMetaClass at 0xfffffff00a974268 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad77338",
+      "native_symbol": "_gIOPlatformWakeActionKey",
+      "evidence": "IOPlatformWakeAction symbol stored at 0xfffffff00a9661d4."
+    },
+    {
+      "original": "0xfffffff00ad77dc8",
+      "native_symbol": "_gIOPublishNotification",
+      "evidence": "IOService::initialize stores the symbol for IOServicePublish at 0xfffffff00a909e18 immediately before IOServiceFirstPublish."
+    },
+    {
+      "original": "0xfffffff00ad77dd0",
+      "native_symbol": "_gIOFirstPublishNotification",
+      "evidence": "IOService::initialize stores IOServiceFirstPublish at 0xfffffff00a909e2c."
+    },
+    {
+      "original": "0xfffffff00ad77dd8",
+      "native_symbol": "_gIOFirstMatchNotification",
+      "evidence": "IOService::initialize stores IOServiceFirstMatch at 0xfffffff00a909e54."
     },
     {
       "original": "0xfffffff00ad77de0",
@@ -4906,29 +4901,399 @@
       "evidence": "IOService::initialize stores the interned IOServiceWillTerminate string at 0xfffffff00a909e7c."
     },
     {
+      "original": "0xfffffff00ad78160",
+      "native_symbol": "__ZN12IOUserClient10gMetaClassE",
+      "evidence": "Returned by getMetaClass at 0xfffffff00a980078, also passed as superclass of IOUserClient2022 at 0xfffffff00a983700."
+    },
+    {
+      "original": "0xfffffff00ad784a8",
+      "native_symbol": "__ZN23IOMultiMemoryDescriptor10gMetaClassE",
+      "evidence": "Getter 0xfffffff00a959134 between IOMultiMemoryDescriptor complete and getPageCounts, in derived memory descriptor table."
+    },
+    {
+      "original": "0xfffffff00ad786b8",
+      "native_symbol": "__ZN8OSObject10gMetaClassE",
+      "evidence": "OSObject getMetaClass at 0xfffffff00a873da4 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad78758",
+      "native_symbol": "__ZN9IOService10gMetaClassE",
+      "evidence": "IOService getMetaClass at 0xfffffff00a902cd8 returns this object via ADRP/ADD. Class identified by method or virtual dispatch table."
+    },
+    {
+      "original": "0xfffffff00ad78780",
+      "native_symbol": "_gIOGeneralInterest",
+      "evidence": "IOService::initialize stores IOGeneralInterest at 0xfffffff00a909cd0."
+    },
+    {
+      "original": "0xfffffff00ad787a8",
+      "native_symbol": "_gIOPowerPlane",
+      "evidence": "IOService::initialize stores makePlane(IOPower) at 0xfffffff00a909918, used throughout IOService power management."
+    },
+    {
+      "original": "0xfffffff00ad78940",
+      "native_symbol": "_gIOAllCPUInitializedKey",
+      "evidence": "IOService::initialize stores IOAllCPUInitialized at 0xfffffff00a90a164."
+    },
+    {
+      "original": "0xfffffff00ad78a20",
+      "native_symbol": "_kdebug_enable",
+      "evidence": "Trace gating variable used by 78 matched functions referencing kdebug_enable including ast_taken_user and clock_get_calendar_absolute_and_microtime."
+    },
+    {
+      "original": "0xfffffff00ad78ce0",
+      "native_symbol": "__NSConcreteStackBlock",
+      "evidence": "Stack block isa signed with discriminator 0x6ae1 at 0xfffffff00a1bfef0 in ipc_entry_grow_table. Same block construction in mach_port_get_set_status."
+    },
+    {
       "original": "0xfffffff00ad78de8",
       "native_symbol": "__NSConcreteGlobalBlock",
       "evidence": "All 91 original and 86 native isa references use discriminator 0x6ae1, flags 0x50000000 (BLOCK_IS_GLOBAL and signature), invoke at +16 and descriptor at +24. Original example 0xfffffff007bb47f8."
     },
     {
-      "original": "0xfffffff00a3698b0",
-      "original_size": 396,
-      "original_sha256": "9b6df6497f4b29b18962106171636abc96dba938a865535e0bc32827240c45e2",
-      "native_symbol": "_copyinstr",
-      "evidence": "The old kernel function takes source, destination, maximum length and copied-length pointers in x0 through x3, validates the user range and returns EFAULT or EINVAL before the copy. The sandbox call at 0xfffffff009f82f6c passes exactly those four arguments with a 0x35-byte limit. The same target is imported by AMFI, AppleImage4 and APFS, matching the shared copyinstr kernel API."
+      "original": "0xfffffff00acf0900",
+      "native_symbol": "_vnop_searchfs_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_searchfs' in __TEXT. The same +0x8 field in native _vnop_searchfs_desc at 0xfffffff0079e5540 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_searchfs_desc at 0xfffffff0079e5540."
     },
     {
-      "original": "0xfffffff007c278d0",
-      "native_symbol": "__ZTV18IOMemoryDescriptor",
-      "addend": -16,
-      "evidence": "Three independent GOT entries, in AGXG14P, AppleOnboardSerial and IOStorageFamily, target this zero-filled address point immediately before __ZTV18IOMemoryDescriptor. Their loads use that address as a class-relative vtable base: +0x78 resolves to OSObject::init, +0x80 to IOMemoryDescriptor::free, and +0xb0 to IOMemoryDescriptor::getPreparationID. The same relative layout exists in the native image, where __ZN18IOMemoryDescriptor9metaClassE occupies this address point at __ZTV18IOMemoryDescriptor-16. Binding to the named vtable with addend -16 preserves the explicit relative relationship rather than inventing a live object in the original padding."
+      "original": "0xfffffff00acf0c30",
+      "native_symbol": "_vnop_compound_open_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_compound_open' in __TEXT. The same +0x8 field in native _vnop_compound_open_desc at 0xfffffff0079e4848 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_compound_open_desc at 0xfffffff0079e4848."
     },
     {
-      "original": "0xfffffff00a98224c",
-      "original_size": 68,
-      "original_sha256": "406433c4e7e240a19c77a6f5b3ac6d9ea45a9f2bba00ab66caee6b7781f0e3c4",
-      "native_symbol": "__ZN12IOUserClient19setAsyncReference64EPyP8ipc_portyyP4task",
-      "evidence": "IOMobileGraphicsFamily and AppleM2ScalerCSCDriver reach this D17AP function through authenticated GOT slot 0xfffffff008025c10. Its first six instructions match the four-argument overload immediately before it, but it also consumes x4 as the task, authenticates task->map at +0x28 and tests the map state at +0x18 before setting the async-reference bit. Native five-argument setAsyncReference64 has the same stores, then passes x4 through get_task_map and vm_map_is_64bit before applying the same bit. The four-argument overload at 0xfffffff00a982230 is already paired separately."
+      "original": "0xfffffff00acf0c70",
+      "native_symbol": "_vnop_exchange_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_exchange' in __TEXT. The same +0x8 field in native _vnop_exchange_desc at 0xfffffff0079e4bf8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_exchange_desc at 0xfffffff0079e4bf8."
+    },
+    {
+      "original": "0xfffffff00acf0cb0",
+      "native_symbol": "_vnop_mmap_check_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_mmap_check' in __TEXT. The same +0x8 field in native _vnop_mmap_check_desc at 0xfffffff0079e4da8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_mmap_check_desc at 0xfffffff0079e4da8."
+    },
+    {
+      "original": "0xfffffff00acf0cf0",
+      "native_symbol": "_vnop_compound_remove_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_compound_remove' in __TEXT. The same +0x8 field in native _vnop_compound_remove_desc at 0xfffffff0079e4f18 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_compound_remove_desc at 0xfffffff0079e4f18."
+    },
+    {
+      "original": "0xfffffff00acf0d30",
+      "native_symbol": "_vnop_renamex_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_renamex' in __TEXT. The same +0x8 field in native _vnop_renamex_desc at 0xfffffff0079e5018 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_renamex_desc at 0xfffffff0079e5018."
+    },
+    {
+      "original": "0xfffffff00acf0d70",
+      "native_symbol": "_vnop_compound_rename_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_compound_rename' in __TEXT. The same +0x8 field in native _vnop_compound_rename_desc at 0xfffffff0079e5070 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_compound_rename_desc at 0xfffffff0079e5070."
+    },
+    {
+      "original": "0xfffffff00acf0db0",
+      "native_symbol": "_vnop_compound_mkdir_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_compound_mkdir' in __TEXT. The same +0x8 field in native _vnop_compound_mkdir_desc at 0xfffffff0079e5100 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_compound_mkdir_desc at 0xfffffff0079e5100."
+    },
+    {
+      "original": "0xfffffff00acf0df0",
+      "native_symbol": "_vnop_compound_rmdir_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_compound_rmdir' in __TEXT. The same +0x8 field in native _vnop_compound_rmdir_desc at 0xfffffff0079e5198 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_compound_rmdir_desc at 0xfffffff0079e5198."
+    },
+    {
+      "original": "0xfffffff00acf0e30",
+      "native_symbol": "_vnop_readdirattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_readdirattr' in __TEXT. The same +0x8 field in native _vnop_readdirattr_desc at 0xfffffff0079e5270 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_readdirattr_desc at 0xfffffff0079e5270."
+    },
+    {
+      "original": "0xfffffff00acf0e70",
+      "native_symbol": "_vnop_getattrlistbulk_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_getattrlistbulk' in __TEXT. The same +0x8 field in native _vnop_getattrlistbulk_desc at 0xfffffff0079e52b8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_getattrlistbulk_desc at 0xfffffff0079e52b8."
+    },
+    {
+      "original": "0xfffffff00acf0eb0",
+      "native_symbol": "_vnop_allocate_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_allocate' in __TEXT. The same +0x8 field in native _vnop_allocate_desc at 0xfffffff0079e5468 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_allocate_desc at 0xfffffff0079e5468."
+    },
+    {
+      "original": "0xfffffff00acf0ef0",
+      "native_symbol": "_vnop_clonefile_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_clonefile' in __TEXT. The same +0x8 field in native _vnop_clonefile_desc at 0xfffffff0079e55e0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_clonefile_desc at 0xfffffff0079e55e0."
+    },
+    {
+      "original": "0xfffffff00acf0f30",
+      "native_symbol": "_vnop_setxattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_setxattr' in __TEXT. The same +0x8 field in native _vnop_setxattr_desc at 0xfffffff0079e5670 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_setxattr_desc at 0xfffffff0079e5670."
+    },
+    {
+      "original": "0xfffffff00acf0f70",
+      "native_symbol": "_vnop_removexattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_removexattr' in __TEXT. The same +0x8 field in native _vnop_removexattr_desc at 0xfffffff0079e56b8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_removexattr_desc at 0xfffffff0079e56b8."
+    },
+    {
+      "original": "0xfffffff00acf0fb0",
+      "native_symbol": "_vnop_verify_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_verify' in __TEXT. The same +0x8 field in native _vnop_verify_desc at 0xfffffff0079e5988 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_verify_desc at 0xfffffff0079e5988."
+    },
+    {
+      "original": "0xfffffff00acf10b0",
+      "native_symbol": "_vnop_getnamedstream_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_getnamedstream' in __TEXT. The same +0x8 field in native _vnop_getnamedstream_desc at 0xfffffff0079e5820 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_getnamedstream_desc at 0xfffffff0079e5820."
+    },
+    {
+      "original": "0xfffffff00acf10f0",
+      "native_symbol": "_vnop_makenamedstream_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_makenamedstream' in __TEXT. The same +0x8 field in native _vnop_makenamedstream_desc at 0xfffffff0079e5868 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_makenamedstream_desc at 0xfffffff0079e5868."
+    },
+    {
+      "original": "0xfffffff00acf1130",
+      "native_symbol": "_vnop_removenamedstream_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_removenamedstream' in __TEXT. The same +0x8 field in native _vnop_removenamedstream_desc at 0xfffffff0079e58b0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_removenamedstream_desc at 0xfffffff0079e58b0."
+    },
+    {
+      "original": "0xfffffff00acf1228",
+      "native_symbol": "_vnop_create_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_create' in __TEXT. The same +0x8 field in native _vnop_create_desc at 0xfffffff0079e4890 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_create_desc at 0xfffffff0079e4890."
+    },
+    {
+      "original": "0xfffffff00acf12a8",
+      "native_symbol": "_vnop_mknod_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_mknod' in __TEXT. The same +0x8 field in native _vnop_mknod_desc at 0xfffffff0079e4920 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_mknod_desc at 0xfffffff0079e4920."
+    },
+    {
+      "original": "0xfffffff00acf12e8",
+      "native_symbol": "_vnop_setattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_setattr' in __TEXT. The same +0x8 field in native _vnop_setattr_desc at 0xfffffff0079e4a88 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_setattr_desc at 0xfffffff0079e4a88."
+    },
+    {
+      "original": "0xfffffff00acf1328",
+      "native_symbol": "_vnop_write_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_write' in __TEXT. The same +0x8 field in native _vnop_write_desc at 0xfffffff0079e4b18 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_write_desc at 0xfffffff0079e4b18."
+    },
+    {
+      "original": "0xfffffff00acf1368",
+      "native_symbol": "_vnop_ioctl_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_ioctl' in __TEXT. The same +0x8 field in native _vnop_ioctl_desc at 0xfffffff0079e4b60 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_ioctl_desc at 0xfffffff0079e4b60."
+    },
+    {
+      "original": "0xfffffff00acf13a8",
+      "native_symbol": "_vnop_select_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_select' in __TEXT. The same +0x8 field in native _vnop_select_desc at 0xfffffff0079e4ba8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_select_desc at 0xfffffff0079e4ba8."
+    },
+    {
+      "original": "0xfffffff00acf13e8",
+      "native_symbol": "_vnop_revoke_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_revoke' in __TEXT. The same +0x8 field in native _vnop_revoke_desc at 0xfffffff0079e4d60 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_revoke_desc at 0xfffffff0079e4d60."
+    },
+    {
+      "original": "0xfffffff00acf1428",
+      "native_symbol": "_vnop_remove_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_remove' in __TEXT. The same +0x8 field in native _vnop_remove_desc at 0xfffffff0079e4ed0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_remove_desc at 0xfffffff0079e4ed0."
+    },
+    {
+      "original": "0xfffffff00acf1468",
+      "native_symbol": "_vnop_link_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_link' in __TEXT. The same +0x8 field in native _vnop_link_desc at 0xfffffff0079e4f68 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_link_desc at 0xfffffff0079e4f68."
+    },
+    {
+      "original": "0xfffffff00acf14a8",
+      "native_symbol": "_vnop_rename_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_rename' in __TEXT. The same +0x8 field in native _vnop_rename_desc at 0xfffffff0079e4fc0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_rename_desc at 0xfffffff0079e4fc0."
+    },
+    {
+      "original": "0xfffffff00acf1528",
+      "native_symbol": "_vnop_rmdir_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_rmdir' in __TEXT. The same +0x8 field in native _vnop_rmdir_desc at 0xfffffff0079e5150 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_rmdir_desc at 0xfffffff0079e5150."
+    },
+    {
+      "original": "0xfffffff00acf1568",
+      "native_symbol": "_vnop_symlink_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_symlink' in __TEXT. The same +0x8 field in native _vnop_symlink_desc at 0xfffffff0079e51e0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_symlink_desc at 0xfffffff0079e51e0."
+    },
+    {
+      "original": "0xfffffff00acf15a8",
+      "native_symbol": "_vnop_strategy_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_strategy' in __TEXT. The same +0x8 field in native _vnop_strategy_desc at 0xfffffff0079e58f8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_strategy_desc at 0xfffffff0079e58f8."
+    },
+    {
+      "original": "0xfffffff00acf15e8",
+      "native_symbol": "_vnop_advlock_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_advlock' in __TEXT. The same +0x8 field in native _vnop_advlock_desc at 0xfffffff0079e5420 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_advlock_desc at 0xfffffff0079e5420."
+    },
+    {
+      "original": "0xfffffff00acf1628",
+      "native_symbol": "_vnop_bwrite_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_bwrite' in __TEXT. The same +0x8 field in native _vnop_bwrite_desc at 0xfffffff0079e5940 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_bwrite_desc at 0xfffffff0079e5940."
+    },
+    {
+      "original": "0xfffffff00acf1668",
+      "native_symbol": "_vnop_pageout_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_pageout' in __TEXT. The same +0x8 field in native _vnop_pageout_desc at 0xfffffff0079e54f8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_pageout_desc at 0xfffffff0079e54f8."
+    },
+    {
+      "original": "0xfffffff00acf16a8",
+      "native_symbol": "_vnop_copyfile_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_copyfile' in __TEXT. The same +0x8 field in native _vnop_copyfile_desc at 0xfffffff0079e5590 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_copyfile_desc at 0xfffffff0079e5590."
+    },
+    {
+      "original": "0xfffffff00acf16e8",
+      "native_symbol": "_vnop_blktooff_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_blktooff' in __TEXT. The same +0x8 field in native _vnop_blktooff_desc at 0xfffffff0079e5748 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_blktooff_desc at 0xfffffff0079e5748."
+    },
+    {
+      "original": "0xfffffff00acf1728",
+      "native_symbol": "_vnop_offtoblk_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_offtoblk' in __TEXT. The same +0x8 field in native _vnop_offtoblk_desc at 0xfffffff0079e5790 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_offtoblk_desc at 0xfffffff0079e5790."
+    },
+    {
+      "original": "0xfffffff00acf1768",
+      "native_symbol": "_vnop_blockmap_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_blockmap' in __TEXT. The same +0x8 field in native _vnop_blockmap_desc at 0xfffffff0079e57d8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_blockmap_desc at 0xfffffff0079e57d8."
+    },
+    {
+      "original": "0xfffffff00acf8af0",
+      "native_symbol": "_vnop_getattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_getattr' in __TEXT. The same +0x8 field in native _vnop_getattr_desc at 0xfffffff0079e4a40 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_getattr_desc at 0xfffffff0079e4a40."
+    },
+    {
+      "original": "0xfffffff00acf8b30",
+      "native_symbol": "_vnop_open_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_open' in __TEXT. The same +0x8 field in native _vnop_open_desc at 0xfffffff0079e4968 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_open_desc at 0xfffffff0079e4968."
+    },
+    {
+      "original": "0xfffffff00acf8b70",
+      "native_symbol": "_vnop_close_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_close' in __TEXT. The same +0x8 field in native _vnop_close_desc at 0xfffffff0079e49b0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_close_desc at 0xfffffff0079e49b0."
+    },
+    {
+      "original": "0xfffffff00acf8bb0",
+      "native_symbol": "_vnop_inactive_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_inactive' in __TEXT. The same +0x8 field in native _vnop_inactive_desc at 0xfffffff0079e5348 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_inactive_desc at 0xfffffff0079e5348."
+    },
+    {
+      "original": "0xfffffff00acf8bf0",
+      "native_symbol": "_vnop_reclaim_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_reclaim' in __TEXT. The same +0x8 field in native _vnop_reclaim_desc at 0xfffffff0079e5390 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_reclaim_desc at 0xfffffff0079e5390."
+    },
+    {
+      "original": "0xfffffff00acf8c30",
+      "native_symbol": "_vnop_lookup_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_lookup' in __TEXT. The same +0x8 field in native _vnop_lookup_desc at 0xfffffff0079e4800 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_lookup_desc at 0xfffffff0079e4800."
+    },
+    {
+      "original": "0xfffffff00acf8c70",
+      "native_symbol": "_vnop_readdir_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_readdir' in __TEXT. The same +0x8 field in native _vnop_readdir_desc at 0xfffffff0079e5228 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_readdir_desc at 0xfffffff0079e5228."
+    },
+    {
+      "original": "0xfffffff00acf8cb0",
+      "native_symbol": "_vnop_readlink_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_readlink' in __TEXT. The same +0x8 field in native _vnop_readlink_desc at 0xfffffff0079e5300 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_readlink_desc at 0xfffffff0079e5300."
+    },
+    {
+      "original": "0xfffffff00acf8cf0",
+      "native_symbol": "_vnop_pathconf_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_pathconf' in __TEXT. The same +0x8 field in native _vnop_pathconf_desc at 0xfffffff0079e53d8 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_pathconf_desc at 0xfffffff0079e53d8."
+    },
+    {
+      "original": "0xfffffff00acf8d30",
+      "native_symbol": "_vnop_fsync_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_fsync' in __TEXT. The same +0x8 field in native _vnop_fsync_desc at 0xfffffff0079e4e80 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_fsync_desc at 0xfffffff0079e4e80."
+    },
+    {
+      "original": "0xfffffff00acf8d70",
+      "native_symbol": "_vnop_mmap_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_mmap' in __TEXT. The same +0x8 field in native _vnop_mmap_desc at 0xfffffff0079e4df0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_mmap_desc at 0xfffffff0079e4df0."
+    },
+    {
+      "original": "0xfffffff00acf8db0",
+      "native_symbol": "_vnop_mnomap_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_mnomap' in __TEXT. The same +0x8 field in native _vnop_mnomap_desc at 0xfffffff0079e4e38 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_mnomap_desc at 0xfffffff0079e4e38."
+    },
+    {
+      "original": "0xfffffff00acf8df0",
+      "native_symbol": "_vnop_getxattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_getxattr' in __TEXT. The same +0x8 field in native _vnop_getxattr_desc at 0xfffffff0079e5628 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_getxattr_desc at 0xfffffff0079e5628."
+    },
+    {
+      "original": "0xfffffff00acf8e30",
+      "native_symbol": "_vnop_pagein_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_pagein' in __TEXT. The same +0x8 field in native _vnop_pagein_desc at 0xfffffff0079e54b0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_pagein_desc at 0xfffffff0079e54b0."
+    },
+    {
+      "original": "0xfffffff00acf8e70",
+      "native_symbol": "_vnop_read_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_read' in __TEXT. The same +0x8 field in native _vnop_read_desc at 0xfffffff0079e4ad0 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_read_desc at 0xfffffff0079e4ad0."
+    },
+    {
+      "original": "0xfffffff00acf8eb0",
+      "native_symbol": "_vnop_listxattr_desc",
+      "evidence": "Kernel __DATA vnodeop_desc object. Chained fixup at +0x8 targets the C string 'vnop_listxattr' in __TEXT. The same +0x8 field in native _vnop_listxattr_desc at 0xfffffff0079e5700 holds the matching operation name string (confirmed for reviewed anchors _vnop_default_desc/'default' and _vnop_mkdir_desc/'vnop_mkdir'). APFS and other fs vnodeopv_entry tables reference this object as the operation descriptor. Native llvm-nm defines _vnop_listxattr_desc at 0xfffffff0079e5700."
+    },
+    {
+      "original": "0xfffffff00ad76d20",
+      "native_symbol": "__ZN6IOPMGR10gMetaClassE",
+      "evidence": "IOPMGR getMetaClass at 0xfffffff00a935968/0xfffffff00a93596c returns this object via ADRP/ADD/RET. Map names that site __ZNK6IOPMGR12getMetaClassEv by vtable match (delta +4 after PACIBSP). Native llvm-nm defines __ZN6IOPMGR10gMetaClassE; neighboring reviewed IOWorkLoop::gMetaClass follows the same __DATA,__common stride family. ApplePMGR kext references this object (2 closure refs)."
+    },
+    {
+      "original": "0xfffffff007c26458",
+      "native_symbol": "__ZN8IOMapper9metaClassE",
+      "evidence": "DATA_CONST class slot immediately 0x10 before mapped __ZTV8IOMapper at 0xfffffff007c26468. Native llvm-nm places __ZN8IOMapper9metaClassE, __ZN8IOMapper10superClassE, __ZTV8IOMapper contiguously with the same 0x8/0x10 strides (native ZTV 0xfffffff00717b1b8 => metaClassE 0xfffffff00717b1a8). AppleARMPlatform references this slot (1 closure ref). Same layout standard used for other reviewed metaClassE/ZTV pairs. Independent fixup evidence: the chained fixup stored in this slot targets 0xfffffff00ad76f30, which the IOMapper MetaClass initializer at 0xfffffff00a947d8c constructs as OSMetaClass with class-name string 'IOMapper' and superclass IOService::gMetaClass (X0=0xfffffff00ad76f30), i.e. IOMapper::gMetaClass; the next slot 0xfffffff007c26460 holds IOService::gMetaClass (IOMapper::superClass). AppleARMPlatform pointer table site 0xfffffff007ce12d0 lists this slot among other *::metaClassE pointers (OSData, OSArray, OSNumber, OSString, OSSymbol metaClassE). No code ADRP references the slot itself."
+    },
+    {
+      "original": "0xfffffff00ad77430",
+      "native_symbol": "__ZN21IOInterruptController10gMetaClassE",
+      "evidence": "IOInterruptController getMetaClass at 0xfffffff00a9788dc returns this object via ADRP/ADD/RET. IOCPUInterruptController::MetaClass and IOSharedInterruptController::MetaClass constructors both pass this same address as the superclass OSMetaClass* (X2) together with their own class-name strings 'IOCPUInterruptController'/'IOSharedInterruptController'. Native llvm-nm defines __ZN21IOInterruptController10gMetaClassE; after the established 0x8000 nm-to-map DATA common bias it sits at 0xfffffff007ac9178, exactly 0x28 after mapped IODMAController::gMetaClass (0xfffffff007ac9150). AppleARMPlatform references this object (2 closure refs)."
+    },
+    {
+      "original": "0xfffffff007c2fca8",
+      "native_symbol": "__ZN11IOMemoryMap9metaClassE",
+      "evidence": "Chained fixup stored in this slot targets 0xfffffff00ad77020, which __ZNK11IOMemoryMap12getMetaClassEv at 0xfffffff00a94d57c returns via ADRP/ADD X0/RET, i.e. IOMemoryMap::gMetaClass; a metaClassE slot points at its own class gMetaClass. Replaces the reverted layout-only OSSet::superClassE label: OSSet::superClassE would have to point at OSCollection::gMetaClass 0xfffffff00ad75db0 (OSSet MetaClass initializer at 0xfffffff00a8aca7c passes 'OSSet' with X2=0xfffffff00ad75db0, and the OSCollection initializer at 0xfffffff00a877824 constructs 0xfffffff00ad75db0 with name 'OSCollection'), and IOMemoryMap::superClassE would point at OSObject::gMetaClass. IOMemoryMap inherits OSObject, confirmed by its MetaClass initializer superclass argument. Native llvm-nm defines __ZN11IOMemoryMap9metaClassE; slot not previously mapped. Referenced by IOHIDFamily, AppleDCP, AppleH13CameraInterface, AppleUSBDeviceFamily, AppleUSBHostFamily, RTBuddy pointer tables."
+    },
+    {
+      "original": "0xfffffff007c2fcb0",
+      "native_symbol": "__ZN11OSSerialize9metaClassE",
+      "evidence": "Chained fixup stored in this slot targets 0xfffffff00ad75d38, which __ZNK11OSSerialize12getMetaClassEv at 0xfffffff00a8aa050 returns via ADRP/ADD X0/RET and which the OSSerialize MetaClass initializer at 0xfffffff00a8aad54 constructs with class-name string 'OSSerialize' (X0=0xfffffff00ad75d38), i.e. OSSerialize::gMetaClass. Native llvm-nm defines __ZN11OSSerialize9metaClassE. Not __ZTV5OSSet (already mapped at 0xfffffff007c1ea50). IOAVFamily references this slot (site 0xfffffff007f954d0)."
+    },
+    {
+      "original": "0xfffffff00ad76dc8",
+      "native_symbol": "__ZN13IOCommandGate10gMetaClassE",
+      "evidence": "IOCommandGate MetaClass initializer at 0xfffffff00a93bc00-0xfffffff00a93bc20 constructs this object (X19/X0) with class-name string 'IOCommandGate' and superclass IOEventSource::gMetaClass. Pure ADRP/ADD X0/RET at 0xfffffff00a93b66c returns this object (getMetaClass body). Kernel slot 0xfffffff007c254a0 (-> this) is followed by IOEventSource::gMetaClass at +0x8 and mapped __ZTV13IOCommandGate at +0x10. Native llvm-nm defines __ZN13IOCommandGate10gMetaClassE. IOAVFamily references this object."
+    },
+    {
+      "original": "0xfffffff00ad76f30",
+      "native_symbol": "__ZN8IOMapper10gMetaClassE",
+      "evidence": "IOMapper MetaClass initializer at 0xfffffff00a947d8c constructs this object (X0) with class-name string 'IOMapper' and superclass IOService::gMetaClass. Pure ADRP/ADD X0/RET at 0xfffffff00a947920 returns it. Mapped __ZN8IOMapper9metaClassE at 0xfffffff007c26458 holds a chained fixup to this object; +0x8 slot holds IOService::gMetaClass. Native llvm-nm defines __ZN8IOMapper10gMetaClassE. IODARTFamily references this object."
+    },
+    {
+      "original": "0xfffffff00ad770a8",
+      "native_symbol": "__ZN21IOSubMemoryDescriptor10gMetaClassE",
+      "evidence": "IOSubMemoryDescriptor MetaClass initializer at 0xfffffff00a95be10 constructs this object (X0) with class-name string 'IOSubMemoryDescriptor' and superclass IOMemoryDescriptor::gMetaClass. Mapped __ZN21IOSubMemoryDescriptor9metaClassE at 0xfffffff007c276f0 holds a chained fixup to this object; +0x8 holds IOMemoryDescriptor::gMetaClass; +0x10 mapped __ZTV21IOSubMemoryDescriptor. Pure ADRP/ADD X0/RET at 0xfffffff00a95b7d0 returns it. Native llvm-nm defines __ZN21IOSubMemoryDescriptor10gMetaClassE. IOGPUFamily/IOStorageFamily reference this object."
+    },
+    {
+      "original": "0xfffffff00ad77190",
+      "native_symbol": "__ZN18IODTPlatformExpert10gMetaClassE",
+      "evidence": "IODTPlatformExpert MetaClass initializer at 0xfffffff00a961eb0 constructs this object (X0) with class-name string 'IODTPlatformExpert'. IODTPlatformExpert::MetaClassC1 passes 0xfffffff00ad77150 as superclass, matching the +0x8 slot after kernel slot 0xfffffff007c286f0 (-> this); +0x10 is mapped __ZTV18IODTPlatformExpert. Pure ADRP/ADD X0/RET at 0xfffffff00a960824 returns it. Native llvm-nm defines __ZN18IODTPlatformExpert10gMetaClassE. AppleARMPlatform references this object."
+    },
+    {
+      "original": "0xfffffff00ad77248",
+      "native_symbol": "__ZN12IOPlatformIO10gMetaClassE",
+      "evidence": "IOPlatformIO MetaClass initializer at 0xfffffff00a9640f8 constructs this object (X0) with class-name string 'IOPlatformIO' and superclass IOService::gMetaClass. Pure ADRP/ADD X0/RET at 0xfffffff00a963c8c returns it. Native llvm-nm defines __ZN12IOPlatformIO10gMetaClassE. AppleARMPlatform references this object (2 closure refs)."
+    },
+    {
+      "original": "0xfffffff00ad77270",
+      "native_symbol": "__ZN5IOCPU10gMetaClassE",
+      "evidence": "IOCPU MetaClass initializer at 0xfffffff00a965988 constructs this object (X0) with class-name string 'IOCPU' and superclass IOService::gMetaClass. Mapped __ZN5IOCPU9metaClassE at 0xfffffff007c2a758 holds a chained fixup to this object; +0x8 holds IOService::gMetaClass; +0x10 mapped __ZTV5IOCPU. Pure ADRP/ADD X0/RET at 0xfffffff00a964548 returns it. Native llvm-nm defines __ZN5IOCPU10gMetaClassE. AppleARMPlatform references this object."
+    },
+    {
+      "original": "0xfffffff00ad78268",
+      "native_symbol": "__ZN24IOProviderPropertyMerger10gMetaClassE",
+      "evidence": "IOProviderPropertyMerger MetaClass initializer at 0xfffffff00a9b7e14 constructs this object (X0) with class-name string 'IOProviderPropertyMerger' and superclass IOService::gMetaClass. Kernel slot 0xfffffff007c5c6f8 (-> this) is followed by IOService::gMetaClass at +0x8. Pure ADRP/ADD X0/RET at 0xfffffff00a9b7898 returns it. Native llvm-nm defines __ZN24IOProviderPropertyMerger10gMetaClassE. IOHIDFamily references this object."
+    },
+    {
+      "original": "0xfffffff00ad784f8",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor10gMetaClassE",
+      "evidence": "IOBufferMemoryDescriptor MetaClass initializer at 0xfffffff00a942368-0xfffffff00a942388 constructs this object (X19/X0) with class-name string 'IOBufferMemoryDescriptor'. Mapped __ZN24IOBufferMemoryDescriptor9metaClassE at 0xfffffff007c61760 holds a chained fixup to this object. IOSKMemoryBuffer MetaClass initializer at 0xfffffff00a9c4f3c passes this object as superclass, and kernel slot 0xfffffff007c5f408 (-> this) is followed by mapped __ZTV16IOSKMemoryBuffer at +0x8. Pure ADRP/ADD X0/RET at 0xfffffff00a941ca0 returns it. Native llvm-nm defines __ZN24IOBufferMemoryDescriptor10gMetaClassE. IOGPUFamily/IOHIDFamily reference this object."
+    },
+    {
+      "original": "0xfffffff00ad78520",
+      "native_symbol": "__ZN17IONVRAMController10gMetaClassE",
+      "evidence": "IONVRAMController MetaClass initializer at 0xfffffff00a9c75c4 constructs this object (X0) with class-name string 'IONVRAMController' and superclass IOService::gMetaClass. Kernel slot 0xfffffff007c5f798 (-> this) is followed by IOService::gMetaClass at +0x8 and mapped __ZTV17IONVRAMController at +0x10. Pure ADRP/ADD X0/RET at 0xfffffff00a9c7158 returns it. Native llvm-nm defines __ZN17IONVRAMController10gMetaClassE. AppleARMPlatform references this object."
     }
   ],
   "sites": [

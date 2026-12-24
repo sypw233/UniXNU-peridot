@@ -303,9 +303,18 @@ def compile_cpp(src, dst, extra=()):
         i += 1
     cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
             '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
+    stamp = dst.with_suffix(dst.suffix + '.stamp')
+    identity = hashlib.sha256(src.read_bytes() + bytes([0]) + json.dumps(cmd).encode() + bytes([0]) + str(dst).encode()).hexdigest()
+    if dst.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
+        compile_cpp.cached = getattr(compile_cpp, 'cached', 0) + 1
+        return True
     run(cmd, cwd=r['directory'])
+    stamp.write_text(identity + chr(10))
+    compile_cpp.cached = getattr(compile_cpp, 'cached', 0)
+    return False
 
 
+compile_cpp.cached = 0
 compile_cpp(ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', OUT / 'LegacyDisplayProbe.o')
 compile_cpp(ROOT / 'kits/peridot/LegacyDisplaySupport27.cpp', OUT / 'LegacyDisplaySupport27.o',
             ['-DPERIDOT_HAS_ADRENO=1'] if os.environ.get('XNU_NATIVE_ADRENO') == '1' else [])
@@ -328,11 +337,21 @@ gop_late = gop / 'NativeGOPPresenter.late.o'
 run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
      gop / 'NativeGOPPresenter.o', gop_late])
 archive = OUT / 'libNativeLegacyDisplay.late.a'
-archive.unlink(missing_ok=True)
-run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
+archive_objects = [late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o',
      OUT / 'GpuLatencyStubs.o', OUT / 'GpuPowerProbe.o', OUT / 'GpuMemoryPool.o',
-     OUT / 'KernelAdapters.o', gop_late])
+     OUT / 'KernelAdapters.o', gop_late]
+manifest = hashlib.sha256(chr(10).join(p.name for p in archive_objects).encode()).hexdigest()
+manifest_path = OUT / 'archive-objects.sha256'
+cpp_cached = getattr(compile_cpp, 'cached', 0)
+if (archive.is_file() and manifest_path.is_file() and manifest_path.read_text().strip() == manifest
+        and cpp_cached >= 6):
+    print(f'Reusing unchanged archive {archive.name} ({cpp_cached} compile_cpp hits cached)')
+else:
+    archive.unlink(missing_ok=True)
+    run(['xcrun', 'ar', 'rcs', archive, *archive_objects])
+    manifest_path.write_text(manifest + chr(10))
+    print(f'Archived {archive.name} ({cpp_cached} compile_cpp hits cached)')
 sources = [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
            ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp', ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
            ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h', ABI_PATH,
