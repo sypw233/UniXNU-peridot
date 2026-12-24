@@ -243,6 +243,20 @@ barrier 上重复执行，最终停在 `X7 S running`，持久日志只到 10 �
 
 本轮仍无 `publishMetal()`、`IOAcceleratorES`、`prepare calls` 或 SpringBoard UI。
 
+## 2026-12-25 bank 2 仍卡 phase 5：细分 poll/reset 子阶段
+
+镜像 `451813029e6c0f0d8b3690c571bbd2415f5fc6b723d8c5211d8ba8ec50b4eeb2`
+（source `3d8d70c3a65125d1eb4c9b98aebc935d60020b21a356fa3c8e548f7c2f46b3fd`）
+在 capture `out/captures/20261225-041236-451813029e/` 中临时启动，持久 BootLog
+归属通过。使用 bank 2 / ASID 3 后 `X7` 仍为 `S phase 5`，设备约 461 秒后由
+idle watchdog 返回 bootloader；bank 选择不是 phase 5 的阻塞原因。
+
+为区分 phase 5 的 `poll()` 与失败后的 `reset_after_failure()`，新增子阶段：
+poll 1=进入 fault 检查、2=fault 检查返回、3=`FW_INIT_RESULT` 读取返回、
+4=进入 barrier、5=barrier 返回、6=进入 wait、7=wait 返回；reset 1..4 分别覆盖
+`SYSRESET=1` 写入前后、barrier 后和回读后。下一镜像的 `X7` 将显示
+`S poll N` 或 `S reset N`。
+
 ## 2026-12-25 write-combined 后仍卡住：增加 phase 回调
 
 镜像 `d6e95ccc1d2ac9cd50dbe77421ab5b8d47e253a1c811145566254bc47ea231da`

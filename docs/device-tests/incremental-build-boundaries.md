@@ -580,3 +580,16 @@ MMIO/`gpuOn()` 阻塞。
 **下一实验**：将 `GpuPowerProbe` 的 GMU context 从 bank 1 / ASID 1 改为 bank 2 /
 ASID 3（stream 5、SMR slot 2 不变），与成功案例一致；若仍停在 phase 5，再给
 `poll()`/`reset_after_failure()` 增加子阶段回调。
+
+## 2026-12-25 bank 2 仍为 phase 5：增加 poll/reset 子阶段
+
+**真机结果**（capture `out/captures/20261225-041236-451813029e/`）：
+
+- 镜像 `451813029e6c0f0d8b3690c571bbd2415f5fc6b723d8c5211d8ba8ec50b4eeb2`，
+  source `3d8d70c3a65125d1eb4c9b98aebc935d60020b21a356fa3c8e548f7c2f46b3fd`。
+- bank 2 / ASID 3 后 `X7` 仍为 `S phase 5`，设备约 461 秒后由 idle watchdog
+  返回 bootloader；bank 选择不是 phase 5 的阻塞原因。
+
+**下一诊断**：在 `poll()` 中报告 fault 检查、寄存器读取、barrier 和 wait 的进入/
+返回；在 `reset_after_failure()` 中报告 `SYSRESET=1` 写入、barrier 和回读的子阶段。
+下一镜像的 `X7` 将显示 `S poll N` 或 `S reset N`，据此定位具体 MMIO 操作。

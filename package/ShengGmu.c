@@ -35,7 +35,8 @@ static int notify(void *cookie)
         d->io.write32(d->io.cookie,ShengGmuCore,core_offset(REG_GMU_HOST2GMU_INTR_SET),1) ||
         d->io.barrier(d->io.cookie);
 }
-static ShengGmuStatus poll(ShengGmuDevice *d,uint32_t reg,uint32_t mask,
+static void progress(const ShengGmuConfig *c,uint32_t phase);
+static ShengGmuStatus poll(ShengGmuDevice *d,const ShengGmuConfig *c,uint32_t reg,uint32_t mask,
     uint32_t expected,unsigned budget,uint32_t *observed,ShengGmuResult *r)
 {
     uint64_t start,last,now;
@@ -45,21 +46,31 @@ static ShengGmuStatus poll(ShengGmuDevice *d,uint32_t reg,uint32_t mask,
         if(d->services.now_us(d->services.cookie,&now) || now<last)return ShengGmuClockError;
         if(now-start>=100000)return ShengGmuTimeout;   /* Linux gmu_poll_timeout(.., 100, 100000) */
         last=now;++r->poll_reads;
-        ShengGmuStatus fault=check_faults(d,r);if(fault!=ShengGmuSuccess)return fault;
-        if(core_read(d,reg,observed,r))return ShengGmuIoError;
+        progress(c,0x201);ShengGmuStatus fault=check_faults(d,r);if(fault!=ShengGmuSuccess)return fault;
+        progress(c,0x202);if(core_read(d,reg,observed,r))return ShengGmuIoError;
+        progress(c,0x203);
         if((*observed&mask)==expected) {
-            if(d->io.barrier(d->io.cookie))return ShengGmuIoError;
+            progress(c,0x204);if(d->io.barrier(d->io.cookie))return ShengGmuIoError;
+            progress(c,0x205);
             return ShengGmuSuccess;
         }
+        progress(c,0x206);
         if(i+1<budget && d->services.wait_us(d->services.cookie,100))return ShengGmuClockError;
+        progress(c,0x207);
     }
     return ShengGmuTimeout;
 }
-static void reset_after_failure(ShengGmuDevice *d,ShengGmuResult *r)
+static void reset_after_failure(ShengGmuDevice *d,const ShengGmuConfig *c,ShengGmuResult *r)
 {
     uint32_t actual;r->reset_verified=0;d->poisoned=1;d->hfi.poisoned=1;
-    if(!core_write(d,REG_GMU_CM3_SYSRESET,1,r) && !d->io.barrier(d->io.cookie) &&
-        !core_read(d,REG_GMU_CM3_SYSRESET,&actual,r) && actual==1)r->reset_verified=1;
+    progress(c,0x301);
+    if(core_write(d,REG_GMU_CM3_SYSRESET,1,r))return;
+    progress(c,0x302);
+    if(d->io.barrier(d->io.cookie))return;
+    progress(c,0x303);
+    if(core_read(d,REG_GMU_CM3_SYSRESET,&actual,r))return;
+    progress(c,0x304);
+    if(actual==1)r->reset_verified=1;
 }
 static uint32_t le32(const uint8_t *p)
 {return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
@@ -192,18 +203,18 @@ ShengGmuStatus ShengGmuLoadAndStartHfi(ShengGmuDevice *d,const ShengGmuConfig *c
     r->reset_verified=0;
     if(core_write(d,REG_GMU_CM3_SYSRESET,0,r) || d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
     r->phase=5;progress(c,5);
-    status=poll(d,REG_GMU_CM3_FW_INIT_RESULT,mask,ready,c->poll_budget,&r->firmware_init_result,r);
+    status=poll(d,c,REG_GMU_CM3_FW_INIT_RESULT,mask,ready,c->poll_budget,&r->firmware_init_result,r);
     if(status!=ShengGmuSuccess)goto failed;
     r->firmware_ready_observed=1;
     if(core_write(d,REG_GMU_HFI_CTRL_INIT,1,r) || d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
     r->phase=6;progress(c,6);
-    status=poll(d,REG_GMU_HFI_CTRL_STATUS,1,1,c->poll_budget,&r->hfi_status,r);
+    status=poll(d,c,REG_GMU_HFI_CTRL_STATUS,1,1,c->poll_budget,&r->hfi_status,r);
     if(status!=ShengGmuSuccess)goto failed;
     status=check_faults(d,r);if(status!=ShengGmuSuccess)goto failed;
     if(d->io.barrier(d->io.cookie)) {status=ShengGmuIoError;goto failed;}
     r->hfi_ready_observed=1;r->phase=7;progress(c,7);return ShengGmuSuccess;
 failed:
-    reset_after_failure(d,r);return status;
+    reset_after_failure(d,c,r);return status;
 }
 typedef struct {
     ShengGmuDevice *device;
@@ -255,7 +266,7 @@ ShengGmuStatus ShengGmuColdStart(ShengGmuDevice *d,const ShengGmuConfig *c,
     case AdrenoHfiStartupPlatformFault:status=r->health_status;break;
     default:status=ShengGmuProtocolError;break;
     }
-    reset_after_failure(d,&r->load);d->startup.poisoned=1;
+    reset_after_failure(d,c,&r->load);d->startup.poisoned=1;
     return status;
 }
 static int fits(ShengGmuMmio *m,unsigned window,size_t at)

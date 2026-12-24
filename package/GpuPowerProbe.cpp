@@ -340,7 +340,11 @@ int coldNow(void *, uint64_t *us) {
 int coldWait(void *, unsigned us) {IODelay(us); return 0;}
 void coldProgress(void *, uint32_t phase) {
     char row[32];
-    if (phase & 0x100u) snprintf(row, sizeof row, "S proto %u", phase & 0xffu);
+    if (phase & 0x200u) {
+        if (phase & 0x100u) snprintf(row, sizeof row, "S reset %u", phase & 0xffu);
+        else snprintf(row, sizeof row, "S poll %u", phase & 0xffu);
+    }
+    else if (phase & 0x100u) snprintf(row, sizeof row, "S proto %u", phase & 0xffu);
     else if (phase & 0x80u) snprintf(row, sizeof row, "S load %u", phase & 0x7fu);
     else snprintf(row, sizeof row, "S phase %u", phase);
     setRow(7, row);
