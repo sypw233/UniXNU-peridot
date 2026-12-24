@@ -259,6 +259,20 @@ load 返回报告 `0x80|status`，HFI 启动返回报告 `0x100|protocol_status`
 `GpuPowerProbe` 把它显示在 `X7` 行，下一镜像可区分 `FW_INIT`、HFI ready 和
 返回后的 `readGmuState()`/`gpuOn()` 路径。
 
+## 2026-12-25 phase 回调定位到 phase 5，切换到 GMU bank 2
+
+镜像 `b95965e8c8e2f1180a26cd551cdab1127a8e8739dda1e3c81dcfc279ba5cd691`
+（source `f0bb560b598c4dd8ab281b8a13efcd39b56c59093350f3fa074d32a289a9b4c3`）
+在 capture `out/captures/20261225-035803-b95965e8c8/` 中临时启动，持久 BootLog
+归属通过。`X7` 明确显示 `S phase 5`，`[maint]` 为 `alloc 10/32888`，`[wc]`
+为 `passes=47 ms=1 MiB=32`；设备没有从 phase 5 返回，约 460 秒后由 idle
+watchdog 返回 bootloader。
+
+phase 5 已排除 HFI 和 `gpuOn()`，但还可能是 `FW_INIT_RESULT` 轮询或其失败后的
+`reset_after_failure()`。当前 GMU context 使用 bank 1 / ASID 1；同代成功案例使用
+bank 2 / ASID 3。将 `kGmuBank` 改为 2、`kGmuAsid` 改为 3，保持 stream 5 和
+SMR slot 2，验证是否解除 phase 5 的挂起。
+
 ## 2026-12-25 按 span 清理实验失败，改用页级 write-combined
 
 镜像 `a7c841d453d780248f721a380c2e246d2350d65018ae6a7fbff1648f0db156a6`

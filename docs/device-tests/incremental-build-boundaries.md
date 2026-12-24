@@ -565,3 +565,18 @@ watchdog 返回 bootloader；该实现已撤回。
 `ShengGmuLoadAndStartHfi()` 的 1..7 阶段、load 返回及 HFI 启动返回时报告。
 `GpuPowerProbe` 将最后阶段显示在 `X7`，下轮可区分 phase 5、HFI 或返回后的
 MMIO/`gpuOn()` 阻塞。
+
+## 2026-12-25 phase 回调：卡在 phase 5，切换 GMU bank 2
+
+**真机结果**（capture `out/captures/20261225-035803-b95965e8c8/`）：
+
+- 镜像 `b95965e8c8e2f1180a26cd551cdab1127a8e8739dda1e3c81dcfc279ba5cd691`，
+  source `f0bb560b598c4dd8ab281b8a13efcd39b56c59093350f3fa074d32a289a9b4c3`。
+- 持久 `X7` 为 `S phase 5`，`[maint] alloc 10/32888`、`[wc] 47 passes/1 ms/32 MiB`；
+  设备约 460 秒后由 idle watchdog 返回 bootloader。
+- phase 5 排除了 HFI 和 `gpuOn()`，但仍可能是 `FW_INIT_RESULT` 轮询或失败后的
+  `reset_after_failure()`。
+
+**下一实验**：将 `GpuPowerProbe` 的 GMU context 从 bank 1 / ASID 1 改为 bank 2 /
+ASID 3（stream 5、SMR slot 2 不变），与成功案例一致；若仍停在 phase 5，再给
+`poll()`/`reset_after_failure()` 增加子阶段回调。

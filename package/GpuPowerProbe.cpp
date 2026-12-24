@@ -13,7 +13,7 @@
 //      gpu_cc_hlos1_vote_gpu_smmu_clk enables, so the SMMU global space can be read; GX and the SMMU are never programmed
 //   4  as 3, then, if the SMMU global space read cleanly with CX on and the vote clock running and no SMR valid: map the
 //      whole adreno SMMU window and build the GMU's own context through NativeAdreno (NativeAdrenoGmuContextBringup):
-//      fixed a6xx_gmu.c payload addresses, native4K TTBR0 tables, context bank 1 / ASID 1, SMR+S2CR slot 2 for the GMU
+//      fixed a6xx_gmu.c payload addresses, native4K TTBR0 tables, context bank 2 / ASID 3, SMR+S2CR slot 2 for the GMU
 //      stream 5 (iommus of gmu@3d6a000 at the pinned tree). Bank, ASID and slot are this probe's own choice: Linux gives
 //      bank 0 to the GPU and takes the first free SMR. The GMU itself is not booted, so no transaction uses the context.
 //      Rows 5 and 7 then show that result instead of the clock words and SMMU IDs mode 3 already recorded (int-005).
@@ -231,7 +231,7 @@ void publish(const gpb_result &r) {
     snprintf(row, sizeof row, "SM %08x %08x %08x v%u R%08x", r.scr0, r.id0, r.id1, r.smr_valid, r.rbbm_status);
     setRow(7, row);
 }
-constexpr unsigned kGmuBank = 1, kGmuAsid = 1, kGmuSlot = 2, kGmuSid = 5;
+constexpr unsigned kGmuBank = 2, kGmuAsid = 3, kGmuSlot = 2, kGmuSid = 5;
 constexpr uint64_t kSmmuWindow = 0x40000;   // adreno_smmu reg size at the pinned tree; ID1 says 32 x 4 KiB pages x 2
 OSSharedPtr<IOMemoryMap> gSmmuMap;
 void gmuProgress(uint32_t step) {

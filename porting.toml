@@ -387,6 +387,7 @@ findings = [
   "Capture 20261225-024058-cc7af0f8d8 tested an earlier payload cache flush in the GMU barrier. It stalled at X7 S running and the persistent log only reached 10s before an approximately 420s idle watchdog, so that experiment was reverted. The failure is consistent with flushing a full 16 MiB from the first physical address of each scattered payload on every barrier rather than cleaning the actual physical spans.",
   "Capture 20261225-032633-a7c841d453 booted image a7c841d453d780248f721a380c2e246d2350d65018ae6a7fbff1648f0db156a6 (source 9518988df017d901e9f15e3c382434bf9bab826e0d66e0083a4a4538287eaba8) with per-span clean/invalidate in every GMU barrier. The [wc] row recorded 77 passes, 6 ms and 128 MiB, so the maintenance did execute, but the probe still stayed at X7 S running; the persistent log stopped at 10s and the device returned to bootloader at 460s through the idle watchdog. That per-barrier maintenance path is removed. NativeAdrenoGmuAllocator::allocate now calls makeWriteCombined() on each payload so the page attribute, not just the caller's mapping option, is non-cacheable and no per-use flush is required.",
   "Capture 20261225-034310-d6e95ccc1d booted image d6e95ccc1d2ac9cd50dbe77421ab5b8d47e253a1c811145566254bc47ea231da (source 0e16a683d3b6577af1a61446abbb057278697dcfdd088024a48b26b9f5addefe) with the write-combined payload allocation. [maint] showed alloc 10/32888 and [wc] showed 47 passes, 1 ms and 32 MiB, so the extra five allocation maintenance passes completed and no per-barrier flush remained; the probe still stopped at X7 S running, the persistent log ended at 10s, and the device returned to bootloader at 460s through the idle watchdog. Added an optional ShengGmuConfig progress callback so the next image reports the last cold-start phase before a hang.",
+  "Capture 20261225-035803-b95965e8c8 booted image b95965e8c8e2f1180a26cd551cdab1127a8e8739dda1e3c81dcfc279ba5cd691 (source f0bb560b598c4dd8ab281b8a13efcd39b56c59093350f3fa074d32a289a9b4c3) with the progress callback. Persistent X7 reported S phase 5, [maint] alloc 10/32888 and [wc] 47 passes, 1 ms, 32 MiB; the probe never returned from phase 5 and the device returned to bootloader at 460s through the idle watchdog. The GMU context is now moved from bank 1/ASID 1 to the free bank 2/ASID 3 used by the successful Adreno 735 reference, with stream 5 still routed through SMR slot 2.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -395,7 +396,7 @@ limits = [
   "The peridot component revisions are carried as device snapshots. GPU and Metal desktop behavior is unverified.",
 ]
 next_action = [
-  "Read the GMU cold-start phase callback from the next hardware run, then fix the phase-specific blocker and continue through IOAcceleratorES publication.",
+  "Validate the GMU SMMU context in bank 2/ASID 3, then resolve the remaining phase 5 wait or reset path and continue through IOAcceleratorES publication.",
 ]
 
 [[area.evidence]]
