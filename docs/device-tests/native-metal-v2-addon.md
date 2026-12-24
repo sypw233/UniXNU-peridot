@@ -371,3 +371,16 @@ RB=200000 RC=20c SB=100000 SC=1`：`CI=0x80` 为 `CP_ILLEGAL_INSTR_ERROR`，
 GPU context buffer 之前仍为默认 cacheable，ring/SQE 发布只有 `DSB`；现改为
 `makeWriteCombined()`，与 Normal non-cacheable 的 SMMU 映射一致，并补充
 `CP_SQE_STAT` PC/header 诊断。
+
+## 2026-12-25 GPU context write-combined 实验阻塞启动
+
+镜像 `d2dc917a5eada83df43c61df44c382b75cb4b29f32ebd72c038f7ade9fe21ab4`
+（source `f3ec3555bb04a6b53e3c4fdbbf6b24b39abcadfb5de402fe8df53f3d1a3f817d`）
+在 capture `out/captures/20261225-060421-d2dc917a5e/` 中临时启动后，`msgbuf`
+停在 28.28 秒的 launchd shared region，没有 `UKE GPU LLCC`，`X0..X7` 全空，
+460 秒后由空闲看门狗返回 bootloader。同镜像复跑
+`out/captures/20261225-061341-d2dc917a5e/` 结果相同。
+
+因此撤回全部 GPU context buffer 的 `makeWriteCombined()`，恢复
+`declareSynchronized()`；保留 `CP_SQE_STAT` 超时诊断，下一轮只针对 CP 读取的
+SQE/ring/memptrs 做局部可见性处理。

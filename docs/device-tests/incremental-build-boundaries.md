@@ -669,3 +669,19 @@ GPU context 的 11 个 buffer 仍使用 `declareSynchronized()`，页属性为�
 cacheable，而 ring/SQE 发布只做 `DSB`，没有 cache clean；CP 可能读到陈旧的
 零数据。现改为 `makeWriteCombined()`，使页属性与 SMMU 的 Normal non-cacheable
 映射一致，并在超时日志中追加 `CP_SQE_STAT` 的 PC/header。
+
+## 2026-12-25 GPU context write-combined 实验阻塞启动
+
+**真机结果**（capture `out/captures/20261225-060421-d2dc917a5e/`）：
+
+- 镜像 `d2dc917a5eada83df43c61df44c382b75cb4b29f32ebd72c038f7ade9fe21ab4`，
+  source `f3ec3555bb04a6b53e3c4fdbbf6b24b39abcadfb5de402fe8df53f3d1a3f817d`。
+- `msgbuf` 最后停在 28.28 秒的 launchd shared region，未出现 `UKE GPU LLCC`；
+  持久槽的 `X0..X7` 全空，`[maint] alloc 0/0`，设备在 460 秒由空闲看门狗
+  返回 bootloader。
+- 用同一镜像复跑（capture `out/captures/20261225-061341-d2dc917a5e/`）得到
+  相同结果，故不是单次启动抖动。
+
+已把 11 个 GPU context buffer 恢复为 `declareSynchronized()`，保留
+`CP_SQE_STAT` 超时诊断。后续只处理 CP 实际读取的 SQE/ring/memptrs 页，或验证
+局部 CPU 映射策略，不再对全部 context buffer 改页属性。
