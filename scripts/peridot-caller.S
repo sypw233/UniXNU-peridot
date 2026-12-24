@@ -36,7 +36,7 @@ _start:
   ldr w0, [sp]                /* unmapped import, saved LR */
   b tag_unmapped
 panic_entry:
-  ldr w0, [x29, #8]           /* caller LR saved in the panicking frame */
+  ldr w0, [sp]                /* first _panic vararg (assert pointer) */
   b tag_panic
 fault_entry:
   b tag_fault

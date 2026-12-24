@@ -1656,7 +1656,7 @@ _start:
             # Also capture native panic callers. Keep PACIBSP at entry for BTI.
             # Both paths are fatal and park until CPU1 resets the device.
             panic = kernel_names['_panic']
-            if (draw[8:12] != struct.pack('<I', 0xb9400ba0) or
+            if (draw[8:12] != struct.pack('<I', 0xb94003e0) or
                     word(panic) != 0xd503237f or word(panic + 4) != 0xd10083ff):
                 raise SystemExit('Unexpected panic prologue or caller grid entry')
             struct.pack_into('<I', data, file_offset(panic + 4), branch(panic + 4, grid + 8))
