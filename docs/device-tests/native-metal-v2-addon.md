@@ -384,3 +384,16 @@ GPU context buffer 之前仍为默认 cacheable，ring/SQE 发布只有 `DSB`；
 因此撤回全部 GPU context buffer 的 `makeWriteCombined()`，恢复
 `declareSynchronized()`；保留 `CP_SQE_STAT` 超时诊断，下一轮只针对 CP 读取的
 SQE/ring/memptrs 做局部可见性处理。
+
+## 2026-12-25 恢复启动并读取 CP SQE 状态
+
+镜像 `4cc2d4f1c70622ed9f41b50e3853c8c9082c2e3b6f9e7bf1173bfd448b34e931`
+（source `2652f6e29413aed267a491ee342fef86eab43af501c683392b1e7e1d451035ef`）
+在 capture `out/captures/20261225-062848-4cc2d4f1c7/` 中运行 220 秒，持久日志
+归属通过。`backboardd` 与 `SpringBoard` 实际启动并留有进程栈，但 CP 仍为
+`R800005 I200 CI=80`，无 Metal 服务。
+
+超时新增 `PC=0 HDR=0`；此前两次读取都没有改写 `CP_SQE_STAT_ADDR`，所以
+`HDR` 不是有效 header。下一轮改为 `ADDR=0` 读 PC、`ADDR=1` 读 header，并对
+CPU 写入的 SQE/ring/memptrs/power-up 物理页做局部 clean/invalidate，CPU 读
+fence 前做 invalidate，不改页属性。

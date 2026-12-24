@@ -423,10 +423,29 @@ int preemptWrite(void *, uint32_t reg, uint32_t value) {
 extern "C" {volatile uint32_t native_gpu_preempt[8];}
 extern "C" void native_adreno_gpu_interrupt(uint32_t status) __attribute__((weak));
 extern "C" bool native_adreno_preempt_irq() __attribute__((weak));   // NativeAdrenoPublish.cpp
-// The ring, memptrs and lists are Normal non-cacheable on both sides (GPU PTE MAIR 0, CPU write-combine): no cache
-// maintenance, only ordering.
-int ringPublish(void *, const volatile uint32_t *, size_t) {__asm__ volatile("dsb sy" ::: "memory"); return 0;}
-int ringAcquire(void *, volatile uint32_t *, size_t) {__asm__ volatile("dsb sy" ::: "memory"); return 0;}
+// The ring, memptrs and lists are Normal non-cacheable on the GPU side, but the kernel pages are still cacheable.
+// Clean the physical pages after CPU writes and invalidate before CPU reads so the CP and CPU cannot observe stale
+// cache lines through their write-combined views.
+static IOReturn gpuBufferMaintain(unsigned index, NativeAdrenoCacheOperation operation);
+extern volatile uint8_t *gGpuCpu[GpuBufferCount];
+static int gpuPointerIndex(const volatile void *pointer) {
+    const volatile uint8_t *bytes = reinterpret_cast<const volatile uint8_t *>(pointer);
+    static const unsigned indexes[] = {1, 2, 9, 10};
+    for (unsigned index : indexes)
+        if (gGpuCpu[index] && bytes == gGpuCpu[index]) return int(index);
+    return -1;
+}
+int ringPublish(void *, const volatile uint32_t *pointer, size_t) {
+    __asm__ volatile("dsb sy" ::: "memory");
+    const int index = gpuPointerIndex(pointer);
+    return index < 0 || gpuBufferMaintain(unsigned(index), NativeAdrenoClean) == kIOReturnSuccess ? 0 : 1;
+}
+int ringAcquire(void *, volatile uint32_t *pointer, size_t) {
+    const int index = gpuPointerIndex(pointer);
+    if (index >= 0 && gpuBufferMaintain(unsigned(index), NativeAdrenoInvalidate) != kIOReturnSuccess) return 1;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
 uint64_t ringNow(void *) {uint64_t us = 0; coldNow(nullptr, &us); return us;}
 // The fence waits' pause. Once the GPU line is attached (irqAndTimer) a waiter that may block sleeps until the next GPU interrupt or
 // `sheng-gpu-pause-us=<us>` (default 1000), whichever is first; before that, or where it may not block, it spins 20 us. int-143's
@@ -452,6 +471,24 @@ int ringIdle(void *) {
 OSSharedPtr<IOMemoryMap> gGpuMaps[GpuBufferCount];
 volatile uint8_t *gGpuCpu[GpuBufferCount];
 NativeAdrenoGpuBuffer gGpuBuffers[GpuBufferCount];
+static IOReturn gpuBufferMaintain(unsigned index, NativeAdrenoCacheOperation operation) {
+    if (index >= GpuBufferCount) return kIOReturnBadArgument;
+    IOBufferMemoryDescriptor *descriptor = gGpuBuffers[index].descriptor;
+    const size_t bytes = gGpuBuffers[index].bytes;
+    if (!descriptor) return NativeAdrenoMaintainPhysicalPages(gGpuBuffers[index].physical, bytes, operation);
+    for (IOByteCount offset = 0; offset < bytes;) {
+        IOByteCount length = 0;
+        const addr64_t physical = descriptor->getPhysicalSegment(offset, &length, kIOMemoryMapperNone);
+        if (!physical || (physical & 4095) || !length) return kIOReturnNotReady;
+        if (length > bytes - offset) length = bytes - offset;
+        length &= ~IOByteCount(4095);
+        if (!length) return kIOReturnNotReady;
+        const IOReturn status = NativeAdrenoMaintainPhysicalPages(physical, length, operation);
+        if (status) return status;
+        offset += length;
+    }
+    return kIOReturnSuccess;
+}
 NativeAdrenoRing gRing;
 NativeAdrenoRing gRing1;   // the second ring of the CP's preemption (sheng-gpu-preempt=1)
 bool gTimelineWanted = false;
@@ -1863,6 +1900,8 @@ void gpuStart() {
     if (sqe < 8 || sqe - 4 > gGpuBuffers[0].bytes) {setRow(7, "C2 no sqe image"); return;}
     for (uint64_t i = 4; i < sqe; ++i) gGpuCpu[0][i - 4] = native_adreno_sqe_firmware_image[i];
     __asm__ volatile("dsb sy" ::: "memory");
+    const IOReturn sqeCache = gpuBufferMaintain(0, NativeAdrenoCleanInvalidate);
+    if (sqeCache) {snprintf(row, sizeof row, "C2 sqe cache %x", unsigned(sqeCache)); setRow(7, row); return;}
     for (uint64_t i = 4; i < sqe; ++i) if (gGpuCpu[0][i - 4] != native_adreno_sqe_firmware_image[i]) {c[1] = uint32_t(i); break;}
     if (c[1]) {snprintf(row, sizeof row, "C2 sqe readback differs at %x", c[1]); setRow(7, row); return;}
     // 3. hw_init (a6xx_gpu.c), A740 branches only. OOB GPU_SET is already held (mode 8).
@@ -1877,6 +1916,9 @@ void gpuStart() {
     const IOReturn attached = gRing.attach(&rio, &cache, const_cast<uint8_t *>(gGpuCpu[1]), gGpuBuffers[1].bytes,
         gGpuBuffers[1].iova, const_cast<uint8_t *>(gGpuCpu[2]), gGpuBuffers[2].bytes, gGpuBuffers[2].iova);
     if (attached) {snprintf(row, sizeof row, "C4 ring attach %x", unsigned(attached)); setRow(7, row); return;}
+    const IOReturn ringCache = gpuBufferMaintain(1, NativeAdrenoClean);
+    const IOReturn memptrCache = gpuBufferMaintain(2, NativeAdrenoClean);
+    if (ringCache || memptrCache) {snprintf(row, sizeof row, "C4 ring cache %x/%x", unsigned(ringCache), unsigned(memptrCache)); setRow(7, row); return;}
     // The CP counter stamps around each job's buffers and the jobs' timeline are diagnostics (sheng-diag=1 or 2; the board's ring is this one,
     // not the service's); sheng-gpu-timeline=0 or 1 overrides the stamps.
     {unsigned timeline = 0, diag = 0; PE_parse_boot_argn("sheng-diag", &diag, sizeof diag); native_adreno_diag = diag == 1 || diag == 2 || diag == 4;
@@ -1904,6 +1946,8 @@ void gpuStart() {
         gGpuBuffers[3].bytes, &written);
     if (list) {snprintf(row, sizeof row, "C5 pwrup list %x", unsigned(list)); setRow(7, row); return;}
     __asm__ volatile("dsb sy" ::: "memory");
+    const IOReturn pwrupCache = gpuBufferMaintain(3, NativeAdrenoClean);
+    if (pwrupCache) {snprintf(row, sizeof row, "C5 pwrup cache %x", unsigned(pwrupCache)); setRow(7, row); return;}
     const NativeAdrenoCpInitConfig config{gGpuBuffers[0].iova, gGpuBuffers[3].iova, 1};   // base written above, before SQE_CNTL
     uint32_t fence = 0;
     c[2] = uint32_t(gCpInit.run(&rio, &gRing, &config, &fence));
@@ -1917,7 +1961,9 @@ void gpuStart() {
         const uint32_t rb = gpuRd(A740_CP_RB_BASE), rc = gpuRd(A740_CP_RB_CNTL);
         const uint32_t sb = gpuRd(A740_CP_SQE_INSTR_BASE), sc = gpuRd(A740_CP_SQE_CNTL);
         gpuWr(A740_CP_SQE_STAT_ADDR, 0);
-        const uint32_t pc = gpuRd(A740_CP_SQE_STAT_DATA), hdr = gpuRd(A740_CP_SQE_STAT_DATA);
+        const uint32_t pc = gpuRd(A740_CP_SQE_STAT_DATA);
+        gpuWr(A740_CP_SQE_STAT_ADDR, 1);
+        const uint32_t hdr = gpuRd(A740_CP_SQE_STAT_DATA);
         IOLog("UKE GPU CP wait status=%u seen=%u R=%x I=%x F=%x CI=%x CP=%x S1=%x RB=%x RC=%x SB=%x SC=%x PC=%x HDR=%x\n",
               c[3], c[4], gpuRd(A740_RBBM_STATUS), gpuRd(A740_RBBM_INT_0_STATUS), gpuRd(A740_CP_HW_FAULT),
               ci, cp, s1, rb, rc, sb, sc, pc, hdr);

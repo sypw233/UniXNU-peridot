@@ -685,3 +685,19 @@ cacheable，而 ring/SQE 发布只做 `DSB`，没有 cache clean；CP 可能读�
 已把 11 个 GPU context buffer 恢复为 `declareSynchronized()`，保留
 `CP_SQE_STAT` 超时诊断。后续只处理 CP 实际读取的 SQE/ring/memptrs 页，或验证
 局部 CPU 映射策略，不再对全部 context buffer 改页属性。
+
+## 2026-12-25 恢复启动并读取 CP SQE 状态
+
+**真机结果**（capture `out/captures/20261225-062848-4cc2d4f1c7/`）：
+
+- 镜像 `4cc2d4f1c70622ed9f41b50e3853c8c9082c2e3b6f9e7bf1173bfd448b34e931`，
+  source `2652f6e29413aed267a491ee342fef86eab43af501c683392b1e7e1d451035ef`。
+- 系统持续运行 220 秒，`backboardd` 与 `SpringBoard` 均有进程栈；GPU context
+  完成，CP 仍报 `R800005 I200 CI=80`，未发布 Metal 服务。
+- 超时新增读回为 `PC=0 HDR=0`。其中 `HDR` 仍读取了 `CP_SQE_STAT_ADDR=0`，
+  不能作为 header；下一轮将地址切到 1 后再读。
+
+GPU context 页已恢复默认 cacheable，但 CPU 映射使用 write-combined 视图；
+CPU 写入的 SQE/ring 可能仍被默认 cacheable 的物理页缓存别名遮住。现只在
+CPU 写完 SQE、ring、memptrs 和 power-up 列表后按 descriptor 的物理段执行
+clean/invalidate，CPU 读 fence 前执行 invalidate；不改变页属性。
