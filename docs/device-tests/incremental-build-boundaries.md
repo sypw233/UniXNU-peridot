@@ -399,3 +399,37 @@ prelink**；`unixnu kernel` 的设备仓库参数要是 `-D /mnt/f/other_project
 3. 若 `A files=-1`，先查 payload/addon 是否真正写入；若 `A files>0` 但插件未加载，
    查 bundle 名、`NSPrincipalClass=NativeAdrenoMetalV2Device`、CDHash 与 AMFI；
    若插件加载但仍无 UI，再回到 WindowServer/显示扫描链。
+
+## 2026-12-25 GPU 探针调用点修复：已实际运行，停在 GMU context Allocate
+
+**结论**：`sheng_gpu_power_probe()` 之前没有任何调用点，GPU 探针虽然被打包进内核，
+但从未执行。现在 `native_legacy_display_late_probe()` 通过
+`__attribute__((weak_import))` 调用它，构建门禁把 `_sheng_gpu_power_probe` 列入
+`REQUIRED_STRONG_BOARD_SYMBOLS`。静态检查确认 `LegacyDisplayProbe.o` 保留未定义
+符号 `_sheng_gpu_power_probe`，reference kernel 中出现实际
+`bl ... <_sheng_gpu_power_probe>` 调用。
+
+**真机结果**（capture `out/captures/20261225-010704-2bc84085d9/`，临时
+`fastboot boot`，未写入任何分区）：
+
+- 镜像 `out/artifacts/driver-fileset/unmappedPanic-3s-timer-wd420-600-8-trust-ufs-root-data-gpu-metal-wd420/peridot-xnu-entry-ram-only.img`，
+  102,928,384 字节，SHA-256
+  `2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb`；
+  kernel `source_sha256` 为
+  `1cbef52c0ef407429234a80d3daa5fc76860b81c73fb03e2045320bab187d23d`。
+- fresh `OKAYperidot` 探针通过后临时启动；持久 BootLog 归属通过，主证据位于
+  `persistent/untagged-1b7cdafd/msgbuf.txt` 与 `slots.txt`。
+- GPU addon 成功挂载：`A files=6 wr=6 same=0 fail=0 err=0 mount=5/0`。
+- GPU 探针确实运行：`X4 GPU m9 gcc=ok cc=ok sm=ok gp=skip io=0 pw11`，但随后停在
+  `X5 GMUCTX step 1 running`，未到达 GMU 前置、冷启动、`publishMetal()` 或
+  `IOAcceleratorES` 发布。
+- `[display state]` 仍全零，`prepare calls=0`；`backboardd` 仍四次因
+  `EXC_ARM_DA_ALIGN` 退出（169.188s pid 65、212.881s pid 148、268.995s pid 172、
+  303.074s pid 201），最终仍在 vImage 对齐异常路径。
+
+**下一步**：`GMUCTX step 1` 对应 `NativeAdrenoGmuContext::Allocate`。该步骤调用
+`NativeAdrenoGmuAllocator::allocate()`，把 `0xffc000` 字节的 GMU icache 以
+`kIOMemoryPhysicallyContiguous` 方式申请；在碎片化的设备内存上，这个物理连续
+申请会在到达 SMMU 映射前阻塞。GMU 已有自己的 SMMU context，payload 不需要物理
+连续。下一步改为分散物理页，并把每个 descriptor 映射成 write-combined 的内核
+CPU 视图，然后继续验证 GMU context、SMMU、冷启动和 Metal 发布链。

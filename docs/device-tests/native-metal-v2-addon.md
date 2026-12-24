@@ -130,6 +130,32 @@ python3 pack/build-peridot-entry.py \
 3. 若插件加载后仍无 SpringBoard UI，再转回 WindowServer/显示扫描链；不要仅凭
    `M s5` 或 addon 挂载成功声称桌面可用。
 
-当前状态：镜像 `14312b3bc1190a7dc6756b2dc92ec0e85782c01fb74f54fda96ef93646a1e628`
-（102,928,384 字节）已通过 host 打包与 archive-only 校验，尚未进行真机
-`fastboot boot`。
+## 2026-12-25 临时启动结果
+
+本轮 boot 的镜像为
+`out/artifacts/driver-fileset/unmappedPanic-3s-timer-wd420-600-8-trust-ufs-root-data-gpu-metal-wd420/peridot-xnu-entry-ram-only.img`，
+102,928,384 字节，SHA-256
+`2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb`；kernel
+`source_sha256` 为
+`1cbef52c0ef407429234a80d3daa5fc76860b81c73fb03e2045320bab187d23d`。采集目录为
+`out/captures/20261225-010704-2bc84085d9/`，通过 fresh `OKAYperidot` 探针和临时
+`fastboot boot` 进入，未写入任何分区。
+
+- 持久 BootLog 归属通过；`A files=6 wr=6 same=0 fail=0 err=0 mount=5/0` 证明
+  NativeMetal V2 addon 已挂载 6 个文件。
+- GPU 探针已实际运行：`X4 GPU m9 gcc=ok cc=ok sm=ok gp=skip io=0 pw11`。这确认
+  `native_legacy_display_late_probe()` 的弱调用和
+  `_sheng_gpu_power_probe` 构建门禁生效。
+- 探针随后停在 `X5 GMUCTX step 1 running`。该 step 对应
+  `NativeAdrenoGmuContext::Allocate`：`NativeAdrenoGmuAllocator::allocate()` 以
+  物理连续方式申请 `0xffc000` 字节 icache，在碎片化内存上阻塞，尚未进入
+  `gmuPrerequisites()`、`ShengGmuColdStart()`、`publishMetal()` 或
+  `IOAcceleratorES` 发布。
+- `[display state]` 仍全零，`prepare calls=0`；`backboardd` 四次因
+  `EXC_ARM_DA_ALIGN` 退出（169.188s pid 65、212.881s pid 148、268.995s pid 172、
+  303.074s pid 201），屏幕仍是 UniXNU 背景和 caller grid，没有 SpringBoard UI。
+
+下一步是去掉 GMU payload 的物理连续性要求，改为分散页并由 GMU SMMU 映射，同时
+把 descriptor 映射成 write-combined 的内核 CPU 视图。只有 `IOAcceleratorES`
+发布、`CAMetalContextCreate` 不再失败、`prepare calls` 增长或出现 SpringBoard
+UI，才视为显示栈推进。

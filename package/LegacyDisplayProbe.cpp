@@ -483,8 +483,10 @@ void native_legacy_display_probe(void) {
 }
 void native_legacy_display_late_probe(void);
 extern void native_touch_probe(void) __attribute__((weak_import));
+extern "C" void sheng_gpu_power_probe(void) __attribute__((weak_import));
 void native_legacy_display_late_probe(void) {
     if(native_touch_probe)native_touch_probe();
+    if(sheng_gpu_power_probe)sheng_gpu_power_probe();
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
     OSDictionary *matching=IOService::nameMatching("IOCoreSurfaceRoot");

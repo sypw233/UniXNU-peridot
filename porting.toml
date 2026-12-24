@@ -288,6 +288,7 @@ findings = [
   "The device GopFramebuffer snapshot comes from Allenwdk/GopFramebuffer main 2848d67262707487eabdfc2eca4a84da49348bd2 and overrides the base catalog submodule during tree assembly.",
   "Camera frames and progress grids are diagnostic outputs. A decoded frame or completed decoder process does not independently prove a kernel fault or a successful iOS boot.",
   "2026-12-24 capture 20261224-230510-0f000189c2-sync0-300: backboardd exited twice (197.656s pid 65 and 238.667s pid 151) after request_power_change; live pid 171 stack is CAWindowServer _detectDisplays -> AppleDisplay::new_server -> AccelServer::renderer -> CAMetalContextCreate -> CAMetalContextCreate_block_invoke. Display state stayed all zero and prepare calls=0, so the active blocker is Metal frontend loading rather than further blind IOMFB registration changes.",
+  "2026-12-25 capture 20261225-010704-2bc84085d9 (source_sha256 1cbef52c0ef407429234a80d3daa5fc76860b81c73fb03e2045320bab187d23d, image 2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb): native_legacy_display_late_probe now weak-calls sheng_gpu_power_probe and the build gate requires _sheng_gpu_power_probe. The GPU probe ran and the addon mounted 6 files (A files=6 wr=6 same=0 fail=0 err=0 mount=5/0), but the probe stopped at GMUCTX step 1 running; [display state] stayed zero, prepare calls=0, and backboardd still exited four times with EXC_ARM_DA_ALIGN (169.188s pid 65, 212.881s pid 148, 268.995s pid 172, 303.074s pid 201). No SpringBoard UI or Metal publication was observed.",
 ]
 completion = [
   "A known frame appears with correct geometry and colors, userland presentation reaches the panel and backlight control is verified on hardware.",
@@ -378,7 +379,7 @@ findings = [
   "AdrenoMetal is still selected by this development board for legacy GPU experiments. It is a deprecated catalog path and does not establish a working Metal desktop.",
   "GPU power, GMU, SMMU and memory-pool code is implemented as experimental bring-up source. No GPU submission, render or desktop result is claimed for this snapshot.",
   "2026-12-24 NativeMetal V2 addon built from Allenwdk/NativeMetal feat/a735-bringup d3eaca6c8faf0c87b8176e7aae148ea77a66ee7d and Mesa pin 85fda3b36405bcaea8bffc64aa4f2651dc90770d (tree b72ff1eb2138026ed6aba524770899faabf7d7c8), targeting arm64e-apple-ios27.0. Plugin CDHash 41d29180e23829e05e9e51d7cff8ff174278cb6a, AIR worker CDHash a4a243706d7deff80bad4db2fbdb047143c20000. The NGPUADD2 addon has 6 entries, 2,643,032 bytes and SHA-256 6069692a27a340b5b80e765e7e4a6367793497934b2956076b7130c9b2f1ba4d; owner trust preserves both D17AP modules and appends one owner module (SHA-256 05ab3870b8f2f2d5270cddc3294f08a284608038ea36dc3e205abc1436390889).",
-  "board.toml now requests sheng-gpu-metal=2, sheng-gpu-addon=1 and log-gpu=1. Local image 14312b3bc1190a7dc6756b2dc92ec0e85782c01fb74f54fda96ef93646a1e628 includes the addon and passes archive-only metadata validation, but no device boot of this image has been performed; Metal context creation and desktop rendering remain unverified.",
+  "board.toml requests sheng-gpu-metal=2, sheng-gpu-addon=1 and log-gpu=1. Capture 20261225-010704-2bc84085d9 booted image 2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb with a fresh OKAYperidot probe and a temporary fastboot boot. The GPU probe executed (X4 GPU m9 gcc=ok cc=ok sm=ok gp=skip io=0 pw11), the addon mounted 6 files (A files=6 wr=6 same=0 fail=0 err=0 mount=5/0), and persistent BootLog attribution passed. The probe then stopped in NativeAdrenoGmuContext::Allocate at GMUCTX step 1 running: NativeAdrenoGmuAllocator::allocate requests the 0xffc000-byte icache as physically contiguous memory, which can stall on fragmented device memory before the GMU SMMU can map scattered pages. No Metal publication, IOAcceleratorES, CAMetalContextCreate success, prepare calls, or desktop UI was observed.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -387,7 +388,7 @@ limits = [
   "The peridot component revisions are carried as device snapshots. GPU and Metal desktop behavior is unverified.",
 ]
 next_action = [
-  "Reproduce the board GPU archives from a clean tree with the device snapshots and collect attributable device evidence before raising the status.",
+  "Remove the GMU payload physical-contiguity requirement, map each descriptor into a write-combined kernel view, and boot-test the GMU context/SMMU/cold-start sequence through IOAcceleratorES publication.",
 ]
 
 [[area.evidence]]

@@ -74,6 +74,7 @@ REQUIRED_STRONG_BOARD_SYMBOLS = {
     '_native_legacy_state_words',
     '_native_legacy_swap_timeline',
     '_native_touch_probe',
+    '_sheng_gpu_power_probe',
 }
 
 REQUIRED_BOARD_SYMBOLS = REQUIRED_STRONG_BOARD_SYMBOLS | {
