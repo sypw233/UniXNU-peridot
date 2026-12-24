@@ -1,0 +1,135 @@
+# peridot NativeMetal V2 GPU addon 构建与验证
+
+本文记录 peridot（SM8635 / Adreno 735 `0x43030b00`）进入 Metal/WindowServer
+阶段的 GPU addon 构建路径。只允许 `fastboot boot` 临时验证，禁止 `fastboot flash`；
+不改 `super`、`userdata`、`vbmeta`，不持久化测试镜像。
+
+## 固定输入
+
+| 项目 | 值 |
+| --- | --- |
+| NativeMetal | `Allenwdk/NativeMetal` `feat/a735-bringup` `d3eaca6c8faf0c87b8176e7aae148ea77a66ee7d` |
+| Mesa | commit `85fda3b36405bcaea8bffc64aa4f2651dc90770d`，tree `b72ff1eb2138026ed6aba524770899faabf7d7c8` |
+| 目标 | `arm64e-apple-ios27.0`，chip `0x43030b00` |
+| Rust | `1.98.0` + `rust-src` |
+| SDK | Kxbuild `iPhoneOS27.2.sdk`（header 与 link 可共用；链接需补 `IOGPU.framework` 最小 `.tbd`） |
+| 签名 | Procursus `ldid` Linux x86_64，4 KiB adhoc，`CodeDirectory v=20400` |
+| 输出 bundle | `NativeAdrenoMetalV2.bundle`，principal class `NativeAdrenoMetalV2Device` |
+| 输出 worker | `NativeAdrenoShaderCacheWorker` |
+
+当前构建产物：
+
+- 插件 CDHash：`41d29180e23829e05e9e51d7cff8ff174278cb6a`
+- worker CDHash：`a4a243706d7deff80bad4db2fbdb047143c20000`
+- `gpuaddon.bin`：6 个条目，2,643,032 字节，SHA-256
+  `6069692a27a340b5b80e765e7e4a6367793497934b2956076b7130c9b2f1ba4d`
+- `owner-trust.bundle`：3 个模块（两份 D17AP 官方模块字节不变 + 1 个 owner
+  模块），SHA-256 `05ab3870b8f2f2d5270cdcc3294f08a284608038ea36dc3e205abc1436390889`
+
+## Linux 构建 NativeMetal
+
+在 WSL 中准备固定 Mesa 与 NativeMetal 源码：
+
+```bash
+git clone --depth 1 --branch feat/a735-bringup \
+  https://github.com/Allenwdk/NativeMetal.git ~/refs/native-metal-a735
+
+mkdir -p ~/refs/mesa-work && cd ~/refs/mesa-work
+git init -q
+git remote add origin https://gitlab.freedesktop.org/mesa/mesa.git
+git fetch --depth 1 origin 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+git checkout -q FETCH_HEAD
+```
+
+使用 Uke `uke-clean-20261202` 分支的 `scripts/build-native-metal-ios27.py`。脚本
+默认从核心树 `.cache/mesa-venv` 调用 Meson/Ninja；在 WSL 准备 venv 安装
+`meson ninja mako pyyaml packaging`，并安装 `bison flex glslang`（conda-forge
+可用）。运行示例：
+
+```bash
+cd ~/refs/unixnu-uke-clean
+env PATH=/home/sypw/kxbuild/bin:/home/sypw/.cargo/bin:/home/sypw/.cache/peridot27/mesa-venv/bin:/home/sypw/miniconda3/bin:/home/sypw/kxbuild/Developer/Toolchains/6.4.2/usr/bin:/home/sypw/swift/usr/bin:/usr/bin:/bin \
+  python3 scripts/build-native-metal-ios27.py \
+  --header-sdk /home/sypw/kxbuild/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk \
+  --link-sdk /home/sypw/kxbuild/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk \
+  --source /home/sypw/refs/native-metal-a735 \
+  --mesa-git /home/sypw/refs/mesa-work --jobs 8
+```
+
+链接期注意事项：
+
+1. Kxbuild SDK 的 `PrivateFrameworks` 缺少 `IOGPU.framework` 的 stub。可放入一个
+   仅导出 `_OBJC_CLASS_$_IOGPUMetalDevice` 与
+   `_OBJC_METACLASS_$_IOGPUMetalDevice` 的 `IOGPU.tbd`；运行时仍解析系统卷上的
+   `IOGPU.framework`。
+2. Kxbuild `codesign` 需要有效许可证；无许可证时使用 Procursus `ldid` Linux
+   二进制。脚本原本调用 `codesign` 的两处可由 `ldid -Cadhoc -Hsha256 -M -S`
+   替代，随后用 `ldid -h` 检查 `CDHash`、`v=20400` 与 `flags=0x2(adhoc)`。
+3. bundle 签名先递归签目录生成 `_CodeSignature/CodeResources`，再直接重签主
+   可执行文件补上 `CS_ADHOC`；`CodeResources` 不包含主可执行文件。
+
+## 打包 addon 与 owner trust
+
+仓库脚本负责校验、打包和生成 owner trust：
+
+```bash
+python3 scripts/pack-native-metal-addon.py \
+  --bundle ~/refs/unixnu-uke-clean/build/native-metal-ios27/NativeAdrenoMetalV2.bundle \
+  --worker ~/refs/unixnu-uke-clean/build/native-metal-ios27/NativeAdrenoShaderCacheWorker \
+  --ldid ~/.local/bin/ldid \
+  --output-dir out/native-metal-build \
+  --ipsw-dir out/ipsw/24A446 \
+  --status out/artifacts/driver-fileset/status.json
+```
+
+脚本会：
+
+- 读取 bundle 的 `Info.plist`，要求 `CFBundleExecutable=NativeAdrenoMetalV2`、
+  `NSPrincipalClass=NativeAdrenoMetalV2Device`；
+- 打包 `addons/NativeAdrenoMetalV2.bundle/*`、
+  `addons/NativeAdrenoMetalV2.publish` 与可选的 AIR worker；
+- 读取并校验两份 D17AP trustcache，保留其版本 2 模块原始字节，追加一个排序、
+  去重的 owner 模块；
+- 回读 NGPUADD2，写出 `report.json`。
+
+## 构建 peridot 临时镜像
+
+`scripts/build-peridot-entry.py` 的 `--gpu-addon` 必须同时搭配
+`--owner-trust-cache`。当前 helper 的实际调用参数为：
+
+```bash
+python3 pack/build-peridot-entry.py \
+  --fileset --allow-unqualified-fileset --timer --ipsw-trust \
+  --gpu-addon "$repo/out/native-metal-build/gpuaddon.bin" \
+  --owner-trust-cache "$repo/out/native-metal-build/owner-trust.bundle" \
+  --cpu-init 3 --checkpoint unmappedPanic \
+  --progress-grid --lock-grid --ufs-root \
+  --sheng-log --sheng-diag --sheng-autoreset 300 \
+  --watchdog-idle 420 --watchdog-max 600 --watchdog-grace 8 \
+  --data-ramdisk "$cache/helpers/aligned-pack/old-EFI__UniXNU__Payloads__scratch-data.img" \
+  --artifact-label metal-wd420
+```
+
+`build-peridot-entry.py` 在带 GPU addon 时把 payload 从 92 MiB 增至 96 MiB，并
+记录 `gpu_addon_sha256`、`gpu_addon_entries`、`owner_trust_cache_sha256`、
+`owner_trust_modules`。镜像构建后用
+`peridot-timed-test.py --archive-only` 校验 metadata 和 image SHA。
+
+## 设备验证与判读
+
+1. 只通过 `scripts/peridot_fastboot.py` 认领的 live-session 探针执行临时
+   `fastboot boot`；不要用 SDK fastboot 客户端回退。
+2. 启动后优先检查持久 BootLog 的归属，再看：
+   - `A files=`：应大于 0；`A files=-1` 说明 addon 未到达 `/private/var/ngpu`。
+   - `UKE GPU ADDON`、`M`/`K` 行：确认 addon 挂载和 Metal 发布阶段。
+   - `NativeAdrenoMetalV2.bundle`、`NSPrincipalClass`、CDHash 与 AMFI 日志：
+     确认插件被发现和加载。
+   - `backboardd` 栈：是否还停在 `CAWindowServer` → `AccelServer::renderer` →
+     `CAMetalContextCreate`；以及 `[display state]`、`prepare calls` 是否从全零
+     开始变化。
+3. 若插件加载后仍无 SpringBoard UI，再转回 WindowServer/显示扫描链；不要仅凭
+   `M s5` 或 addon 挂载成功声称桌面可用。
+
+当前状态：镜像 `14312b3bc1190a7dc6756b2dc92ec0e85782c01fb74f54fda96ef93646a1e628`
+（102,928,384 字节）已通过 host 打包与 archive-only 校验，尚未进行真机
+`fastboot boot`。

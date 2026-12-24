@@ -193,44 +193,62 @@ if not (
     and all(isinstance(role, str) and role for role in trace_roles)
 ):
     raise ValueError("Invalid focused process roles")
-expected_kernel_args = (
-    "-v serial=3 use_contiguous_hint=0 debug=0x14e kt_fixed_zones=120 "
-    "offline-hid-home=1 offline-hid-input=1 "
-    "offline-mobile-graphics-client=1 offline-apfs-load=1 boot-progress=2 "
-    + ("log-display=1 " if legacy_display_scale is None else "")
-    + "sheng-diag-shots=0 "
-    "sheng-gpu-power=9 sheng-gpu-owned-coherent=1 sheng-gpu-metal=2 "
-    "sheng-gpu-addon=1 "
-    "sheng-gpu-preempt=2 sheng-gpu-dcvs=1 gpu-pool=1 "
-    "fb-gpu=1 sheng-fb-bgra=1 sheng-backlight=1 "
-    "-apfs_shared_datavolume offline-key-events=1 native-source-storage=1 "
-    "native-ufs-root=1 sheng-pmgr=2 sheng-log=1 "
-    f"sheng-log-sync={int(log_sync)} "
-    + (f"sheng-autoreset={autoreset} " if autoreset else "")
-    + "sheng-diag=1 boot-ui-trace=1 "
-    f"log-sys=1 sheng-diag-export={diag_export}"
-    + (" sheng-diag-full=1" if diag_full else "")
-    + (" trace_sysctl=1" if trace_sysctl else "")
-    + (" log-display=1" if legacy_display_scale is not None else "")
-    + " boot-ui-focus=backboardd boot-ui-focus2=SpringBoard"
-    + f" boot-ui-focus3={trace_roles[3]} boot-ui-focus4={trace_roles[4]}"
-    + (
-        " offline-legacy-register=1 offline-mobile-graphics-load=1 "
-        "offline-legacy-gop=1 "
-        "offline-legacy-pm=1 offline-legacy-phase=4 "
-        f"offline-legacy-unit-scale={legacy_display_scale} "
-        "offline-legacy-validate=1 offline-legacy-transfer=1 "
-        "offline-legacy-retire=1 offline-legacy-cpu-present=1 "
-        "vsync=120 vsync-fixed=1"
-        if legacy_display_scale is not None
-        else ""
-    )
-    + " "
-    + "cpus=1"
-)
+expected_kernel_args = [
+    "-v", "serial=3", "use_contiguous_hint=0", "debug=0x14e", "kt_fixed_zones=120",
+]
+if legacy_display_scale is None:
+    expected_kernel_args += [
+        "offline-legacy-register=1", "offline-legacy-gop=1",
+        "offline-legacy-unit-scale=2", "offline-legacy-pm=1",
+        "offline-legacy-validate=1", "offline-legacy-transfer=1",
+        "offline-legacy-cpu-present=1",
+    ]
+expected_kernel_args += ["offline-hid-home=1", "offline-hid-input=1"]
+if legacy_display_scale is None:
+    expected_kernel_args.append("offline-legacy-phase=4")
+expected_kernel_args += [
+    "offline-mobile-graphics-client=1", "offline-mobile-graphics-load=1",
+    "offline-apfs-load=1", "boot-progress=2", "sheng-diag-shots=0",
+]
+if legacy_display_scale is None:
+    expected_kernel_args.append("log-display=1")
+expected_kernel_args.append("log-gpu=1")
+expected_kernel_args += [
+    "sheng-gpu-power=9", "sheng-gpu-owned-coherent=1", "sheng-gpu-metal=2",
+    "sheng-gpu-addon=1", "sheng-gpu-preempt=2", "sheng-gpu-dcvs=1",
+    "gpu-pool=1", "fb-gpu=1", "sheng-fb-bgra=1", "sheng-backlight=1",
+    "-apfs_shared_datavolume", "offline-key-events=1",
+    "native-source-storage=1", "native-ufs-root=1", "sheng-pmgr=2",
+    "sheng-log=1", f"sheng-log-sync={int(log_sync)}",
+]
+autoreset_arg = f"sheng-autoreset={autoreset} " if autoreset else ""
+expected_kernel_args += autoreset_arg.split()
+diag_tail = f"log-sys=1 sheng-diag-export={diag_export}"
+expected_kernel_args += ["sheng-diag=1", "boot-ui-trace=1", *diag_tail.split()]
+if diag_full:
+    expected_kernel_args.append("sheng-diag-full=1")
+if trace_sysctl:
+    expected_kernel_args.append("trace_sysctl=1")
+if legacy_display_scale is not None:
+    expected_kernel_args.append("log-display=1")
+expected_kernel_args += [
+    "boot-ui-focus=backboardd", "boot-ui-focus2=SpringBoard",
+    f"boot-ui-focus3={trace_roles[3]}", f"boot-ui-focus4={trace_roles[4]}",
+]
+if legacy_display_scale is not None:
+    expected_kernel_args += [
+        "offline-legacy-register=1", "offline-mobile-graphics-load=1",
+        "offline-legacy-gop=1", "offline-legacy-pm=1",
+        "offline-legacy-phase=4",
+        f"offline-legacy-unit-scale={legacy_display_scale}",
+        "offline-legacy-validate=1", "offline-legacy-transfer=1",
+        "offline-legacy-retire=1", "offline-legacy-cpu-present=1",
+        "vsync=120", "vsync-fixed=1",
+    ]
+expected_kernel_args.append("cpus=1")
 if j["ufs_probe"] != 0:
     raise ValueError("Check failed for j['ufs_probe']")
-if j["kernel_args"] != expected_kernel_args:
+if j["kernel_args"].split() != expected_kernel_args:
     raise ValueError("Unexpected kernel arguments in entry.json")
 if not (
     j["mode"] == "fileset-probe"

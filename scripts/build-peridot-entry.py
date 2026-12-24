@@ -206,6 +206,8 @@ if not status_path.is_file():
 status = json.loads(status_path.read_text())
 board = status['board']
 device_config = tomllib.loads((repo / 'board.toml').read_text())
+if device_config.get('payload', {}).get('pmgr_arg'):
+    board.setdefault('payload', {})['pmgr_arg'] = device_config['payload']['pmgr_arg']
 merge_dict(board.setdefault('adt', {}).setdefault('chosen', {}),
            device_config['adt']['chosen'])
 if status['name'] != 'peridot' or board['board']['os_profile'] != 'ios-27.0.1-24A446':
@@ -378,6 +380,8 @@ if args.pmgr_check:
     out = out.with_name(out.name + '-pmgr')
 if args.data_ramdisk:
     out = out.with_name(out.name + '-data')
+if args.gpu_addon:
+    out = out.with_name(out.name + '-gpu')
 if args.artifact_label:
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', args.artifact_label):
         parser.error('--artifact-label must use only letters, digits, dot, underscore and dash')
@@ -407,6 +411,8 @@ board['payload'] = dict(volume='PERIDOT', size_mib=32, title='peridot XNU MMU te
                         adt=board['payload']['adt'], dram_size=board['payload']['dram_size'],
                         system_volume_auth_sha256=auth_sha256,
                         system_volume_auth_source=device_config['payload'].get('system_volume_auth_source'))
+if device_config['payload'].get('pmgr_arg'):
+    board['payload']['pmgr_arg'] = device_config['payload']['pmgr_arg']
 if device_config['payload'].get('root_policies'):
     board['payload']['root_policies'] = device_config['payload']['root_policies']
 if args.panic_only:
@@ -449,6 +455,8 @@ if args.fileset:
             if args.pmgr_check:
                 board['payload']['kernel_args'].append('peridot-data-check=1')
             board['payload'].update(size_mib=88 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000))
+        if args.gpu_addon:
+            board['payload']['size_mib'] += 4
         if args.ufs_root:
             board['payload']['kernel_args'].append('sheng-pmgr=2')
             if args.sheng_log:
@@ -536,14 +544,15 @@ os.environ['SOURCE_DATE_EPOCH'] = str(payload.EPOCH)
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     config_path = tree / '.config'
-    ctx = SimpleNamespace(schema_version=2, device=repo, board=board, tree=repo, work=work,
+    ctx = SimpleNamespace(schema_version=2, device=repo, board=board, tree=tree, work=work,
                           config=parse_config(config_path.read_text()) if config_path.is_file() else {},
                           config_path=config_path, config_name='peridot_defconfig',
                           logs=work, uefi=uefi, args=SimpleNamespace(unique_chip_id='50455249444f5427',
                               data_ramdisk=str(args.data_ramdisk.resolve()) if args.data_ramdisk else None,
                               gpu_addon=str(args.gpu_addon.resolve()) if args.gpu_addon else None,
                               owner_trust_cache=str(args.owner_trust_cache.resolve()) if args.owner_trust_cache else None),
-                          profile_roots={'device': repo, 'arch': repo / 'profiles/arch/arm64e'})
+                          profile_roots={'device': repo, 'arch': repo / 'profiles/arch/arm64e',
+                                         'os': repo / 'profiles/os/ios-27.0.1-24A446'})
     original_caches = []
     if args.ipsw_trust:
         for member in ('043-69323-664.dmg.aea.trustcache', '043-70208-711.dmg.aea.trustcache'):
@@ -688,6 +697,7 @@ with tempfile.TemporaryDirectory() as tmp:
         )
     if args.gpu_addon:
         report.update(
+            gpu_addon_sha256=sha256_file(args.gpu_addon),
             gpu_addon_entries=struct.unpack_from('<I', args.gpu_addon.read_bytes(), 8)[0],
             gpu_addon_owner_trust_only=True,
         )

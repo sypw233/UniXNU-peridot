@@ -237,6 +237,7 @@ findings = [
   "The policy directory contains 544-byte signed headers, the 395-byte owner anchor and host verification metadata. OS and SystemOS verification files describe host-only image checks and explicitly record boot_root_authenticated = false and hardware_tested = false.",
   "A correct 208-byte SystemVolume root-hash payload is an input check. It does not prove sealed-system manifest transport, personalized Image4 validation, OS or SystemOS mount, or desktop startup.",
   "The board kit includes bounded diagnostic UFS log I/O and snapshot structures. These are diagnostic interfaces and do not establish that persistent Data works.",
+  "2026-12-24 attributable capture 20261224-230510-0f000189c2-sync0-300 (image 0f000189c2..., kernel e94cbd2d..., payload kernel 103171df...): sheng-log-sync=0 reached BootLog writer round=128 / uptime_s=255 and kernel time 282.467579s before watchdogd[162] exit panic. Two sync=1 captures stopped at 137-138s; the same-kernel sync=1 control has not been run, so the storage-stall causality remains qualified.",
 ]
 completion = [
   "UFS registers, link, SMMU stream and block capacity match the board, the authenticated OS and SystemOS volumes publish with the expected identities, root authentication succeeds and any claimed persistent Data survives reboot inside its assigned region.",
@@ -286,6 +287,7 @@ findings = [
   "The board uses the legacy display path for the D17AP 24A446 ABI and a fail-closed original-binding scheme rather than patching original kext instructions.",
   "The device GopFramebuffer snapshot comes from Allenwdk/GopFramebuffer main 2848d67262707487eabdfc2eca4a84da49348bd2 and overrides the base catalog submodule during tree assembly.",
   "Camera frames and progress grids are diagnostic outputs. A decoded frame or completed decoder process does not independently prove a kernel fault or a successful iOS boot.",
+  "2026-12-24 capture 20261224-230510-0f000189c2-sync0-300: backboardd exited twice (197.656s pid 65 and 238.667s pid 151) after request_power_change; live pid 171 stack is CAWindowServer _detectDisplays -> AppleDisplay::new_server -> AccelServer::renderer -> CAMetalContextCreate -> CAMetalContextCreate_block_invoke. Display state stayed all zero and prepare calls=0, so the active blocker is Metal frontend loading rather than further blind IOMFB registration changes.",
 ]
 completion = [
   "A known frame appears with correct geometry and colors, userland presentation reaches the panel and backlight control is verified on hardware.",
@@ -357,7 +359,7 @@ result = "Peridot touch board integration and probe."
 id = "gpu"
 status = "implemented"
 components = ["Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8550Platform"]
-paths = ["drivers/Adreno740/**", "drivers/AdrenoMetal/**", "package/ShengGmu.c", "package/ShengGmu.h", "package/ShengGmuCommandDb.*", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json"]
+paths = ["drivers/Adreno740/**", "drivers/AdrenoMetal/**", "package/ShengGmu.c", "package/ShengGmu.h", "package/ShengGmuCommandDb.*", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py"]
 inputs = [
   "Adreno 735 / SM8635 Cliffs GPU, GMU, ZAP and SQE firmware, GPU OPP table, SMMU streams and power votes.",
   "Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and AirNir from the official catalog. Sm8550Platform is the catalog dependency inherited through Adreno740.",
@@ -375,6 +377,8 @@ findings = [
   "The board kit targets Adreno 735 with the shared A7XX GMU path but supplies SM8635-specific SMMU, LLCC, command database and power behavior.",
   "AdrenoMetal is still selected by this development board for legacy GPU experiments. It is a deprecated catalog path and does not establish a working Metal desktop.",
   "GPU power, GMU, SMMU and memory-pool code is implemented as experimental bring-up source. No GPU submission, render or desktop result is claimed for this snapshot.",
+  "2026-12-24 NativeMetal V2 addon built from Allenwdk/NativeMetal feat/a735-bringup d3eaca6c8faf0c87b8176e7aae148ea77a66ee7d and Mesa pin 85fda3b36405bcaea8bffc64aa4f2651dc90770d (tree b72ff1eb2138026ed6aba524770899faabf7d7c8), targeting arm64e-apple-ios27.0. Plugin CDHash 41d29180e23829e05e9e51d7cff8ff174278cb6a, AIR worker CDHash a4a243706d7deff80bad4db2fbdb047143c20000. The NGPUADD2 addon has 6 entries, 2,643,032 bytes and SHA-256 6069692a27a340b5b80e765e7e4a6367793497934b2956076b7130c9b2f1ba4d; owner trust preserves both D17AP modules and appends one owner module (SHA-256 05ab3870b8f2f2d5270cddc3294f08a284608038ea36dc3e205abc1436390889).",
+  "board.toml now requests sheng-gpu-metal=2, sheng-gpu-addon=1 and log-gpu=1. Local image 14312b3bc1190a7dc6756b2dc92ec0e85782c01fb74f54fda96ef93646a1e628 includes the addon and passes archive-only metadata validation, but no device boot of this image has been performed; Metal context creation and desktop rendering remain unverified.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -629,6 +633,8 @@ findings = [
   "A completed grid decoder process only means decoding finished. It does not independently prove a kernel fault or successful iOS boot.",
   "Scripts use a caller-supplied serial or PERIDOT_SERIAL instead of a personal device serial. Recovery helpers stop after a bounded probe and do not loop commands on a stalled endpoint.",
   "Format 2 keeps board diagnostic sources under package/. The assembled tree links that device package as kits/peridot/, so the archive build sees the existing board headers and implementations without registering a custom catalog component.",
+  "2026-12-24 capture 20261224-230510-0f000189c2-sync0-300 passed persistent-log attribution: boot baseline 489552841, boot_id 486873896, header state=5, rounds=129, slots_written=128, write_errors=0, msg_bytes=95843 and diag_bytes=3454. rounds=slots_written+1 is the panic flush increment; UFS reported log_sync=1653/0/0 and zero log I/O failures.",
+  "sheng-autoreset=300 was preempted by the 282.467579s watchdogd panic; the capture returned to fastboot at 627.884s through the host watchdog/grace path and Android returned at 664.919s. build-peridot-entry.py now records gpu_addon_sha256 and gpu_addon_entries, and peridot-timed-test.py rejects a GPU addon without the exact owner trust metadata.",
 ]
 completion = [
   "Each claimed milestone has a reproducible host or device command, matching source and image revision, attributable persistent log or clearly separated fallback report, and an accessible result.",

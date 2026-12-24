@@ -215,6 +215,7 @@ kernel_args = [
   "sheng-diag=1",
   "sheng-diag-shots=0",
   "log-display=1",
+  "log-gpu=1",
   "cpus=1",
   "sheng-autoreset=300",
   "native-source-storage=1",

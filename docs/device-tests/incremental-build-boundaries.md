@@ -341,3 +341,61 @@ prelink**；`unixnu kernel` 的设备仓库参数要是 `-D /mnt/f/other_project
 - t≈120 s 是测试自身的 `sheng-autoreset=120` 定时回 Android（非内核崩溃）；
   Android 回来后 `boot_outcome=acknowledged`，`camera_frames=144 grid_frames=431`。
 - 下一步：桌面/显示栈（屏幕还停在 caller grid，未切到 SpringBoard UI）。
+
+## 2026-12-24 NativeMetal V2 GPU addon：已打包，待真机验证
+
+**结论**：`sync=0` 采集 `20261224-230510-0f000189c2-sync0-300` 已越过此前约
+137 s 的 BootLog writer 停滞：writer 到 `round=128 / uptime_s=255`，内核时间到
+`282.467579s` 时因 `watchdogd[162]` 退出触发 panic。两次 `sync=1` 采集仍在
+137–138 s 停止，但同一新内核的 `sync=1` 对照尚未完成，暂不把因果关系写成完全闭环。
+
+该轮 `backboardd` 在 `request_power_change` 后两次异常退出；存活 `backboardd`
+主线程停在 `CAWindowServer _detectDisplays` → `AppleDisplay::new_server` →
+`AccelServer::renderer` → `CAMetalContextCreate` → `CAMetalContextCreate_block_invoke`。
+`[display state]` 仍全零、`prepare calls=0`，屏幕全程停在 caller grid。当前主阻塞点
+已从 IOMFB 注册转向 Metal 前端加载。
+
+**NativeMetal 构建与打包**（Linux WSL，使用本机 Kxbuild iPhoneOS 27.2 SDK）：
+
+- 源码：`Allenwdk/NativeMetal` `feat/a735-bringup`，commit
+  `d3eaca6c8faf0c87b8176e7aae148ea77a66ee7d`；Mesa pin
+  `85fda3b36405bcaea8bffc64aa4f2651dc90770d` / tree
+  `b72ff1eb2138026ed6aba524770899faabf7d7c8`。
+- 构建入口：`scripts/build-native-metal-ios27.py`（Uke `uke-clean-20261202`
+  分支副本），Rust `1.98.0` + `rust-src`，`arm64e-apple-ios27.0`，输出
+  `NativeAdrenoMetalV2.bundle` 与 `NativeAdrenoShaderCacheWorker`。
+- Kxbuild SDK 缺少私有 `IOGPU.framework` 的链接期 stub；补最小
+  `IOGPU.tbd`（仅 `IOGPUMetalDevice` 类符号）后链接通过。Kxbuild `codesign`
+  许可证过期，改用 Procursus `ldid` Linux 版做 4 KiB adhoc 签名；bundle 先
+  递归签名生成 `CodeResources`，再单独重签主可执行文件以保留 `CS_ADHOC`。
+- 签名结果：插件 CDHash `41d29180e23829e05e9e51d7cff8ff174278cb6a`，worker
+  CDHash `a4a243706d7deff80bad4db2fbdb047143c20000`。
+- 打包脚本：`scripts/pack-native-metal-addon.py`。生成
+  `gpuaddon.bin`（6 个条目，2,643,032 字节，SHA-256
+  `6069692a27a340b5b80e765e7e4a6367793497934b2956076b7130c9b2f1ba4d`）与
+  `owner-trust.bundle`（保留两份 D17AP 官方模块字节不变，再追加 owner 模块；
+  SHA-256 `05ab3870b8f2f2d5270cddc3294f08a284608038ea36dc3e205abc1436390889`）。
+- `board.toml` 增加 `log-gpu=1`，使 `GpuPowerProbe` 输出 addon 文件数、挂载阶段
+  和 Metal 发布标记。`build-peridot-entry.py` 在带 `--gpu-addon` 时把 payload
+  从 92 MiB 增到 96 MiB，并记录 `gpu_addon_sha256`、`gpu_addon_entries`、
+  `owner_trust_cache_sha256` 和 `owner_trust_modules=3`。
+
+**本地镜像**：
+
+- `out/artifacts/driver-fileset/unmappedPanic-3s-timer-wd420-600-8-trust-ufs-root-data-gpu-metal-wd420/peridot-xnu-entry-ram-only.img`
+- SHA-256 `14312b3bc1190a7dc6756b2dc92ec0e85782c01fb74f54fda96ef93646a1e628`，
+  102,928,384 字节；payload SHA-256
+  `39a6042a23f9d1fe98e2d01d5d897581828498976dd82e4ae9cf9aa3a1658d11`。
+- `peridot-timed-test.py --archive-only` 已通过 metadata、image SHA、owner trust
+  和 kernel argument 校验；本轮没有连接设备，未执行 `fastboot boot`。
+
+**设备回来后的验证顺序**：
+
+1. 先确认 Android 或 bootloader fastboot 枚举，再用 `scripts/peridot-timed-test.py`
+   的严格 live-session 探针临时启动该镜像；禁止 `fastboot flash`。
+2. 在 BootLog 搜索 `A files=`（应大于 0）、`UKE GPU ADDON`、`M`/`K` 发布行、
+   `NativeAdrenoMetalV2.bundle` 访问和 backboardd 是否还进入
+   `CAMetalContextCreate` 崩溃循环。
+3. 若 `A files=-1`，先查 payload/addon 是否真正写入；若 `A files>0` 但插件未加载，
+   查 bundle 名、`NSPrincipalClass=NativeAdrenoMetalV2Device`、CDHash 与 AMFI；
+   若插件加载但仍无 UI，再回到 WindowServer/显示扫描链。
