@@ -455,3 +455,11 @@ scratch 值均成功。此后无日志并最终返回 bootloader，阻塞转入
 在 capture `out/captures/20261225-081613-53fe8083ee/` 中记录
 `I2 attach=0 readback=a003 router=0`，但没有 `I3`。SPI 已启用，阻塞发生在
 20 ms 等待或首个 NOP fence；现于 attach 前清除 pending 中断并增加等待后日志。
+
+## 2026-12-25 清除 pending 后使能 IRQ 仍阻塞
+
+镜像 `0cbedcee24cdf874290a90c8b0d0839400509ebfe02eb8818ca66519f1e00ac1`
+（source `932d531cf14c889586b0970d07ed4e13f46dbac8245c23252b876a7c72ea7705`）
+在 capture `out/captures/20261225-083042-0cbedcee24/` 中记录
+`preclear=100000 now=0`、`attach=0 readback=a003`，仍无 `I2a`。现默认关闭
+GPU SPI attach（`sheng-gpu-irq=1` 可启用），依靠现有定时轮询继续推进 Metal。

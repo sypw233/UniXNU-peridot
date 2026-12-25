@@ -790,3 +790,18 @@ IRQ attach 和 NOP fence 阶段，优先推进所需的中断与 Metal 路径。
 
 现于 attach 前读取并清除 `RBBM_INT_0_STATUS` 的 pending 位，并在 20 ms 后记录
 中断计数与状态；下一轮可区分中断风暴和 NOP fence 阻塞。
+
+## 2026-12-25 清除 pending 后使能 IRQ 仍阻塞
+
+**真机结果**（capture `out/captures/20261225-083042-0cbedcee24/`）：
+
+- 镜像 `0cbedcee24cdf874290a90c8b0d0839400509ebfe02eb8818ca66519f1e00ac1`，
+  source `932d531cf14c889586b0970d07ed4e13f46dbac8245c23252b876a7c72ea7705`。
+- `msgbuf`：`I2 preclear=100000 now=0`，随后
+  `I2 attach=0 readback=a003 router=0`，仍没有 `I2a`。
+- 因此阻塞不是 pending 位立即触发；使能 SPI 332 后发生的事件本身就阻止
+  20 ms 等待返回。
+
+GPU IRQ 只用于加速 fence 完成，驱动在无 IRQ 时已有定时轮询路径。现默认关闭
+SPI attach（`sheng-gpu-irq=1` 可恢复），继续验证 NOP fence、wrapper 和 Metal
+发布；GPU 中断本身作为后续性能/稳定性问题单独处理。
