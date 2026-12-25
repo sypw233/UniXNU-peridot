@@ -463,3 +463,12 @@ scratch 值均成功。此后无日志并最终返回 bootloader，阻塞转入
 在 capture `out/captures/20261225-083042-0cbedcee24/` 中记录
 `preclear=100000 now=0`、`attach=0 readback=a003`，仍无 `I2a`。现默认关闭
 GPU SPI attach（`sheng-gpu-irq=1` 可启用），依靠现有定时轮询继续推进 Metal。
+
+## 2026-12-25 轮询 NOP fence 成功
+
+镜像 `7844d09e6226e86d4fe67e1f0e6b10fe3dd99b00ad5f9929fdd3a5fb7c13c34c`
+（source `da4401f3f6272a4c623237b075a6f72ac208b4836bb3400ae44b4cba0daba21d`）
+在 capture `out/captures/20261225-084530-7844d09e62/` 中记录 `I2 disabled` 与
+`I3 fence=1 count=0/0`，轮询 NOP fence 成功。随后阻塞在
+`publishAndWrapperTest()` 前半段；已加入 attach/preemption/coherence/timer/
+aperture/publish 阶段日志。

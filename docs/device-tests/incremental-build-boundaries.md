@@ -805,3 +805,17 @@ IRQ attach 和 NOP fence 阶段，优先推进所需的中断与 Metal 路径。
 GPU IRQ 只用于加速 fence 完成，驱动在无 IRQ 时已有定时轮询路径。现默认关闭
 SPI attach（`sheng-gpu-irq=1` 可恢复），继续验证 NOP fence、wrapper 和 Metal
 发布；GPU 中断本身作为后续性能/稳定性问题单独处理。
+
+## 2026-12-25 轮询 NOP fence 成功，进入发布流程
+
+**真机结果**（capture `out/captures/20261225-084530-7844d09e62/`）：
+
+- 镜像 `7844d09e6226e86d4fe67e1f0e6b10fe3dd99b00ad5f9929fdd3a5fb7c13c34c`，
+  source `da4401f3f6272a4c623237b075a6f72ac208b4836bb3400ae44b4cba0daba21d`。
+- `msgbuf`：`I2 disabled`，随后 `I3 fence=1 count=0/0 seen=0`，证明无 IRQ
+  的轮询 NOP fence 正常完成。
+- 之后没有 `UKE GPU Vulkan` 日志并最终返回 bootloader，阻塞在
+  `publishAndWrapperTest()` 前半段。
+
+下一镜像记录 attach、preemption、coherence、timer、aperture 和 publish 各阶段，
+定位具体阻塞点。

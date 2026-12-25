@@ -1422,12 +1422,14 @@ void openCpAperture() {
 void publishAndWrapperTest(bool rounds) {
     char row[64];
     if (!native_adreno_publish || !native_adreno_published_service || !native_adreno_publish_stats) {setRow(5, "P nolink"); return;}
+    IOLog("UKE GPU P0 enter vm=%u preempt=%u\n", NativeAdrenoGpuContextVm ? 1u : 0u, gPreemptWanted ? 1u : 0u);
     NativeAdrenoVm *vm = NativeAdrenoGpuContextVm ? NativeAdrenoGpuContextVm() : nullptr;
     const NativeAdrenoRingClock clock{nullptr, ringNow, ringIdle};
     NativeAdrenoSubmit *submit = ensureSubmit();
     if (!submit) {setRow(5, "P nosubmit"); return;}
     // userClientTest attaches the submit object; with the self-tests skipped it still has to be attached before a client opens.
     if (vm) submit->attach(vm, &gRing);
+    IOLog("UKE GPU P1 attached\n");
     // The CP's switch between the two rings, when the board asked for it: the trigger registers through the GPU's window and the GMU's
     // keepalive vote, each ring's record and SMMU info page (their GPU addresses and CPU mappings), and the clock the switches are
     // timed with.
@@ -1441,12 +1443,15 @@ void publishAndWrapperTest(bool rounds) {
         setup.now = ringNow; setup.clock = nullptr; setup.mode = gPreemptMode;
         const IOReturn on = submit->setPreemption(&gRing, &gRing1, setup, true);
         native_gpu_preempt[0] = uint32_t(on);
+        IOLog("UKE GPU P2 preempt=%x\n", unsigned(on));
     }
     native_adreno_dram_read32 = dramRead32;
     native_adreno_cached_read32 = cachedRead32;
     native_adreno_line_audit = lineAudit;
+    IOLog("UKE GPU P3 coherence\n");
     coherenceProbe(vm);
     const IOReturn timer = gTimer.attach(&gTimerIo, NativeAdrenoTimeCp);
+    IOLog("UKE GPU P4 timer=%x\n", unsigned(timer));
     // IFPC is disabled on Uke and the GPU_SET vote is held. Qualify the same CP
     // clock that Turnip's timestamp queries read before exposing calibration.
     uint64_t first = 0, last = 0;
@@ -1460,10 +1465,13 @@ void publishAndWrapperTest(bool rounds) {
           unsigned(persistentCounter), unsigned(native_adreno_owned_coherent && native_adreno_io_coherent),
           native_gpu_coherence_row);
     {unsigned wc = 1; PE_parse_boot_argn("sheng-gpu-wc", &wc, sizeof wc); native_adreno_wc_enabled = wc ? 1 : 0;}
+    IOLog("UKE GPU P5 aperture\n");
     openCpAperture();
     const unsigned ias = NativeAdrenoGpuContextInputBits ? NativeAdrenoGpuContextInputBits() : 0;
     gDeviceInfo.va_size = ias > 32 ? (1ull << ias) - GpuClientVaStart : 0;
+    IOLog("UKE GPU P6 publish\n");
     const IOReturn published = native_adreno_publish(vm, submit, &gRing, &clock, timer ? nullptr : &gTimer, &gDeviceInfo, ias, 40);
+    IOLog("UKE GPU P7 publish=%x\n", unsigned(published));
     IOService *svc = published ? nullptr : native_adreno_published_service();
     int ok = 0, n = 0, errAt = -1, v1 = -1, v2 = -1;
     IOReturn err = 0;
