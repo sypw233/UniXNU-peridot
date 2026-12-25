@@ -1,0 +1,13 @@
+{
+  "kernelcache_sha256": "d99b7719ad4b367db264a7682806aecaf6e0621c6761d07325a58337319d4238",
+  "collection_slide": "0x0",
+  "metaclass": "0xfffffff00af02018",
+  "instance_bytes": 136,
+  "virtual_entries": 168,
+  "operational_overrides": [],
+  "metadata_overrides": [0, 1, 7],
+  "protected_compatible_constructor_aliases": ["0xfffffff009950cf0", "0xfffffff009950d28"],
+  "nondeleting_destructor": "0xfffffff009950d60",
+  "get_meta_class": "0xfffffff009950dd0",
+  "evidence": "D17AP iOS 27.0.1 (24A446) com.apple.iokit.IOGPUFamily static initializer at 0xfffffff009955ac8 constructs IOAcceleratorES::gMetaClass at 0xfffffff00af02018 with size 0x88 (parent IOService::gMetaClass, MetaClass vtable 0xfffffff007fea358, alloc 0xfffffff009950e2c). vtable 0xfffffff007fe9e00 (+0x10 address point 0xfffffff007fe9e10) has 168 IOService entries; only slots 0, 1 (destructors 0xfffffff009950d68, 0xfffffff009950d70) and 7 (getMetaClass 0xfffffff009950dd0) differ from IOService. Both constructors (0xfffffff009950cf0, 0xfffffff009950d28) call IOService::IOService(const OSMetaClass *) and store the signed vtable (DA, 0xcda1); nondeleting destructor 0xfffffff009950d60 tail-calls IOService::~IOService."
+}

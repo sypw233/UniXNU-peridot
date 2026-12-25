@@ -40,3 +40,14 @@
 - **快速验证轮 (默认)**: 打包时设 `PROBE_SHENG_AUTORESET=80 PROBE_WD_IDLE=90 PROBE_WD_MAX=120`, 兼顾 65s 诊断导出 (`sheng-diag-export=65`), 完整持久 BootLog 刷盘与 80s 自动回 Android, 单轮闭环 ~2 分钟.
 - **长程桌面/图形轮**: 确认早期启动与核心守护进程稳定后再放宽到 `sheng-autoreset=300` / `wd420/600` 观察 SpringBoard 与桌面交互.
 - **优先参考已完成移植的 OS profile**: 遇到 iOS 27 用户态/AMFI/dyld/APFS/图形问题, 先对比 `../UniXNU/profiles/os/ipados-27.0.1-24A446/` 与 `macos-27.3-26C5035r/` 的补丁与配置, 复用上游已验证方案, 减少重复试错.
+
+
+## 5. 致命异常与跨设备 ABI 快速排错
+
+- **`___stack_chk_fail` / 不可归属 panic 精确调用点**:
+  - `scripts/patch-xnu-entry-probe.py` 已在 `___stack_chk_fail+4` (保留 `pacibsp`) 自动安装 LR 捕获钩子 (tag `4`), 触发后在摄像头画面上显示 `0x4xxxxxxx` (即 `0xfffffff00xxxxxxx`), 直接在反汇编里定位触发指令.
+  - 若 `peridot_grid.py` 因环境光拒绝自动解码, 直接读取 `full*.jpg` 高清帧并在绿色导轨内采样 8x4 网格灰度值, 可 100% 还原 32 位十六进制值.
+- **检查跨设备 ABI JSON (J820AP vs D17AP)**:
+  - iPadOS 27 (`J820AP`, `collection_slide=0x1f000000000`) 与 iOS 27 (`D17AP`, `collection_slide=0x0`, `kernelcache_sha256=d99b7719...`) 的 kext 地址完全不同. 所有原始 kext 绑定脚本 (`build-gop-legacy-display.py`, `build-adreno740-accelerator.py`) 必须核对 `kernelcache_sha256` 并检查 `kernel.json` 的 `native_original_branches` 中每个 `owner` kext 是否正确.
+- **单 archive 修改 2 分钟极速增量重链**:
+  - 修改 `build-adreno740-accelerator.py` 或单个板级 archive 时, 无需重跑全量 `unixnu build kernel`: 在 `unixnu.config.Context` 构造的相同 `linux_env + xnu_env + version_env` 下只重跑受影响的 archive 脚本, 删除 `mach.development.bcm2837.unstripped.noctf` 后调用 `bash scripts/build-xnu-4k-baseline.sh` 增量重链, 同步更新 pairing-pin (`native_sha256` + `reference_sha256`), 跑 Pass 2 `unixnu prelink` 与 `build-entry-probe.sh`, 实测端到端仅需 ~1 分 50 秒.

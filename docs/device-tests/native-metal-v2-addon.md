@@ -612,3 +612,22 @@ capture `out/captures/20261225-200342-7c7c19f998/` (`7c7c19f9...`, 持久 BootLo
 - `X7 SM 002d0406 4c017e18 40000016 v0 R00000000`
 
 紧随其后, 摄像头帧 `full29.jpg` 出现静态致命网格 `0x272d907c` (`"stack_protector.c"` = `__stack_chk_fail()`), 导致 `sheng-log` 停在 `t=10s`, 133.52s 由 CPU1 120s 看门狗拉回 bootloader fastboot. 尚未到达 `Z9/4`, `P7` 或 Metal 发布; 下一轮通过 `___stack_chk_fail` 调用点 LR 钩子锁定栈破坏函数.
+
+
+## 2026-12-25 修复 D17AP IOAcceleratorES 绑定后实现 Z9/4 + P7 publish=0
+
+capture `out/captures/20261225-201719-4bb47ba013/` (`4bb47ba0...`) 利用 `___stack_chk_fail` LR 钩子在 `full50.jpg` 捕获 `0x4a14d994` (`0xfffffff00a14d990` = `com.apple.kec.corecrypto` 中的 `bl ___stack_chk_fail`), 实锤 `scripts/build-adreno740-accelerator.py` 误用了 `J820AP` (`collection_slide=0x1f000000000`) 的 `IOAcceleratorES` 构造函数地址.
+
+新增 `scripts/ioaccelerator-base-abi-d17ap-24A446.json` 固定 D17AP `24A446` (`d99b7719...`) 的 `IOAcceleratorES` 基类地址 (`gMetaClass=0xfffffff00af02018`, `ctor=0xfffffff009950cf0`, `dtor=0xfffffff009950d60`, `collection_slide=0x0`), 并由 `build-adreno740-accelerator.py` 强制校对 `kernelcache_sha256`. 重建 candidate `be40383ee2955779aae591dc280fd093fe25462dddce8db3579f963596f91c8e` 后, `kernel.json` 的 `native_original_branches` 确认两处 `IOAcceleratorES` 分支均指向 `com.apple.iokit.IOGPUFamily`.
+
+capture `out/captures/20261225-203311-175f11bff3/` (镜像 `175f11bff3...`, `sheng-autoreset=80`) 零崩溃跑满 80s, 完整回收 37693 字节持久 `msgbuf.txt` 与 8072 字节 `kernel.rings.txt`:
+- `UKE GPU LLCC: mode=2 result=0 step=5 banks=4`
+- `UKE GPU C6sent` -> `C10ok R1 I100000 F0 r1c/1c`
+- `UKE GPU Z1/4 .. Z9/4 i0.17.2 m0.0.0 a0.1.0 s0 f0` (默认 zap 无延时通过)
+- `UKE GPU I0..I4` -> `P0..P6` -> `NativeAdreno: external preflight enabled after GPU publication` -> **`UKE GPU P7 publish=0`**
+- `UKE GPU Vulkan: persistent CP counter=1, owned cached coherent=1, H d64/64 a1 r1024/0 w1024/1024 s0 k6 -> on`
+- `UKE DCVS: levels=13 floor=500MHz top=1114MHz boot-level=1`
+- `[gpu tables] mode 2 aperture 1/0 check 0 | cp 1 cpu 1 made 1 freed 1 live 0 peak 1 fail 0`
+- `[gpu recovery] hangs 0 restarts 0 failed 0`, `[fence wait] calls=1 timeouts=0`, `[fence page] dram: ca 8 0 8`
+
+因 `launchd` 在 `cs_native4k_prepare` 消耗约 68s, 本轮在 `init-exclavekit` 处到达 `sheng-autoreset=80` 复位, 尚未进入 `backboardd` 与 `SpringBoard`. 下一步放宽复位窗口至 180s 实测 `backboardd` / `SpringBoard` / `NativeAdrenoMetalV2` 加载与 `scanout prepare`.
