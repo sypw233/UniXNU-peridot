@@ -762,3 +762,17 @@ invalidate 并读取。`cpRow` 同时写入 `msgbuf`，后续可看到最后到�
 
 下一镜像让 `zapRow` 同时写入 `msgbuf`，以定位 ELF/metadata、init_image、
 mem_setup、auth 或 secure-mode fence 的具体停点。
+
+## 2026-12-25 zap 完整成功，进入 IRQ 阶段
+
+**真机结果**（capture `out/captures/20261225-080059-561f8c7523/`）：
+
+- 镜像 `561f8c7523e85bd5a251933b049fe1ab663ee100643a61817dab60b71310a4da`，
+  source `e89bcea6c4db13d61aec0e370854a325c32b0079e4b77f966bf0b0838dbca468`。
+- `msgbuf` 依次记录 `Z1..Z7` 和 `Z9/4 i0.17.2 ... s0`，随后到
+  `UKE GPU ADDON`，无更多日志并返回 bootloader；zap 已完整成功。
+- 下一阻塞在 `irqAndTimer()`。该函数先做诊断性 `CP_MEMCPY` 并再次写 scratch，
+  然后才挂 GPU 中断。
+
+现将 `CP_MEMCPY` 诊断默认关闭（`sheng-gpu-memcpy=1` 可重新启用），并记录入口、
+IRQ attach 和 NOP fence 阶段，优先推进所需的中断与 Metal 路径。

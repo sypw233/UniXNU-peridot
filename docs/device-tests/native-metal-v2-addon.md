@@ -439,3 +439,11 @@ clean-invalidate 和 fence 后的 invalidate。
 `C6sent` 与 `C10ok R1 I100000 F0 r1c/1c`，证明 CP init、`CP_MEM_WRITE` 和
 scratch 值均成功。此后无日志并最终返回 bootloader，阻塞转入
 `zapAndSecure()`；下一镜像把 `zapRow` 阶段写入 `msgbuf`。
+
+## 2026-12-25 zap 完整成功
+
+镜像 `561f8c7523e85bd5a251933b049fe1ab663ee100643a61817dab60b71310a4da`
+（source `e89bcea6c4db13d61aec0e370854a325c32b0079e4b77f966bf0b0838dbca468`）
+在 capture `out/captures/20261225-080059-561f8c7523/` 中记录 `Z1..Z7` 与
+`Z9/4`，zap 完整成功。随后阻塞在 `irqAndTimer()`：其诊断性 `CP_MEMCPY`
+再次写 scratch。该诊断现默认关闭并加 IRQ attach/NOP fence 阶段日志。

@@ -821,6 +821,7 @@ bool cpFence(const uint32_t *words, size_t count) {
 void irqAndTimer() {
     // int-017..022 qualified the always-on counter (19.2 MHz against CNTVCT) and found SPI 300 disabled in GICD: ArmCpu's
     // distributor init disables every SPI. Now the line is attached for real.
+    IOLog("UKE GPU I0 enter\n");
     char row[64];
     uint32_t *q = native_gpu_irq;
     // GPU bulk copy: CP_MEMCPY (0x75: dwords, src lo/hi, dst lo/hi) of 1023 dwords of the SQE buffer to scratch+4, then
@@ -831,7 +832,10 @@ void irqAndTimer() {
     for (unsigned i = 1; i < 1024; ++i) scratch[i] = 0;
     __asm__ volatile("dsb sy" ::: "memory");
     int matched = -100;
-    if (AdrenoPM4Type7(0x75, 5, &words[0]) == AdrenoPM4Success && AdrenoPM4Type7(0x12, 0, &words[6]) == AdrenoPM4Success) {
+    unsigned memcpyTest = 0;
+    PE_parse_boot_argn("sheng-gpu-memcpy", &memcpyTest, sizeof memcpyTest);
+    if (memcpyTest &&
+        AdrenoPM4Type7(0x75, 5, &words[0]) == AdrenoPM4Success && AdrenoPM4Type7(0x12, 0, &words[6]) == AdrenoPM4Success) {
         words[1] = 1023; words[2] = uint32_t(src); words[3] = uint32_t(src >> 32); words[4] = uint32_t(dst);
         words[5] = uint32_t(dst >> 32);
         if (!cpFence(words, 7)) matched = -1;
@@ -841,6 +845,7 @@ void irqAndTimer() {
             for (unsigned i = 0; i < 1023; ++i) matched += scratch[1 + i] == sqe[i];
         }
     }
+    IOLog("UKE GPU I1 memcpy=%d\n", matched);
     // SPI 300 (sm8550.dtsi gpu interrupts, IRQ_TYPE_LEVEL_HIGH) = INTID 332. The memcpy fence left CP_CACHE_FLUSH_TS (bit 20)
     // set, so a working line fires as soon as it is enabled; one more fence (CP_NOP) must fire it again.
     uint32_t readback = 0;
@@ -851,10 +856,12 @@ void irqAndTimer() {
     q[0] = armcpu_spi_attach ? uint32_t(armcpu_spi_attach(332, false, gpuIrq, nullptr, &readback, &router)) : 0xdead;
     gIrqAttached = q[0] == 0;
     q[1] = readback;
+    IOLog("UKE GPU I2 attach=%x readback=%x router=%llx\n", q[0], readback, (unsigned long long)router);
     IOSleep(20);
     q[2] = gIrqCount;
     uint32_t nop = 0;
     const bool fenced = AdrenoPM4Type7(0x10, 0, &nop) == AdrenoPM4Success && cpFence(&nop, 1);
+    IOLog("UKE GPU I3 fence=%d count=%u/%u seen=%x\n", fenced ? 1 : 0, q[2], gIrqCount, gIrqSeen);
     IOSleep(20);
     q[3] = gIrqCount;
     q[4] = gIrqSeen;

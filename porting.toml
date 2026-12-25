@@ -400,6 +400,7 @@ findings = [
   "Capture 20261225-070611-7accd9527a booted image 7accd9527afaa0f14770dbce2ba0672e79af2be5e5764904c9b1ad7bc6804145 (source 72800460167c5ec7371e05007b978c125af967d8539d1879736644a19c0f93f8) with the post-fence scratch invalidate. The system ran for 250s and [ring] still recorded fence 1 and 2, but X4 remained r1c/1c and the scratch check did not pass. The CPU prewrote scratch[0]=0 before submission, leaving a dirty cache line that could be written back by the later invalidate and overwrite the GPU result. The CPU prewrite is now removed; scratch is clean-invalidated before submission and invalidated again after the fence before reading.",
   "Capture 20261225-072324-6292284f27 booted image 6292284f27ffa7480d7376223f23fc61a123ea348d2483f0777932511062b26b (source fd871a19351b1aa803289882c69d792b4262d811027d1ac34ce580e30be5fb9c) with the pre-submit scratch clean-invalidate. msgbuf stopped after UKE GPU ADDON, persistent slots ended at 12s with empty X rows, and the device returned to bootloader at 463s. Capture 20261225-073213-6292284f27 reproduced the result. The pre-submit scratch maintenance and CPU prewrite are removed; scratch remains untouched by the CPU after allocation clean-invalidate and is invalidated only after the GPU fence before reading. cpRow now also logs each stage to msgbuf.",
   "Capture 20261225-074631-021676b7ca booted image 021676b7cae2a529a413e04185dd0cd8cafb4b9abf8d1dc34519fde9b7db330 (source 03e363a82f483c2abad92848693944fae03c85630f08cde76677fde831180300) with cpRow logging. msgbuf recorded C6sent Rc00015 I0 F0 r2/11 and then C10ok R1 I100000 F0 r1c/1c m1c/2 s400, proving CP init, CP_MEM_WRITE and the scratch value all succeeded. No probe log followed and the device returned to bootloader at 463s, so the next blocker is inside zapAndSecure rather than CP or cache maintenance. zapRow now logs each zap stage to msgbuf.",
+  "Capture 20261225-080059-561f8c7523 booted image 561f8c7523e85bd5a251933b049fe1ab663ee100643a61817dab60b71310a4da (source e89bcea6c4db13d61aec0e370854a325c32b0079e4b77f966bf0b0838dbca468) with zapRow logging. msgbuf recorded Z1 through Z7 and Z9/4 with init 0.17.2, proving the zap image, mem_setup, auth and secure-mode fence all completed. The probe then reached UKE GPU ADDON but produced no further log before returning to bootloader, placing the blocker in irqAndTimer. That function first performs a diagnostic CP_MEMCPY into scratch and then attaches the GPU SPI; the diagnostic is now disabled by default behind sheng-gpu-memcpy and entry, IRQ-attach and NOP-fence logs were added.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -408,7 +409,7 @@ limits = [
   "The peridot component revisions are carried as device snapshots. GPU and Metal desktop behavior is unverified.",
 ]
 next_action = [
-  "Use the new zapRow stage logs to identify and fix the zap/secure-mode blocker after C10ok, then continue through GPU interrupts/timers, wrapper publication and the Metal service.",
+  "Continue through irqAndTimer with the scratch-touching memcpy diagnostic disabled, validate GPU SPI attach and the NOP fence, then proceed to wrapper publication and the Metal service.",
 ]
 
 [[area.evidence]]
