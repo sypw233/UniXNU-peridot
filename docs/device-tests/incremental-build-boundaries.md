@@ -872,3 +872,24 @@ SPI attach（`sheng-gpu-irq=1` 可恢复），继续验证 NOP fence、wrapper �
 
 现改为 `IODelay(1)`：保留同样的单参数调用形态以恢复代码布局，但不再进入
 secure-mode fence 后的睡眠路径；空闲页统计改为立即采样。
+
+## 2026-12-25 IODelay 仍早期停滞，布局判断被推翻
+
+**真机结果**：
+
+- 镜像 `a9902da82fa026b146dd815241dd2003d912e3542481726584e7913c3e628c31`，
+  source `b8a9fd7bef110bf584fa7df028365519697677b63adb91ce47012d6311fc4681`。
+- capture `out/captures/20261225-102105-a9902da82f/` 与复跑
+  `out/captures/20261225-104012-a9902da82f/` 都没有 `UKE GPU LLCC`，在
+  `28.1–28.4s` 的 launchd shared-region 后停止，持久槽 `X0..X7` 全空。
+- 同时原样复跑归档的 `fe265f6e318aedcf69f04763bcd5b198fcd90baf1bbcda6bdcacab3d6d387f26`
+  （capture `out/captures/20261225-103023-fe265f6e31/`）再次到达
+  `Z7/4 i0.17.3 ... s0`，没有到 `Z9`。
+- `fe265…` 与 `a990…` 的 Mach-O 对比：`__TEXT_EXEC` 只有 `zapEnd` 的
+  3 个字节不同（`IOSleep(2000)` 改为 `IODelay(1)`），其余原生函数地址布局
+  完全一致；`__PRELINK_TEXT` 只有 48 字节构建期摘要不同。因此“删除调用导致
+  地址布局回归”的早期判断不成立，早期停滞与具体代码内容/镜像摘要或设备
+  启动状态有关，尚不能归因于 GPU 逻辑。
+
+现恢复 `IOSleep(2000)`，优先用运行期启动参数跳过 zap 路径，避免再次改变
+原生内核字节，同时保留可归因的 `Z7` 复现基线。

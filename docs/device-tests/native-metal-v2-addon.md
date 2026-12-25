@@ -506,3 +506,14 @@ aperture/publish 阶段日志。
 `out/captures/20261225-100434-943460ebe5/` 中均只到 launchd shared-region，
 没有 `UKE GPU LLCC` 且 `X0..X7` 全空。删除 `IOSleep(2000)` 后的代码布局回归
 稳定复现；现改为 `IODelay(1)` 保留单参数调用形态并绕过睡眠路径。
+
+## 2026-12-25 IODelay 仍早期停滞，布局判断被推翻
+
+镜像 `a9902da82fa026b146dd815241dd2003d912e3542481726584e7913c3e628c31`
+（source `b8a9fd7bef110bf584fa7df028365519697677b63adb91ce47012d6311fc4681`）
+在 capture `out/captures/20261225-102105-a9902da82f/` 与
+`out/captures/20261225-104012-a9902da82f/` 中都停在 launchd shared-region，
+无 `UKE GPU LLCC`。原样复跑归档 `fe265…`（capture
+`out/captures/20261225-103023-fe265f6e31/`）仍到 `Z7/4 ... s0`。两内核
+只有 `zapEnd` 3 个代码字节不同，函数地址布局一致；布局回归解释被推翻。
+现恢复 `IOSleep(2000)`，改用启动参数路径验证 zap 之后的阶段。
