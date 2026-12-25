@@ -488,3 +488,12 @@ aperture/publish 阶段日志。
 在 capture `out/captures/20261225-091552-5037c46aa6/` 与复跑
 `out/captures/20261225-092445-5037c46aa6/` 中都只到 `Z7/4`，没有 `Z9`。
 现恢复 `IOSleep(20)` 但仅在 `sheng-gpu-irq=1` 时执行，避免轮询路径等待。
+
+## 2026-12-25 Z7 成功后卡在两秒诊断等待
+
+镜像 `fe265f6e318aedcf69f04763bcd5b198fcd90baf1bbcda6bdcacab3d6d387f26`
+（source `6a95749f0d748c88b0ad303b4315ec2575aff3fa47491e966b518ba1a4ec9893`）
+在 capture `out/captures/20261225-094011-fe265f6e31/` 中记录
+`Z7/4 ... s0`，没有 `Z9`。`s0` 表示 CP secure-mode fence 已成功；`Z9`
+位于 `zapEnd()` 的 `IOSleep(2000)` 后，阻塞点是仅用于空闲页统计的诊断睡眠。
+现移除该等待并继续验证 `Z9 → I4 → P0`。
