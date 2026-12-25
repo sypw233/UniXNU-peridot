@@ -928,3 +928,51 @@ secure-mode fence 后的睡眠路径；空闲页统计改为立即采样。
 只是强制 CPU 写 TTBR0、绕过 `checkCpSwitch()` 的诊断回退，不是 peridot 的
 必需配置，也不应作为最终桌面路径。已从 `board.toml` 移除；下一步保持
 mode 2，定位 peridot 的 `checkCpSwitch()` `waitAll` 超时。
+
+## 2026-12-25 默认 ZAP 的 Z7→Z9 卡点与上游 boot-latency 模式
+
+恢复默认 ZAP（移除 `sheng-gpu-zap=0`）并把 `probeThread` 提到
+`MAXPRI_KERNEL` 后，capture `out/captures/20261225-135057-e0b6cd3616/`
+到达 `Z7/4 ... s0`，但仍没有 `Z9`。随后把 `zapEnd()` 的 2 s `IOSleep`
+改成 `IODelay(1)` 的 capture `out/captures/20261225-140738-d44649330e/`
+在 461 s 返回 bootloader，设备恢复 Android；持久日志结束在 launchd
+shared-region，没有可归属的 `UKE GPU`、`Z9` 或 `P7` 行。这不能证明
+高优先级或 `IODelay(1)` 带来进展，也不再把 launchd 调度饿死当作根因。
+
+核对已完成移植：fuxi 的 `7bc5f55` 把固定 10 s probe sleep 改成可选
+`gpu-delay-ms`（默认 0），导出 `native_gpu_metal_stage` 与
+`native_gpu_probe_done`，并在 launchd/backboardd 前最多等待 8 s 让
+AGXAccelerator 发布；`b638503` 直接删除 `zapEnd()` 的 2 s 睡眠。上游
+没有提高 GPU probe 线程优先级，而是让 GPU 在用户态首次匹配
+`IOAcceleratorES` 前完成发布。
+
+## 2026-12-25 对齐上游的 GPU 启动时序
+
+peridot 现采用同一模式：恢复 `kernel_thread_start()`；`zapEnd()` 不再做
+任何诊断等待；`probeThread` 的固定 10 s 睡眠改为可选 `gpu-delay-ms`
+（默认 0）；并导出 `native_gpu_metal_stage`/`native_gpu_probe_done`。
+
+首次同时加入 fuxi 的 8 s 等待后，capture
+`out/captures/20261225-142526-9a0cff5f0d/` 在 449.5 s 返回 bootloader，
+但 BootLog 头仍是上一启动 ID，无法归属任何 GPU 阶段。`bsd_autoconf()`
+里的阻塞等待因此移除，不把它作为 peridot 的启动同步点；保持 GPU 立即
+启动的 capture `out/captures/20261225-144404-3231c7da62/` 同样没有写出
+新 BootLog 头，并在 449.3 s 返回 bootloader。无延迟的 GPU 初始化会在
+`bsd_autoconf()` 后半段与启动路径竞争；上游保留的 `gpu-delay-ms` 是
+合适的板级调节点。peridot 在 `board.toml` 设置 `gpu-delay-ms=1000`，
+的 capture `out/captures/20261225-145543-a8f701f99f/` 已写出新鲜
+BootLog，但停在 `bsd_autoconf: calling kminit`（23.95 s），仍没有
+`UKE GPU` 行，说明 1 s 仍不足。现改为先前实机证明安全的
+`gpu-delay-ms=10000`；与旧代码的差别是 Z7 后的 2 s 睡眠已经删除，
+GPU 线程不再让出给 launchd 的 `fcntl` 自旋。但使用普通
+`kernel_thread_start()` 的 capture
+`out/captures/20261225-150715-5460fc3a23/` 仍没有 `UKE GPU` 行，
+launchd 又停在 `fcntl`（优先级 37）；说明探测线程在 10 s 后醒来时已被
+用户态内核态自旋挡住。现用 `kernel_thread_start_priority(...,
+MAXPRI_USER + 1, ...)`，即优先级 64：高于 launchd，仍低于内核日志
+线程的 81，避免 `MAXPRI_KERNEL=95` 饿死取证线程。但优先级 64 的
+capture `out/captures/20261225-152741-4ab974d8fe/` 仍无 `UKE GPU` 行，
+launchd 仍停在 `fcntl`；线程没有进入 GPU 路径。现改为
+`MINPRI_KERNEL`（80），这是正常内核线程优先级，仍低于日志线程的 81。
+保持 `sheng-gpu-preempt=2`、不使用 `gpu-ttbr=1`；下一轮验证连续
+`Z9/4`、mode 2 的 `checkCpSwitch()`、`P7` 与 Metal 发布。

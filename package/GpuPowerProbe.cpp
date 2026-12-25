@@ -58,9 +58,11 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <libkern/c++/OSSharedPtr.h>
+#include <kern/sched.h>
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t, void *, integer_t, thread_t *);
 extern "C" {
 #include "GpuPowerBoard.h"
 extern "C" void sheng_gpu_pool_probe(void);
@@ -165,6 +167,8 @@ char boot_progress_ext_wide[2][112];
 struct gpb_result native_gpu_power_result;
 struct NativeAdrenoGmuContextReport native_gpu_gmu_context;
 volatile uint32_t native_gpu_power_stage;
+volatile uint32_t native_gpu_metal_stage;
+volatile uint32_t native_gpu_probe_done;
 }
 
 namespace {
@@ -688,7 +692,6 @@ void zapRow() {
     IOLog("UKE GPU %s\n", row);
 }
 void zapEnd() {
-    IOSleep(2000);
     native_gpu_zap_free[1] = &vm_page_free_count ? vm_page_free_count : 0;
     zapRow();
 }
@@ -1501,6 +1504,7 @@ volatile int gMetalKext = -99, gMetalStatus = 0;
 // Stages: 1 kext load attempted, 2 parent metaclass found, 3 own class registered, 4 object created and initialised, 5 published.
 void publishMetal(unsigned frontend) {
     gMetalStage = 1;
+    native_gpu_metal_stage = 1;
     if (!native_adreno_accelerator_static_init || !native_adreno_accelerator_allocate || !native_adreno_accelerator_instance_size) {
         gMetalStatus = kIOReturnUnsupported;
         return;
@@ -1519,6 +1523,7 @@ void publishMetal(unsigned frontend) {
     OSSafeReleaseNULL(name);
     if (!parent || parent->getClassSize() != 136) {gMetalStatus = kIOReturnNotFound; return;}
     gMetalStage = 2;
+    native_gpu_metal_stage = 2;
     void *handle = ukeClassBegin(g_kernel_kmod_info.name);
     if (!handle) {gMetalStatus = kIOReturnNoResources; return;}
     native_adreno_accelerator_static_init();
@@ -1526,6 +1531,7 @@ void publishMetal(unsigned frontend) {
     if (gMetalStatus) return;
     if (native_adreno_accelerator_instance_size() != 136) {gMetalStatus = kIOReturnInvalid; return;}
     gMetalStage = 3;
+    native_gpu_metal_stage = 3;
     IOService *accelerator = native_adreno_accelerator_allocate();
     if (!accelerator) {gMetalStatus = kIOReturnNoMemory; return;}
     if (!accelerator->init()) {accelerator->release(); gMetalStatus = kIOReturnError; return;}
@@ -1542,12 +1548,14 @@ void publishMetal(unsigned frontend) {
     }
 #endif
     gMetalStage = 4;
+    native_gpu_metal_stage = 4;
     IOService *attachParent = native_adreno_published_service ? native_adreno_published_service() : nullptr;
     if (!attachParent) attachParent = IOService::getPlatform();
     if (!accelerator->attach(attachParent)) {accelerator->release(); gMetalStatus = kIOReturnNotAttached; return;}
     accelerator->registerService();
     gMetalRegistered = 1;
     gMetalStage = 5;
+    native_gpu_metal_stage = 5;
 }
 // Rows refreshed by the heartbeat thread: 6 = the stage chain, 7 = who reached the driver, 5 = the plugin's own report.
 // M a<addon stage>.<status> k<kext load> s<publish stage>/<status> r<registered>
@@ -2449,6 +2457,7 @@ void gpuOn() {
     native_gpu_power_stage = gx ? 0x87 : 0x8f;
     setRow(7, gx ? "S gpuOn start" : "S gpuOn gx-off");
     if (gx && mode() >= 9) gpuStart();
+    native_gpu_probe_done = 1;
     if (gHeartbeatThread) for (;;) IOSleep(60000);
     heartbeat();
 }
@@ -2640,7 +2649,7 @@ void probeThread(void *, wait_result_t) {
     PE_parse_boot_argn("sheng-gpu-power", &mode, sizeof mode);
     {unsigned us = 0; if (PE_parse_boot_argn("sheng-gpu-pause-us", &us, sizeof us) && us >= 20 && us <= 100000) gPauseUs = us;}
     if (mode > 9) mode = 9;
-    IOSleep(10000);
+    {unsigned delayMs = 0; PE_parse_boot_argn("gpu-delay-ms", &delayMs, sizeof delayMs); if (delayMs) IOSleep(delayMs);}
     native_gpu_power_stage = 1;
     unsigned have = 0;
     for (unsigned w = 0; w < 5; ++w) {
@@ -2662,6 +2671,7 @@ void probeThread(void *, wait_result_t) {
     if (mode >= 4) gmuContext(native_gpu_power_result);
     if (mode >= 5 && native_gpu_gmu_context.step == NativeAdrenoGmuContext::Ready && !native_gpu_gmu_context.status)
         gmuPrerequisites(native_gpu_power_result);
+    native_gpu_probe_done = 1;
 }
 }
 
@@ -2671,6 +2681,7 @@ extern "C" void sheng_gpu_power_probe(void) {
     if (!PE_parse_boot_argn("sheng-gpu-power", &mode, sizeof mode) || !mode || native_gpu_power_stage) return;
     native_gpu_power_stage = 1;
     thread_t thread = nullptr;
-    if (kernel_thread_start(probeThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
+    if (kernel_thread_start_priority(probeThread, nullptr, MINPRI_KERNEL, &thread) == KERN_SUCCESS)
+        thread_deallocate(thread);
     else native_gpu_power_stage = 0xdead;
 }

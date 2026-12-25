@@ -541,3 +541,40 @@ fuxi（临时 `gpu-ttbr=1` 在 ZAP 修复后移除并确认 `tableMode=2`）。�
 `gpu-ttbr=1` 只是强制 CPU 写 TTBR0 并绕过 `checkCpSwitch()` 的诊断回退，
 不是 peridot 的必需配置，也不应作为最终桌面路径。已从 `board.toml` 移除；
 下一步保持 mode 2，定位 peridot 的 `checkCpSwitch()` `waitAll` 超时。
+
+## 2026-12-25 Z7→Z9 卡点与上游启动时序
+
+恢复默认 ZAP 并提高 `probeThread` 优先级后，capture
+`out/captures/20261225-135057-e0b6cd3616/` 到达 `Z7/4 ... s0` 但没有
+`Z9`；把 `zapEnd()` 改成 `IODelay(1)` 的 capture
+`out/captures/20261225-140738-d44649330e/` 在 461 s 返回 bootloader，
+持久日志结束在 launchd shared-region，没有可归属的 `UKE GPU`、`Z9`
+或 `P7` 行。高优先级不是有效修复。
+
+已完成移植的 fuxi 在 `7bc5f55` 中把固定 10 s probe sleep 改成可选
+`gpu-delay-ms`（默认 0），导出 `native_gpu_metal_stage` 与
+`native_gpu_probe_done`，并在 launchd/backboardd 前等待 AGXAccelerator
+发布；`b638503` 直接删除 `zapEnd()` 的 2 s 睡眠。peridot 现对齐这一
+模式：恢复 `kernel_thread_start()`，删除 `zapEnd()` 的诊断等待，并在
+`probeThread` 中用可选 `gpu-delay-ms`（默认 0）替换固定 10 s 睡眠，同时
+导出 Metal stage 与 probe 完成状态。Capture
+`out/captures/20261225-142526-9a0cff5f0d/` 在 `bsd_autoconf()` 内加入
+fuxi 的 8 s 等待后没有产生新 BootLog 头，因此不保留该阻塞等待。保持
+`gpu-delay-ms` 默认 0 的 capture
+`out/captures/20261225-144404-3231c7da62/` 也没有新 BootLog 头，说明
+立即初始化 GPU 会与 `bsd_autoconf()` 后半段竞争。现通过上游保留的
+可选参数在 `board.toml` 设置 `gpu-delay-ms=1000`，让日志监视器先启动，
+的 capture `out/captures/20261225-145543-a8f701f99f/` 恢复了新鲜
+BootLog，但停在 `bsd_autoconf: calling kminit` 且没有 GPU 行，说明
+1 s 仍太早。现使用先前实机证明安全的 `gpu-delay-ms=10000`，同时保留
+删除 Z7 后 2 s 睡眠的改动，避免 GPU 线程再次让出给 launchd 的
+`fcntl` 自旋。普通优先级下 capture
+`out/captures/20261225-150715-5460fc3a23/` 仍无 `UKE GPU` 行，
+launchd 停在 `fcntl`（优先级 37），因此探测线程改用优先级 64
+（`MAXPRI_USER + 1`）：高于用户态、低于内核日志线程，避免
+`MAXPRI_KERNEL=95` 饿死取证。优先级 64 的 capture
+`out/captures/20261225-152741-4ab974d8fe/` 仍无 `UKE GPU` 行，故改用
+`MINPRI_KERNEL`（80），既进入内核优先级又低于日志线程的
+`BASEPRI_KERNEL`（81）。保持 `sheng-gpu-preempt=2`，不使用
+`gpu-ttbr=1`；下一轮验证 `Z9/4`、mode 2 的 `checkCpSwitch()`、`P7`
+与 Metal 发布。

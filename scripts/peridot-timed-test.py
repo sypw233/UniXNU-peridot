@@ -260,6 +260,7 @@ def insert_optional_kernel_arg(name, pattern, anchor):
 
 
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
+insert_optional_kernel_arg("gpu-delay-ms", r"gpu-delay-ms=[0-9]{1,6}", "sheng-gpu-power=9")
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
 if actual_kernel_args != expected_kernel_args:
     raise ValueError("Unexpected kernel arguments in entry.json")
