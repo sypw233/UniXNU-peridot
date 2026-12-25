@@ -249,17 +249,18 @@ expected_kernel_args.append("cpus=1")
 if j["ufs_probe"] != 0:
     raise ValueError("Check failed for j['ufs_probe']")
 actual_kernel_args = j["kernel_args"].split()
-zap_args = [arg for arg in actual_kernel_args if arg.startswith("sheng-gpu-zap=")]
-if len(zap_args) > 1 or any(
-    re.fullmatch(r"sheng-gpu-zap=[0-4]", arg) is None for arg in zap_args
-):
-    raise ValueError("Invalid sheng-gpu-zap kernel argument")
-if zap_args:
-    if zap_args[0].encode() not in image:
-        raise ValueError("sheng-gpu-zap kernel argument is not present in the boot image")
-    expected_kernel_args.insert(
-        expected_kernel_args.index("sheng-gpu-power=9") + 1, zap_args[0]
-    )
+def insert_optional_kernel_arg(name, pattern, anchor):
+    matches = [arg for arg in actual_kernel_args if arg.startswith(name + "=")]
+    if len(matches) > 1 or any(re.fullmatch(pattern, arg) is None for arg in matches):
+        raise ValueError(f"Invalid {name} kernel argument")
+    if matches:
+        if matches[0].encode() not in image:
+            raise ValueError(f"{name} kernel argument is not present in the boot image")
+        expected_kernel_args.insert(expected_kernel_args.index(anchor) + 1, matches[0])
+
+
+insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
+insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
 if actual_kernel_args != expected_kernel_args:
     raise ValueError("Unexpected kernel arguments in entry.json")
 if not (

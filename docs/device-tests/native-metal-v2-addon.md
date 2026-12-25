@@ -525,3 +525,13 @@ aperture/publish 阶段日志。
 `board.toml` 加入 `sheng-gpu-zap=0`，跳过 zap 及其尾部睡眠，直接观察
 `I0/I4/P0…P7`；测试脚本同时校验该可选参数确实出现在 boot image 中。
 此配置不用于声称 zap 认证完成，只用于定位发布链路。
+
+## 2026-12-25 跳过 zap 后到达 P6
+
+镜像 `869577bc83067a91778050e6bafeb20d6c0f35c963dcd570a6e9eb03a2f79ed3`
+（source `6a95749f0d748c88b0ad303b4315ec2575aff3fa47491e966b518ba1a4ec9893`）
+在 capture `out/captures/20261225-105728-869577bc83/` 中记录
+`I0..I4`、`P0..P6`，没有 `Z` 行也没有 `P7`。持久槽
+`[gpu preempt] ... check 0 0 0 e00002d6 ffffffff f7` 表明 CP 表切换探测的
+`waitAll` 超时且 live VM 未释放。现加入 `gpu-ttbr=1` 强制 CPU 表切换，
+绕过该探测后继续观察发布返回值。

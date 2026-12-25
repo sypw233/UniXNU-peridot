@@ -905,3 +905,21 @@ secure-mode fence 后的睡眠路径；空闲页统计改为立即采样。
 `scripts/peridot-timed-test.py` 允许这一可选启动参数，并要求该字符串确实
 存在于 boot image 中；未携带该参数的旧镜像仍按原规则校验。该配置只用于
 定位 `I4/P0…P7`，不表示 zap 认证或 secure-mode 退出已经完成。
+
+## 2026-12-25 跳过 zap 后到达 P6，CP 表切换探测超时
+
+**真机结果**（capture `out/captures/20261225-105728-869577bc83/`）：
+
+- 镜像 `869577bc83067a91778050e6bafeb20d6c0f35c963dcd570a6e9eb03a2f79ed3`，
+  source `6a95749f0d748c88b0ad303b4315ec2575aff3fa47491e966b518ba1a4ec9893`。
+- `msgbuf`：`C6sent/C10ok` 后直接 `I0`、`I1`、`I2 disabled`、`I3 fence=1`、
+  `I4 done`、`P0 enter` 到 `P6 publish`；没有 `Z` 行（`sheng-gpu-zap=0`
+  跳过 zap），也没有 `P7`。
+- 持久槽：`[gpu tables] ... cp 1 ... live 1 ...`，
+  `[gpu preempt] ... check 0 0 0 e00002d6 ffffffff f7`。即
+  `checkCpSwitch()` 的 createVm/probeBuffer/submit 均成功，但 `waitAll`
+  返回 `kIOReturnTimeout`，`readTtbr0` 未执行，探测 VM 未释放。
+
+现加入 `gpu-ttbr=1` 强制 CPU 表切换（`tableMode()` 不再走 CP 探测），验证
+`native_adreno_publish()` 是否能返回并完成服务注册；测试脚本对
+`gpu-ttbr=[12]` 做同样的镜像内存在性校验。
