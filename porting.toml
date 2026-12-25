@@ -24,7 +24,7 @@ configuration = [
 procedure = [
   "Read https://unixnu.com/porting/device-repository and https://unixnu.com/porting/records before changing the board record.",
   "Run python3 scripts/porting-record.py check --device ../UniXNU-peridot from the paired UniXNU checkout.",
-  "Use the sypw233/UniXNU peridot/ios27 branch at commit b9ce261e28fb696816e49a01a4e57ab3ee2cc415 for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
+  "Use the sypw233/UniXNU peridot/ios27 branch at commit a566132ec52d5c586dd4ef219c3746178a6ed4ee for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
 ]
 findings = [
   "Tables merge in ARM64, SoC, OS and device order. Arrays replace inherited values, so board.toml lists the complete component, fragment, archive and patch-series selections it needs.",
@@ -41,7 +41,7 @@ completion = [
   "The pinned core branch and device component snapshots reproduce the image, and shared changes are upstreamed before claiming a build from unmodified official main.",
 ]
 limits = [
-  "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at b9ce261e28fb696816e49a01a4e57ab3ee2cc415, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
+  "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at a566132ec52d5c586dd4ef219c3746178a6ed4ee, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
   "No build or hardware result is claimed for this extracted repository snapshot. Source implementation status does not mean the current tree boots or enters a desktop.",
 ]
 next_action = [
@@ -569,23 +569,27 @@ findings = [
   "The kernel root-auth guard reads UNIXNU_DEVICE/board.toml first, so the target-local XNU build validates the source board instead of searching only the old monorepo ancestry.",
   "The package workflow fixes the personal core branch and Mu-Silicium commit, stages the licensed vendor archive from a repository secret, and uploads only one-day Actions artifacts with contents: read permission.",
   "The XnuPrelink snapshot was updated to the page-size-aware 0ac4483 implementation while retaining the peridot D17AP 24A446 symbol fixture.",
-  "A clean RELEASE host package with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 produced boot.img (85,450,752 bytes, SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5), payload.img (83,886,080 bytes, SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38), kernel.macho (78,692,352 bytes, SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3) and package.manifest.json (14,074 bytes, SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865).",
+  "An earlier clean RELEASE host package with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 produced boot.img (85,450,752 bytes, SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5), payload.img (83,886,080 bytes, SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38), kernel.macho (78,692,352 bytes, SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3) and package.manifest.json (14,074 bytes, SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865).",
   "The recorded build used UNIXNU_UNIQUE_CHIP_ID=00000001 as a reproducible host packaging placeholder. A device-bound image needs the target device's real 8-hex-digit unique chip ID.",
   "Two 2026-12-23 device attempts with the exact RELEASE boot.img completed live OKAYperidot probes, image downloads and boot requests. Camera exposure -6 and, after setting Android brightness 255 and keeping the screen awake, camera exposure -2 both produced only dark frames and an unchanged BootLog. No XNU execution or desktop result is claimed. Verified non-writing fastboot reboots restored Android slot B.",
   "The persistent BootLog already present before both 17:xx attempts has boot_id 400428784 and complete contiguous slot coverage through 213 seconds. It records launchd, backboardd, SpringBoard, AppleImage4/AMFI initialization, OS/SystemOS/Data mounts and the backboardd corpse limit, but predates these image transfers and is not attributable to them. It proves the board path has reached iOS userland, not that the exact 5718e15e7b image executed.",
   "BootLog.c's boot_log_tick() returns unless sheng-log=1 is parsed, and the process-stack worker additionally needs sheng-diag=1 with boot-ui-trace=1. The 5718e15e7b RELEASE kernel_args carried none of these, so those two attempts could not have written a new persistent BootLog even if the kernel ran; the unchanged window is not evidence that the image failed to execute.",
   "The earlier attributable log also carries the legacy display rows: [display state] d+5808 is all zero, [scanout prepare] reports prepare calls=0, and IOMFB reports CurrentPowerState=0 with CapabilityFlags=0. That boot reached userland but never prepared a scanout.",
   "board.toml now enables the diagnostic set sheng-log=1, sheng-log-sync=0, sheng-diag=1, log-display=1, boot-ui-trace=1, cpus=1 and sheng-autoreset=300 so the next temporary boot writes an attributable BootLog, records [peridot-ui-exit] and process stacks, and requests one reset into fastboot at 300 s of log time. cpus=1 matches the earlier userland boot configuration. The reset probe in that earlier log reported the SDAM cell writable (ok=1). This is a diagnostic configuration; no new device result is claimed.",
+  "The paired core peridot/ios27 branch merged upstream/main 4a9aab78c1f42c1819ad8e994da7743e4ad1e14a (8 generic arm64e patches) at a566132ec52d5c586dd4ef219c3746178a6ed4ee. The RELEASE reference build contains the 8 GiB shared-region size, rootvnode union refcount balance in kern_exec.c and 34-page bootstrap tables (BOOTSTRAP_TABLE_BYTES=139264).",
+  "scripts/patch-xnu-entry-probe.py now validates both DEVELOPMENT and RELEASE proc_prepareexit vararg layouts. The 4a9aab78-based RELEASE fileset candidate 94897c1248c9662254e141772178fb2db855e118de14d3ae77269202480b2fd5 passed mapping_complete=true with missing 0 and stubbed modules/targets/references 17/92/92; loadable and runtime_qualified remain false. Device bisection with --reset-symbol proved the RELEASE candidate returned past vm_set_page_size (014f6595, 56.84s) and panicked inside arm_vm_prot_init (e5302342, 150.43s) because RELEASE activates the !(DEVELOPMENT || DEBUG) TrustCache placement panic when DarwinBoot places TrustCache above segLOWEST.",
+  "Core commit 5b749c712a840b417ff5311be1eb8258d9e92029 restored ios-27.0.1-24A446 prelink.kernel to DEVELOPMENT (matching ipados-27.0.1-24A446 and other working OS profiles). The rebuilt 4a9aab78 DEVELOPMENT candidate eccd0492690e1b3bd0f1bbf193c0cea88ad02fc209fdb27df068bc0f8f7d76da (unresolved 0, stubbed 92) booted on hardware in capture 20261225-200342-7c7c19f998 (image 7c7c19f99897f897521c1d3446496a9229a7cb7ae5d5cd078b356a98ed2dcef6), produced a fresh attributable persistent BootLog (boot_id 507436635, msgbuf 27270 bytes), mounted OS/SystemOS/Data, started launchd (pid 1 in cs_native4k_prepare), entered GPU probeThread GMUCTX step 6 at t=10s, and then hit __stack_chk_fail (camera fatal grid 0x272d907c = stack_protector.c).",
 ]
 completion = [
   "A clean pinned base builds the kernel, payload and boot image, all pinned input digests match, the bootloader accepts only the temporary boot request and attributable logs identify the expected image and source revision.",
 ]
 limits = [
-  "The exact RELEASE package has two device attempts with no attributable execution evidence. It remains implemented rather than device-verified.",
+  "The exact RELEASE package hits the RELEASE-only arm_vm_prot_init TrustCache placement panic on DarwinBoot layouts; DEVELOPMENT is required until TrustCache placement or a kernel patch handles RELEASE.",
+  "The 4a9aab78 DEVELOPMENT boot reaches launchd and GPU GMUCTX step 6 before triggering __stack_chk_fail; desktop boot is not yet reached.",
   "Only temporary fastboot boot validation is in scope. Flash support and persistent installation are not claimed.",
 ]
 next_action = [
-  "Build the diagnostic payload, run a fresh OKAYperidot live-session probe, boot temporarily and use an attributable persistent BootLog with [peridot-ui-exit] plus independent camera evidence to identify the first backboardd or SpringBoard failure before changing any area to device-verified.",
+  "Capture the exact ___stack_chk_fail caller LR on hardware, fix the stack corruption in the GPU/GMU path, and evaluate cshash-native4k-lazy.patch so launchd exits cs_native4k_prepare quickly and advances to backboardd and SpringBoard.",
 ]
 
 [[area.evidence]]
@@ -610,6 +614,18 @@ reference = "scripts/peridot-kernel-stubs.c"
 command = "UNIXNU_OUT=/home/sypw/.cache/peridot27/port/out python3 ../UniXNU-fork/unixnu build kernel -D /mnt/f/other_project/UniXNU-peridot"
 revision = "b9ce261e28fb696816e49a01a4e57ab3ee2cc415"
 result = "The pinned core commit built the DEVELOPMENT kernel and completed 4 KiB fileset prelink; kernel/kernel.macho SHA-256 was d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3."
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/patch-xnu-entry-probe.py"
+result = "Validates both DEVELOPMENT and RELEASE proc_prepareexit vararg layouts, including the RELEASE p_exit_reason offset 0x740 and format-pointer positions, while preserving the exact stack ABI checks."
+
+[[area.evidence]]
+kind = "host"
+reference = "scripts/build-peridot-entry.py"
+command = "/home/sypw/.cache/peridot27/helpers/build-entry-metal.sh"
+revision = "a566132ec52d5c586dd4ef219c3746178a6ed4ee"
+result = "Built the 4a9aab78-based RELEASE fileset candidate 94897c1248c9662254e141772178fb2db855e118de14d3ae77269202480b2fd5 and packaged diagnostic image bd05edbb3dcfdb6d8c553f152273492f62f39b8dbe1bafcc7012581429c6e3f2; kernel.json reports mapping_complete=true, missing 0, stubbed modules/targets/references 17/92/92, loadable/runtime_qualified false; entry.json records critical exit grid 0xfffffff00a5d1230, wrapper 0xfffffff00a2ff970 and flush 0xfffffff00a8d81a0; peridot-timed-test.py --archive-only verified boot inputs. Host build only; no device boot claim."
 
 [[area.evidence]]
 kind = "source"

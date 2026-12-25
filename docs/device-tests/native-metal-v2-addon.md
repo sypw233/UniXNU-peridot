@@ -578,3 +578,37 @@ launchd 停在 `fcntl`（优先级 37），因此探测线程改用优先级 64
 `BASEPRI_KERNEL`（81）。保持 `sheng-gpu-preempt=2`，不使用
 `gpu-ttbr=1`；下一轮验证 `Z9/4`、mode 2 的 `checkCpSwitch()`、`P7`
 与 Metal 发布。
+
+## 2026-12-25 核心 4a9aab78 同步后的 Metal 诊断镜像
+
+核心 `peridot/ios27` 已合并上游 `main` `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a`
+（合并提交 `a566132ec52d5c586dd4ef219c3746178a6ed4ee`）。重建的 fileset
+candidate `94897c1248c9662254e141772178fb2db855e118de14d3ae77269202480b2fd5`
+通过构建门禁：`mapping_complete=true`、missing 0、stubbed modules/targets/references
+17/92/92，`loadable=false`、`runtime_qualified=false`。`shared-region-size.patch`
+将 shared region 扩大到 8 GiB，`rootvnode-union-refcount.patch` 修复 SystemOS
+union mount 的 rootvnode 引用计数，`assym.s` 中 `BOOTSTRAP_TABLE_BYTES=139264`
+（34 个 4 KiB 页）避免 8 GiB 映射耗尽 bootstrap tables；`vm_shared_region.o`
+与 `kern_exec.c` 的对象检查已确认对应路径存在。
+
+`patch-xnu-entry-probe.py` 现同时识别 DEVELOPMENT 与 RELEASE 的
+`proc_prepareexit` vararg ABI。RELEASE 打包安装 critical exit grid
+`0xfffffff00a5d1230`，log wrapper `0xfffffff00a2ff970`，flush
+`0xfffffff00a8d81a0`，并记录 `critical_exit_pid_format=true`。最终诊断镜像
+`bd05edbb3dcfdb6d8c553f152273492f62f39b8dbe1bafcc7012581429c6e3f2`
+（102,928,384 字节）通过 `peridot-timed-test.py --archive-only`。内核参数仍为
+`gpu-delay-ms=10000`、`sheng-gpu-metal=2`、`sheng-gpu-addon=1`、
+`sheng-gpu-preempt=2`，没有 `gpu-ttbr`。本轮未接触设备，没有新的真机日志、
+`Z9/4`、`P7` 或 Metal 阶段证据。
+
+## 2026-12-25 切回 DEVELOPMENT 内核后的首次可归属真机运行与 __stack_chk_fail
+
+核心提交 `5b749c712a840b417ff5311be1eb8258d9e92029` 将 `ios-27.0.1-24A446` 恢复为 `DEVELOPMENT` 内核 (`eccd0492...`, unresolved=0, stubbed=92), 避开 `RELEASE` 专属 `arm_vm_prot_init` TrustCache 位置 panic.
+
+capture `out/captures/20261225-200342-7c7c19f998/` (`7c7c19f9...`, 持久 BootLog `untagged-1e3ede5b`, `boot_id=507436635`) 证明 `MINPRI_KERNEL` (80) 的 `probeThread` 已在 `t=10s` (`gpu-delay-ms=10000`) 真正进入 GPU 路径, 并在 slot 5 留下:
+- `X4 GPU m9 gcc=ok cc=ok sm=ok gp=skip io=0 pw11`
+- `X5 GMUCTX step 6 running`
+- `X6 cx=0022f801>f822f800 gx=0022f801 sv=00000001`
+- `X7 SM 002d0406 4c017e18 40000016 v0 R00000000`
+
+紧随其后, 摄像头帧 `full29.jpg` 出现静态致命网格 `0x272d907c` (`"stack_protector.c"` = `__stack_chk_fail()`), 导致 `sheng-log` 停在 `t=10s`, 133.52s 由 CPU1 120s 看门狗拉回 bootloader fastboot. 尚未到达 `Z9/4`, `P7` 或 Metal 发布; 下一轮通过 `___stack_chk_fail` 调用点 LR 钩子锁定栈破坏函数.

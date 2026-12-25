@@ -1,6 +1,6 @@
 # 上游边界、配套核心分支与组件快照
 
-本仓库只发布 peridot 设备层。官方 `UniXNU/UniXNU` 始终作为只读上游，不修改也不推送。peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支，当前固定提交为 `b9ce261e28fb696816e49a01a4e57ab3ee2cc415`，基于官方 `main` 的 `6a8a3639b16b2bae452034e3701b03d8d9a4b111`。
+本仓库只发布 peridot 设备层. 官方 `UniXNU/UniXNU` 始终作为只读上游, 不修改也不推送. peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支, 当前固定提交为 `5b749c712a840b417ff5311be1eb8258d9e92029`, 已合并官方 `main` 的 `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a` 并将 `ios-27.0.1-24A446` prelink 内核恢复为 `DEVELOPMENT`.
 
 本地工作区保持两个仓库并列：
 

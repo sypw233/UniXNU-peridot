@@ -1,0 +1,42 @@
+# peridot UniXNU iOS 27 最优化调试与修改手册
+
+本文档是持续演进的操作手册, 记录经真机与主机构建验证的高效定位, 修改, 构建与验证路径. 只要发现更优路径, 随时更新本文档.
+
+## 1. 安全边界与真机会话铁律
+
+- **仅临时启动**: 始终只用 `fastboot boot`, 严禁 `fastboot flash`, 不改动 `super`, `userdata`, `vbmeta` 或永久启动分区.
+- **唯一入口**: 所有真机测试统一通过 `scripts/peridot-timed-test.py` (工作目录必须是 `UniXNU-peridot` 根目录, 否则相对路径 `out/logs/unixnu-install.log` 会找不到).
+- **串号与摄像头**: `peridot` 串号 `cbaedb69`; 连接摄像头时附带 `--camera scripts\peridot-gridcam-hd.py --persistent-report`, 保留每轮完整帧与持久 BootLog, 绝不合并两者的投票.
+- **判断硬复位 vs 菜单冻结**:
+  - BootLog 未变化只说明 XNU 尚未到达 `sheng-log` 写入阶段, 不代表设备没重启.
+  - 摄像头里残留的 UniXNU 菜单是旧 framebuffer 内容, 不是菜单冻结.
+  - 通过 `adb shell getprop persist.sys.boot.reason.history` (出现 `bootloader,<ts>`) 与 `vendor.minidump.crash_reason` (`other_hardreset`) 判断是否真正发生过内核启动与复位.
+
+## 2. 快速定位早期内核挂点 (二分法)
+
+当新镜像在写入持久 BootLog 之前就触发看门狗复位 (例如 `wd90/120` 下约 150s 回到 Android, 其中 120s 为 CPU1 绝对看门狗 + ~30s Android 启动):
+
+1. **利用 `--reset-symbol` 做函数级二分**:
+   - `scripts/build-peridot-entry.py` 支持 `--reset-symbol <sym> --reset-symbol-in <caller>` (不带前导下划线), 在 `<caller>` 调用 `<sym>` 返回后立刻触发 PSCI `SYSTEM_RESET`.
+   - 正常到达并复位的轮次约 **53-57s** 回到 Android (`~20s` bootloader/内核前期 + `3s` 延迟 + `~30s` Android 启动); 未到达则在 **150s** 左右由 120s 绝对看门狗拉回.
+   - 关键里程碑链: `mmu_enable` -> `arm_init` -> `PE_init_platform` -> `cpu_init` -> `processor_bootstrap` -> `arm_vm_init` (`vm_set_page_size` -> `arm_vm_prot_init` -> `set_mmu_ttb_alternate` -> `set_mmu_ttb` -> `pmap_bootstrap`) -> `kptimer_curcpu_up` -> `PE_init_cpu` -> `machine_startup`.
+   - 注意调用顺序: 不要先测靠后的调用点再误判前置函数正常, 先用 `llvm-nm` + 直接解码 `bl` 指令列出函数内完整调用序列再二分.
+
+2. **排查 DEVELOPMENT vs RELEASE 差异**:
+   - 所有正常进入桌面的 UniXNU OS profile (`ipados-27.0.1-24A446`, `macos-27.3-26C5035r`, `ipados-26.5.2-23F84`, `ipados-17.7.11-21H461`) 均以 `DEVELOPMENT` (`build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf`) 作为 `kernel.prelink.kernel`, 而 `fileset-reference/mach.release.bcm2837.unstripped.noctf` 只用于 `--fileset-reference` 符号对齐.
+   - **已知致命陷阱**: 若误将 `kernel.prelink.kernel` 指向 `RELEASE` 内核, `osfmk/arm64/arm_vm_init.c` 的 `arm_vm_prot_init()` 会激活 `#if !(DEVELOPMENT || DEBUG)` 分支, 因 `DarwinBoot` 的 `PlaceImage()` 将 `TrustCache` 放在内核之后 (`trustCacheRegion > segLOWEST`), 触发无条件 `panic("TrustCache region is in an unexpected place")`, 并在 `_panic` 挂钩里静默等待 120s 看门狗.
+
+## 3. WSL 构建与 Pairing-Pin 最优化流程
+
+- **避免 PowerShell -> WSL 引号破坏**: Windows PowerShell 传给 `wsl -e bash -lc '...'` 的多行脚本若含双引号/heredoc 会被 CreateProcess 吞引号. 复杂 WSL 命令一律写成 `.sh` / `.py` 脚本文件再 `wsl -e bash /mnt/...` 执行.
+- **保持两份源码同步**: 修改 `UniXNU` (如 `profiles/`, `patches/`, `scripts/`) 或 `UniXNU-peridot` (`scripts/patch-xnu-entry-probe.py`, `scripts/build-peridot-entry.py`) 后, 必须同步复制到 WSL 缓存树 `/home/sypw/.cache/peridot27/port/` 与 `/home/sypw/.cache/peridot27/helpers/aligned-pack/entry-root/pack/`.
+- **Pairing-Pin 快速 Rebase (避免重跑掉配对与 ApplePMGR 被 stub)**:
+  1. 重建 native 内核后, 先跑一次 Pass 1 `unixnu prelink` 生成新鲜 `kernel.map.json` (供共有函数获取最新 native 地址).
+  2. 以同 flavor (`DEVELOPMENT`) 的旧 pin (`aligned-kernel.map.json`) 为基底, 共有 key 取新鲜 native 地址, pin 独有 key 用 `llvm-nm-18` 在新 native 里唯一解析, 同时更新 `inputs.native_sha256` 与 **`reference_sha256`** (注意: 若漏更新 `reference_sha256`, `emit_prelink.py` 会直接丢弃缓存 map 并退回 ~427 stubbed!).
+  3. 同步写入 `aligned-kernel.map.json`, `kernel/kernel.map.json` 和 artifact map 后再跑 Pass 2 `unixnu prelink`, 验证 `unresolved closure references: 0; stubbed functions: ~92`.
+
+## 4. 真机迭代节奏优化
+
+- **快速验证轮 (默认)**: 打包时设 `PROBE_SHENG_AUTORESET=80 PROBE_WD_IDLE=90 PROBE_WD_MAX=120`, 兼顾 65s 诊断导出 (`sheng-diag-export=65`), 完整持久 BootLog 刷盘与 80s 自动回 Android, 单轮闭环 ~2 分钟.
+- **长程桌面/图形轮**: 确认早期启动与核心守护进程稳定后再放宽到 `sheng-autoreset=300` / `wd420/600` 观察 SpringBoard 与桌面交互.
+- **优先参考已完成移植的 OS profile**: 遇到 iOS 27 用户态/AMFI/dyld/APFS/图形问题, 先对比 `../UniXNU/profiles/os/ipados-27.0.1-24A446/` 与 `macos-27.3-26C5035r/` 的补丁与配置, 复用上游已验证方案, 减少重复试错.

@@ -153,6 +153,10 @@ early_reset.add_argument('--reset-at-arm-init', action='store_true',
                          help='diagnostic image for checking entry to arm_init')
 early_reset.add_argument('--reset-before-platform-init', action='store_true',
                          help='diagnostic image for checking the first platform init call')
+early_reset.add_argument('--reset-symbol', metavar='SYMBOL',
+                         help='stage 4 reset after this call returns, keeping the progress grid')
+parser.add_argument('--reset-symbol-in', metavar='FUNCTION', default='arm_init',
+                    help='function that calls --reset-symbol (default: arm_init)')
 parser.add_argument('--lock-grid', action='store_true',
                     help='capture LR entering lock assertion helpers in fatal diagnostics')
 storage = parser.add_mutually_exclusive_group()
@@ -278,6 +282,14 @@ if args.progress_grid and (args.checkpoint != 'unmappedPanic' or args.caller_shi
 if (args.reset_at_mmu_enable or args.reset_at_arm_init or args.reset_before_platform_init) and not (
         args.ufs_root and args.timer and args.progress_grid):
     parser.error('the early reset checkpoint requires the timed UFS root probe')
+if args.reset_symbol and not (args.fileset and args.timer and args.progress_grid and args.ufs_root):
+    parser.error('--reset-symbol requires the timed fileset progress-grid probe')
+if args.reset_symbol and args.cpu_init != 3:
+    parser.error('--reset-symbol requires --cpu-init 3')
+if args.reset_symbol_in != 'arm_init' and not args.reset_symbol:
+    parser.error('--reset-symbol-in requires --reset-symbol')
+if args.reset_symbol and args.reset_symbol.startswith('_'):
+    parser.error('--reset-symbol takes the source name without a leading underscore')
 if args.caller_shift is not None and args.checkpoint != 'unmappedPanic':
     parser.error('caller timing requires unmappedPanic')
 if args.allow_unqualified_fileset and not args.fileset:
@@ -392,6 +404,8 @@ if args.reset_at_arm_init:
     out = out.with_name(out.name + '-arm-init-reset')
 if args.reset_before_platform_init:
     out = out.with_name(out.name + '-platform-init-reset')
+if args.reset_symbol:
+    out = out.with_name(out.name + '-rs-' + args.reset_symbol)
 if args.data_ramdisk:
     data_uuid, data_size = inspect_data(args.data_ramdisk)
     header = (tree / 'build/xnu/owner-data-volume.h').read_text().splitlines()
@@ -527,6 +541,16 @@ if symbol in ('trustFirstPanic', 'unmappedPanic'):
                                 entry_probe_reset_before=True)
     else:
         board['payload'].update(title=f'peridot {symbol} - panic screen', entry_probe_reset_delay=0)
+if args.reset_symbol:
+    # Stage 4 reports whether one specific call returned.  It replaces the
+    # fatal-diagnostic site, so the progress grid keeps reporting until then.
+    board['payload'].update(
+        title=f'peridot after {args.reset_symbol} in {args.reset_symbol_in}',
+        entry_probe_reset_delay=delay,
+        entry_probe_reset_after='_' + args.reset_symbol,
+        entry_probe_reset_in='_' + args.reset_symbol_in,
+        entry_probe_reset_before=False,
+    )
 if args.timer:
     board['payload'].update(
         peridot_timer=True,
@@ -792,6 +816,10 @@ with tempfile.TemporaryDirectory() as tmp:
     if args.reset_before_platform_init:
         report['checkpoint'] = 'PSCI reset before PE_init_platform'
         report['reset_before_platform_init'] = True
+    if args.reset_symbol:
+        report['checkpoint'] = f'{args.reset_symbol_in}:after {args.reset_symbol}'
+        report['reset_symbol'] = args.reset_symbol
+        report['reset_symbol_in'] = args.reset_symbol_in
     (out / img.name).write_bytes(data)
     (out / 'entry.json').write_text(json.dumps(report, indent=2) + '\n')
     print(report['image_sha256'], out / img.name)

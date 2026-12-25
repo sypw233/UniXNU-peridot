@@ -771,7 +771,7 @@ def add_amfi_getter_grid(data, base, console, tmp, hold=False):
     return (renderer + len(code) + 15) & ~15
 
 
-def add_init_reason_grid(data, symbols, grid, base, tmp):
+def add_init_reason_grid(data, symbols, grid, base, tmp, fallback_range=None):
     """Read Darwin varargs at the fatal initproc SIGKILL call only."""
     fmt = b'unexpected SIGKILL of %s %s with reason -- namespace %d code 0x%llx description %.800s\0'
     hits = []
@@ -790,7 +790,7 @@ def add_init_reason_grid(data, symbols, grid, base, tmp):
     if len(hits) != 1:
         print(f'initproc reason grid skipped: expected one verified call, found {len(hits)}')
         return base
-    code = assemble('''.text
+    source = '''.text
 .global _start
 _start:
   ldr w1, [sp, #16]
@@ -804,15 +804,30 @@ _start:
   cset w2, ne
   bfi w0, w2, #15, #1
   b draw_reason
-''', base, {'draw_reason': grid + 20}, tmp)
+'''
+    targets = {'draw_reason': grid + 20}
+    code = assemble(source, base, targets, tmp)
     start = file_offset(base)
-    if (not code or base + len(code) > PANIC_CAVE_END or any(data[start:start+len(code)])
-            or struct.unpack_from('<I', data, file_offset(grid+20))[0] != 0xd5034fdf):
+    if not code or struct.unpack_from('<I', data, file_offset(grid + 20))[0] != 0xd5034fdf:
         raise SystemExit('Unexpected init reason grid placement')
-    data[start:start+len(code)] = code
-    struct.pack_into('<I', data, file_offset(hits[0]), branch(hits[0], base))
+    placement = base
+    end = base + len(code)
+    if (end > PANIC_CAVE_END or file_offset(end - 1) != start + len(code) - 1
+            or any(data[start:start + len(code)])):
+        if fallback_range is None:
+            raise SystemExit('Unexpected init reason grid placement')
+        placement = find_exec_zero_cave(data, len(code), fallback_range[0], fallback_range[1])
+        relocated = assemble(source, placement, targets, tmp)
+        if len(relocated) != len(code):
+            raise SystemExit('Init reason grid changed size after relocation')
+        code = relocated
+        start = file_offset(placement)
+        end = base
+        print(f'initproc reason grid relocated {base:#x} -> {placement:#x}')
+    data[start:start + len(code)] = code
+    struct.pack_into('<I', data, file_offset(hits[0]), branch(hits[0], placement))
     print(f'initproc reason grid {hits[0]:#x}')
-    return (base + len(code) + 15) & ~15
+    return (end + 15) & ~15
 
 
 def add_user_records(data, symbols, diag, tmp):
@@ -1060,8 +1075,49 @@ resume_sig:
 
 
 EXIT_FORMATS = (
-    (-104, b'%s -- no exit reason available -- (signal %d, exit status %d %s)\0'),
-    (-20, b'%s %s -- exit reason namespace %d subcode 0x%llx description: %.800s\0'),
+    b'%s -- no exit reason available -- (signal %d, exit status %d %s)\0',
+    b'%s %s -- exit reason namespace %d subcode 0x%llx description: %.800s\0',
+)
+
+EXIT_ABI_LAYOUTS = (
+    (
+        {
+            -112: 0xa90123f6,
+            -108: 0xa90053f5,
+            -96: 0x14000015,
+            -60: 0xf943d669,
+            -32: 0xa901afea,
+            -28: 0xa900a7f5,
+            -24: 0xf90003e8,
+            -12: 0x52800000,
+            -8: 0xd2800001,
+            -4: 0x52840402,
+        },
+        (-104, -20),
+    ),
+    (
+        {
+            -112: 0xf268001f,
+            -108: 0x9a880128,
+            -104: 0xa90123f6,
+            -100: 0xa90053f5,
+            -88: 0x14000013,
+            -60: 0xf268001f,
+            -56: 0x9a880128,
+            -52: 0xf943a269,
+            -48: 0xf9400d2a,
+            -44: 0xf100029f,
+            -40: 0x9a9402eb,
+            -36: 0xb9401529,
+            -32: 0xa901afea,
+            -28: 0xa900a7f5,
+            -24: 0xf90003e8,
+            -12: 0x52800000,
+            -8: 0xd2800001,
+            -4: 0x52840402,
+        },
+        (-96, -20),
+    ),
 )
 
 
@@ -1122,14 +1178,24 @@ def add_exit_grid(data, symbols, grid, base, tmp, log_wrapper=None):
         print(f'critical exit grid skipped: expected one proc_prepareexit call, found {len(hits)}')
         return base
     site, _ = hits[0]
-    for delta, expected in ((-112, 0xa90123f6), (-108, 0xa90053f5), (-96, 0x14000015),
-                            (-60, 0xf943d669),
-                            (-32, 0xa901afea), (-28, 0xa900a7f5), (-24, 0xf90003e8),
-                            (-12, 0x52800000), (-8, 0xd2800001), (-4, 0x52840402)):
-        if struct.unpack_from('<I', data, file_offset(site + delta))[0] != expected:
-            print(f'critical exit grid skipped: unexpected ABI at {site+delta:#x}')
-            return base
-    for delta, fmt in EXIT_FORMATS:
+    layout = None
+    first_mismatch = None
+    for expected, format_deltas in EXIT_ABI_LAYOUTS:
+        mismatch = None
+        for delta, word in expected.items():
+            if struct.unpack_from('<I', data, file_offset(site + delta))[0] != word:
+                mismatch = site + delta
+                break
+        if mismatch is None:
+            layout = format_deltas
+            break
+        if first_mismatch is None:
+            first_mismatch = mismatch
+    if layout is None:
+        print(f'critical exit grid skipped: unexpected ABI at {first_mismatch:#x}')
+        return base
+    format_deltas = layout
+    for delta, fmt in zip(format_deltas, EXIT_FORMATS):
         page, add = struct.unpack_from('<II', data, file_offset(site + delta))
         if page & 0x9f00001f != 0x90000003 or add & 0xffc003ff != 0x91000063:
             print('critical exit grid skipped: unexpected format pointer')
@@ -1297,9 +1363,17 @@ def assemble(source, va, symbols, workdir):
     clang = shutil.which('clang') or '/opt/homebrew/opt/llvm/bin/clang'
     lld = shutil.which('ld.lld') or '/opt/homebrew/opt/llvm/bin/ld.lld'
     objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
+    nm = shutil.which('llvm-nm') or '/opt/homebrew/opt/llvm/bin/llvm-nm'
     subprocess.run([clang, '--target=aarch64-none-elf', '-c', asm, '-o', obj], check=True)
     subprocess.run([lld, f'-Ttext={va:#x}', *[f'--defsym={name}={value:#x}' for name, value in symbols.items()], '-e', '_start', obj, '-o', elf], check=True)
     subprocess.run([objcopy, '-O', 'binary', elf, binary], check=True)
+    starts = []
+    for line in subprocess.run([nm, '-n', str(elf)], capture_output=True, text=True, check=True).stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2] == '_start':
+            starts.append(int(parts[0], 16))
+    if starts != [va]:
+        raise SystemExit(f'Assembled _start {starts} does not match placement {va:#x}')
     return binary.read_bytes()
 
 
@@ -1360,8 +1434,15 @@ def main():
     arm_init_reset = args.reset_at_arm_init or args.reset_before_platform_init
     if arm_init_reset and not args.caller_data:
         parser.error('the arm_init reset probes require the fileset diagnostics layout')
-    if (args.caller_data or args.caller_shift is not None) and not (args.reset_before and args.peridot_timer and
-            args.function == '_unixnu_fileset_unmapped' and args.reset_after == '_panic'):
+    fatal_caller = (args.reset_before and args.peridot_timer and
+                    args.function == '_unixnu_fileset_unmapped' and args.reset_after == '_panic')
+    # An earlier stage 4 site only needs the reserved caller scratch to keep the
+    # diagnostics layout identical; the fatal caller grid itself never runs.
+    early_stage4 = (args.peridot_timer and args.progress_grid and args.reset_after is not None
+                    and args.reset_after != '_panic')
+    if args.caller_shift is not None and not fatal_caller:
+        parser.error('caller timing is only available at the fatal unmapped call')
+    if args.caller_data and not (fatal_caller or early_stage4):
         parser.error('caller timing is only available at the fatal unmapped call')
     if args.reset_before and not args.reset_after:
         raise SystemExit('--reset-before requires --reset-after')
@@ -1495,7 +1576,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         if args.peridot_timer:
-            timer = max(CAVES.values()) + CAVE_SIZE
+            timer = (max(CAVES.values()) + CAVE_SIZE + 15) & ~15
             timer_source = (ROOT / 'scripts/peridot-timer.S').read_text()
             timer_limits = watchdog_constants(timer_source)
             requested_limits = {
@@ -1561,13 +1642,15 @@ def main():
                 extra += 80
             if args.progress_grid:
                 extra = add_progress_grid(data, symbols, extra, console, Path(tmp))
-                extra = add_init_reason_grid(data, symbols, grid, extra, Path(tmp))
-                if any(stage == 3 for _, stage, _ in sites):
-                    raise SystemExit('Stage 3 is reserved for user exception records')
-                add_user_records(data, symbols, diag, Path(tmp))
                 slot_va, slot_bytes = loader_stub_slot(data)
                 padding_start = slot_va + len(slot_bytes)
                 padding_end = (padding_start + 4095) & ~4095
+                extra = add_init_reason_grid(
+                    data, symbols, grid, extra, Path(tmp),
+                    fallback_range=(padding_start, padding_end))
+                if any(stage == 3 for _, stage, _ in sites):
+                    raise SystemExit('Stage 3 is reserved for user exception records')
+                add_user_records(data, symbols, diag, Path(tmp))
                 padding_start = add_sigabrt_records(
                     data, symbols, diag, kernel_names['_initproc'],
                     padding_start, padding_end, Path(tmp))
@@ -1660,6 +1743,26 @@ _start:
                     word(panic) != 0xd503237f or word(panic + 4) != 0xd10083ff):
                 raise SystemExit('Unexpected panic prologue or caller grid entry')
             struct.pack_into('<I', data, file_offset(panic + 4), branch(panic + 4, grid + 8))
+            stack_chk = kernel_names.get('___stack_chk_fail')
+            if (args.progress_grid and stack_chk is not None
+                    and word(stack_chk) == 0xd503237f and word(stack_chk + 4) == 0xd10083ff):
+                chk_base = find_exec_zero_cave(data, 16, padding_start, padding_end)
+                chk_branch = branch(chk_base + 12, grid + 20)
+                chk_code = assemble(f'''\
+.text
+.global _start
+_start:
+  mov w0, w30
+  mov w1, #4
+  bfi w0, w1, #28, #4
+  .inst {chk_branch:#x}
+''', chk_base, {}, Path(tmp))
+                if len(chk_code) != 16:
+                    raise SystemExit('Unexpected stack_chk_fail caller grid size')
+                chk_off = file_offset(chk_base)
+                data[chk_off:chk_off + len(chk_code)] = chk_code
+                struct.pack_into('<I', data, file_offset(stack_chk + 4), branch(stack_chk + 4, chk_base))
+                print(f'stack_chk_fail caller grid {stack_chk + 4:#x} -> {chk_base:#x}')
             fault, _ = find_call(data, symbols, '_panic_with_thread_kernel_state', '_panic', 1)
             # Verify the saved state PC load and Darwin variadic argument layout.
             if (word(fault - 0xc0) != 0xf9408688 or word(fault - 0x10) != 0xa900b3e8 or
@@ -1686,7 +1789,8 @@ _start:
                 raise SystemExit(f'Stage {stage} padding was used by another probe')
             if arm_init_reset and stage == 4:
                 source = SOURCES[3].format(ticks=TIMEBASE)
-            elif args.caller_data and stage == 4:
+            elif (args.caller_data and stage == 4
+                  and args.function == '_unixnu_fileset_unmapped'):
                 if word(site - 12) != 0xf90003fe:
                     raise SystemExit('Expected saved return PC')
                 struct.pack_into('<I', data, stage_start, branch(CAVES[stage], grid))

@@ -51,7 +51,7 @@
 
 ## 构建
 
-完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，当前固定提交为 `b9ce261e28fb696816e49a01a4e57ab3ee2cc415`。
+完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支, 当前固定提交为 `5b749c712a840b417ff5311be1eb8258d9e92029`.
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) 仅作为只读上游，未修改的官方 `main` 无法单独构建完整镜像。构建入口、共享改动边界和组件来源见 [docs/upstreaming.md](docs/upstreaming.md)。
 

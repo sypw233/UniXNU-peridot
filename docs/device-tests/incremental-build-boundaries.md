@@ -976,3 +976,50 @@ launchd 仍停在 `fcntl`；线程没有进入 GPU 路径。现改为
 `MINPRI_KERNEL`（80），这是正常内核线程优先级，仍低于日志线程的 81。
 保持 `sheng-gpu-preempt=2`、不使用 `gpu-ttbr=1`；下一轮验证连续
 `Z9/4`、mode 2 的 `checkCpSwitch()`、`P7` 与 Metal 发布。
+
+## 2026-12-25 核心合并 4a9aab78 与 RELEASE 诊断 ABI
+
+`peridot/ios27` 已合并上游 `main` `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a`，
+合并提交为 `a566132ec52d5c586dd4ef219c3746178a6ed4ee`。本次新增并全部无冲突
+应用的通用 arm64e 补丁为 `kqueue-wl-discover-only.patch`、
+`jetsam-thread-wake-guard.patch`、`prelinked-corecrypto-start.patch`、
+`rootvnode-union-refcount.patch`、`host-vm-stats-count-ratelimit.patch`、
+`memwired-booter-size-accounting.patch`、`swapin-io-priority.patch` 和
+`shared-region-size.patch`。
+
+WSL 构建树重建了 RELEASE reference 与 DEVELOPMENT 内核。RELEASE reference
+SHA-256 为 `6738b4557927256555ac4547ebea5594886e1a72c4526167eae5f5fd3613d825`，
+最终 fileset candidate 为 `94897c1248c9662254e141772178fb2db855e118de14d3ae77269202480b2fd5`
+（80,838,656 字节）。`kernel.json` 报告 `mapping_complete=true`、missing 0、
+stubbed modules/targets/references 17/92/92，`loadable=false`、
+`runtime_qualified=false`。对象检查确认 `vm_shared_region.o` 使用
+`0x200000000`（8 GiB），`kern_exec.c` 包含 `root_ref_balanced` 路径，
+`assym.s` 的 `BOOTSTRAP_TABLE_BYTES` 为 139264（34 个 4 KiB 页）。
+
+首次打包在 `patch-xnu-entry-probe.py` 的 `proc_prepareexit` ABI 检查处失败：
+旧检查只接受 DEVELOPMENT 布局（`p_exit_reason` 偏移 0x7a8、格式指针在
+site-104）。RELEASE reference 的 `p_exit_reason` 偏移为 0x740，reason 路径的
+`tst/csel` 顺序和格式指针位置也不同。脚本现同时校验 DEVELOPMENT 与 RELEASE
+两套精确 ABI；RELEASE 打包成功，`critical exit grid` 安装在
+`0xfffffff00a5d1230`，log wrapper 为 `0xfffffff00a2ff970`，flush 为
+`0xfffffff00a8d81a0`，`critical_exit_pid_format=true`。
+
+最终诊断镜像
+`bd05edbb3dcfdb6d8c553f152273492f62f39b8dbe1bafcc7012581429c6e3f2`
+（102,928,384 字节）通过 `peridot-timed-test.py --archive-only`，验证后的
+boot inputs 保存在 `out/artifacts/driver-fileset/boot-inputs/bd05edbb3dcfdb6d8c553f152273492f62f39b8dbe1bafcc7012581429c6e3f2/`。
+本轮只做主机构建与归档校验，未执行 fastboot/ADB，也不声称真机启动结果。
+
+## 2026-12-25 RELEASE arm_vm_prot_init TrustCache panic 二分与 DEVELOPMENT 恢复
+
+`bd05edbb` 及后续基于 RELEASE candidate `94897c12` 的真机尝试均在 150s 左右触发 120s 绝对看门狗硬复位 (`persist.sys.boot.reason.history` 记录 `bootloader,<ts>`, `vendor.minidump.crash_reason=other_hardreset`), BootLog 未变化只说明 XNU 未到达 `sheng-log`, 摄像头中残留的 UniXNU 菜单为旧 framebuffer 内容.
+
+新增 `build-peridot-entry.py --reset-symbol/--reset-symbol-in` 逐点二分确认:
+- `mmu_enable` (`0ca5219e`, 52.96s), `arm_init` (`b203b711`, 54.74s), `PE_init_platform` (`f5798ad8`, 56.56s), `cpu_init` (`535f9f9c`, 56.77s), `processor_bootstrap` (`95d6b9fe`, 56.22s), `arm_vm_init:vm_set_page_size` (`014f6595`, capture `20261225-195124-014f659574`, 56.84s) 均正常返回.
+- `arm_vm_init:arm_vm_prot_init` (`e5302342`, capture `20261225-194455-e53023420b`, 150.43s) 与 `arm_vm_init:set_mmu_ttb` (`138878e5`, 150.97s) 未返回.
+
+源码核对确认 `osfmk/arm64/arm_vm_init.c` 的 `arm_vm_prot_init()` 在 `#if !(DEVELOPMENT || DEBUG)` 下要求 `/chosen/memory-map/TrustCache` 位于 `segLOWEST` 之前, 而 `DarwinBoot` 的 `PlaceImage()` 将 `TrustCache` 置于内核之后, 导致 RELEASE 内核无条件触发 `panic("TrustCache region is in an unexpected place")`. 其余已工作 OS profile (`ipados-27.0.1-24A446`, `macos-27.3-26C5035r` 等) 均以 `DEVELOPMENT` 内核做 prelink, 仅 `ios-27.0.1-24A446/profile.toml` 误指为 `RELEASE`.
+
+核心提交 `5b749c712a840b417ff5311be1eb8258d9e92029` 已将 `ios-27.0.1-24A446/profile.toml` 恢复为 `mach.development.bcm2837.unstripped.noctf`. 同步 rebase pairing-pin (`9541` 函数 / `794` 数据项) 并更新 `reference_sha256` 后, 新 DEVELOPMENT candidate `eccd0492690e1b3bd0f1bbf193c0cea88ad02fc209fdb27df068bc0f8f7d76da` (84,541,440 字节) 达到 `unresolved=0, stubbed=92`. `patch-xnu-entry-probe.py` 补齐 `add_init_reason_grid` 零填充重定位与 `___stack_chk_fail` 调用点 LR 捕获.
+
+真机运行 `dev-4a9aab7-80s` (`7c7c19f99897f897521c1d3446496a9229a7cb7ae5d5cd078b356a98ed2dcef6`, capture `20261225-200342-7c7c19f998`) 立即越过 `arm_vm_init`, 回收全新持久 BootLog (`boot_id=507436635`, `msgbuf=27270` 字节), 完整挂载 OS / SystemOS / Data 并进入 `launchd` (pid 1, `cs_native4k_prepare`). `t=10s` (`gpu-delay-ms=10000`) 触发 GPU `probeThread` (`MINPRI_KERNEL=80`) 进入 `GMUCTX step 6 running` 后, 摄像头帧 `full29.jpg` 出现致命网格 `0x272d907c` (`"stack_protector.c"` = `__stack_chk_fail()`), 随后由 120s 看门狗拉回 fastboot. 下一步通过 `___stack_chk_fail` LR 钩子锁定栈溢出函数并评估引入 `cshash-native4k-lazy.patch`.
