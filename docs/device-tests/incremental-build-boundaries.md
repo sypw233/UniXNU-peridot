@@ -893,3 +893,15 @@ secure-mode fence 后的睡眠路径；空闲页统计改为立即采样。
 
 现恢复 `IOSleep(2000)`，优先用运行期启动参数跳过 zap 路径，避免再次改变
 原生内核字节，同时保留可归因的 `Z7` 复现基线。
+
+## 2026-12-25 运行期跳过 zap 以继续发布探针
+
+重建恢复 `IOSleep(2000)` 后，`kernel.macho` 的 source 再次精确回到
+`6a95749f0d748c88b0ad303b4315ec2575aff3fa47491e966b518ba1a4ec9893`，与归档
+`fe265…` 内核一致。`board.toml` 临时在 `sheng-gpu-power=9` 后加入
+`sheng-gpu-zap=0`，使 `probeThread` 跳过 `zapAndSecure()`（也跳过其尾部
+睡眠），直接验证 `irqAndTimer` 与发布阶段。
+
+`scripts/peridot-timed-test.py` 允许这一可选启动参数，并要求该字符串确实
+存在于 boot image 中；未携带该参数的旧镜像仍按原规则校验。该配置只用于
+定位 `I4/P0…P7`，不表示 zap 认证或 secure-mode 退出已经完成。

@@ -248,7 +248,19 @@ if legacy_display_scale is not None:
 expected_kernel_args.append("cpus=1")
 if j["ufs_probe"] != 0:
     raise ValueError("Check failed for j['ufs_probe']")
-if j["kernel_args"].split() != expected_kernel_args:
+actual_kernel_args = j["kernel_args"].split()
+zap_args = [arg for arg in actual_kernel_args if arg.startswith("sheng-gpu-zap=")]
+if len(zap_args) > 1 or any(
+    re.fullmatch(r"sheng-gpu-zap=[0-4]", arg) is None for arg in zap_args
+):
+    raise ValueError("Invalid sheng-gpu-zap kernel argument")
+if zap_args:
+    if zap_args[0].encode() not in image:
+        raise ValueError("sheng-gpu-zap kernel argument is not present in the boot image")
+    expected_kernel_args.insert(
+        expected_kernel_args.index("sheng-gpu-power=9") + 1, zap_args[0]
+    )
+if actual_kernel_args != expected_kernel_args:
     raise ValueError("Unexpected kernel arguments in entry.json")
 if not (
     j["mode"] == "fileset-probe"
