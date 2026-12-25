@@ -831,3 +831,18 @@ SPI attach（`sheng-gpu-irq=1` 可恢复），继续验证 NOP fence、wrapper �
   fence 已完成后没有作用，却使函数未返回。
 
 现删除 `I3` 后的 20 ms 等待并增加 `I4 done` 返回日志。
+
+## 2026-12-25 删除等待后 Z7 阶段出现可复现回归
+
+**真机结果**：
+
+- 镜像 `5037c46aa6a05e4145a0dbe731d7c1f04cf52a35f6ec176f95cc422bea35e5b0`，
+  source `7f2a446afc394856661af9bb0eb2b90116d3f7e43e2925b21da4cd1af5b0fad1`。
+- capture `out/captures/20261225-091552-5037c46aa6/` 与复跑
+  `out/captures/20261225-092445-5037c46aa6/` 都停在 `Z7/4`，未再出现 `Z9`；
+  两轮持久日志都只到 10 秒。
+- 源码改动只在 `irqAndTimer`，但删除 `IOSleep` 后镜像在更早的 zap secure-mode
+  fence 阶段稳定挂起，表现为布局/时序敏感的回归。
+
+现恢复 `IOSleep(20)` 代码，但仅在 `sheng-gpu-irq=1` 时执行；默认轮询路径不等待，
+同时保留 `I4` 日志。下一轮验证能否回到 `I3→I4→P0`。

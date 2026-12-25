@@ -874,6 +874,7 @@ void irqAndTimer() {
     uint32_t nop = 0;
     const bool fenced = AdrenoPM4Type7(0x10, 0, &nop) == AdrenoPM4Success && cpFence(&nop, 1);
     IOLog("UKE GPU I3 fence=%d count=%u/%u seen=%x\n", fenced ? 1 : 0, q[2], gIrqCount, gIrqSeen);
+    if (useIrq) IOSleep(20);
     q[3] = gIrqCount;
     q[4] = gIrqSeen;
     q[5] = gpuRd(A740_RBBM_INT_0_STATUS);

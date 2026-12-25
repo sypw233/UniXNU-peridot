@@ -480,3 +480,11 @@ aperture/publish 阶段日志。
 在 capture `out/captures/20261225-090034-7615abf1a5/` 中记录 `I3 fence=1`
 后没有 `P0`。原因是 `I3` 后还有第二个 `IOSleep(20)`；该诊断等待已删除并加
 `I4 done` 日志。
+
+## 2026-12-25 删除等待后 Z7 阶段出现可复现回归
+
+镜像 `5037c46aa6a05e4145a0dbe731d7c1f04cf52a35f6ec176f95cc422bea35e5b0`
+（source `7f2a446afc394856661af9bb0eb2b90116d3f7e43e2925b21da4cd1af5b0fad1`）
+在 capture `out/captures/20261225-091552-5037c46aa6/` 与复跑
+`out/captures/20261225-092445-5037c46aa6/` 中都只到 `Z7/4`，没有 `Z9`。
+现恢复 `IOSleep(20)` 但仅在 `sheng-gpu-irq=1` 时执行，避免轮询路径等待。
