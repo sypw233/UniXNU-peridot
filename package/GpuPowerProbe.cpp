@@ -874,7 +874,6 @@ void irqAndTimer() {
     uint32_t nop = 0;
     const bool fenced = AdrenoPM4Type7(0x10, 0, &nop) == AdrenoPM4Success && cpFence(&nop, 1);
     IOLog("UKE GPU I3 fence=%d count=%u/%u seen=%x\n", fenced ? 1 : 0, q[2], gIrqCount, gIrqSeen);
-    IOSleep(20);
     q[3] = gIrqCount;
     q[4] = gIrqSeen;
     q[5] = gpuRd(A740_RBBM_INT_0_STATUS);
@@ -883,6 +882,7 @@ void irqAndTimer() {
     snprintf(row, sizeof row, "I a%x b%x r%llx n%u/%u%c l%x s%x M%d", q[0], q[1], (unsigned long long)router, q[2], q[3],
              fenced ? '+' : '-', q[4], q[5], matched);
     setRow(3, row);
+    IOLog("UKE GPU I4 done\n");
 }
 
 // Heap-allocated on demand rather than statically placed in (__DATA,__data) (~35 KiB combined),

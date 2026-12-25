@@ -819,3 +819,15 @@ SPI attach（`sheng-gpu-irq=1` 可恢复），继续验证 NOP fence、wrapper �
 
 下一镜像记录 attach、preemption、coherence、timer、aperture 和 publish 各阶段，
 定位具体阻塞点。
+
+## 2026-12-25 I3 后仍停在 irqAndTimer 尾部
+
+**真机结果**（capture `out/captures/20261225-090034-7615abf1a5/`）：
+
+- 镜像 `7615abf1a58f09931528467dd3ac39e021342b07dbe7def944524affafd330c2`，
+  source `b0ea643bbcbbab31d95269f9b4f73f235b1a5c6edd0dfecabf274e7d684ada14`。
+- `msgbuf` 到 `I3 fence=1 count=0/0 seen=0`，但没有 `P0`。
+- `I3` 位于第二个 `IOSleep(20)` 之前；该等待原本只给 IRQ 留时间，轮询
+  fence 已完成后没有作用，却使函数未返回。
+
+现删除 `I3` 后的 20 ms 等待并增加 `I4 done` 返回日志。

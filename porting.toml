@@ -404,6 +404,7 @@ findings = [
   "Capture 20261225-081613-53fe8083ee booted image 53fe8083ee5820f9f81e6be5f45b7fa04f0f3a3279f6f3e24cacbb60b84b87a9 (source 88b8cc43ae5ea15e5edc04ccb5a34fb4c2e19e8c74b428d58f9ce19c669c6f06) with the memcpy diagnostic disabled. msgbuf recorded I0 enter, I1 memcpy=-100 and I2 attach=0 readback=a003 router=0, so SPI 332 attached and enabled, but no I3 followed. The stall is therefore after attach in the 20ms wait or first NOP fence; CP_CACHE_FLUSH_TS was still pending before attach and could cause an interrupt storm immediately. The pending RBBM_INT_0_STATUS bits are now cleared before attach and the interrupt count/status are logged after the 20ms wait.",
   "Capture 20261225-083042-0cbedcee24 booted image 0cbedcee24cdf874290a90c8b0d0839400509ebfe02eb8818ca66519f1e00ac1 (source 932d531cf14c889586b0970d07ed4e13f46dbac8245c23252b876a7c72ea7705) with pending-clear logging. msgbuf recorded I2 preclear=100000 now=0, then I2 attach=0 readback=a003 router=0, but still no I2a after the 20ms wait. Clearing the pending bit does not prevent the stall once SPI 332 is enabled. GPU IRQ is only a fence-acceleration path and the driver already polls; SPI attach is now disabled by default behind sheng-gpu-irq=1 so NOP fence, wrapper publication and Metal can be tested without the interrupt path.",
   "Capture 20261225-084530-7844d09e62 booted image 7844d09e6226e86d4fe67e1f0e6b10fe3dd99b00ad5f9929fdd3a5fb7c13c34c (source da4401f3f6272a4c623237b075a6f72ac208b4836bb3400ae44b4cba0daba21d) with GPU SPI attach disabled by default. msgbuf recorded I2 disabled and I3 fence=1 count=0/0 seen=0, proving the polled NOP fence completed. No UKE GPU Vulkan line followed and the device returned to bootloader, so the next blocker is in the first half of publishAndWrapperTest. Stage logs were added for submit attach, preemption, coherence probe, timer attach, aperture setup and publication.",
+  "Capture 20261225-090034-7615abf1a5 booted image 7615abf1a58f09931528467dd3ac39e021342b07dbe7def944524affafd330c2 (source b0ea643bbcbbab31d95269f9b4f73f235b1a5c6edd0dfecabf274e7d684ada14) with publication stage logs. msgbuf reached I3 fence=1 count=0/0 seen=0 but never entered publishAndWrapperTest P0. I3 is logged before a second IOSleep(20) in irqAndTimer; that diagnostic wait only gave the IRQ time to fire and is unnecessary after a completed polled fence. The wait is removed and I4 done was added to prove irqAndTimer returns.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -412,7 +413,7 @@ limits = [
   "The peridot component revisions are carried as device snapshots. GPU and Metal desktop behavior is unverified.",
 ]
 next_action = [
-  "Use the publishAndWrapperTest stage logs to identify its blocker with GPU SPI attach disabled, then reach wrapper publication and the Metal service.",
+  "Confirm irqAndTimer returns via I4 and use the publishAndWrapperTest stage logs to reach wrapper publication and the Metal service.",
 ]
 
 [[area.evidence]]

@@ -472,3 +472,11 @@ GPU SPI attach（`sheng-gpu-irq=1` 可启用），依靠现有定时轮询继续
 `I3 fence=1 count=0/0`，轮询 NOP fence 成功。随后阻塞在
 `publishAndWrapperTest()` 前半段；已加入 attach/preemption/coherence/timer/
 aperture/publish 阶段日志。
+
+## 2026-12-25 I3 后仍停在 irqAndTimer 尾部
+
+镜像 `7615abf1a58f09931528467dd3ac39e021342b07dbe7def944524affafd330c2`
+（source `b0ea643bbcbbab31d95269f9b4f73f235b1a5c6edd0dfecabf274e7d684ada14`）
+在 capture `out/captures/20261225-090034-7615abf1a5/` 中记录 `I3 fence=1`
+后没有 `P0`。原因是 `I3` 后还有第二个 `IOSleep(20)`；该诊断等待已删除并加
+`I4 done` 日志。
