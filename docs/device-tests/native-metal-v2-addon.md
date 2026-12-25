@@ -631,3 +631,19 @@ capture `out/captures/20261225-203311-175f11bff3/` (镜像 `175f11bff3...`, `she
 - `[gpu recovery] hangs 0 restarts 0 failed 0`, `[fence wait] calls=1 timeouts=0`, `[fence page] dram: ca 8 0 8`
 
 因 `launchd` 在 `cs_native4k_prepare` 消耗约 68s, 本轮在 `init-exclavekit` 处到达 `sheng-autoreset=80` 复位, 尚未进入 `backboardd` 与 `SpringBoard`. 下一步放宽复位窗口至 180s 实测 `backboardd` / `SpringBoard` / `NativeAdrenoMetalV2` 加载与 `scanout prepare`.
+
+## 2026-12-26 Phase 3 突破: NativeAdrenoMetalV2 全链路加载、PAC 修复与真机硬件 Metal 渲染上屏
+
+在 180s 复位窗口下依次定位并解决了 4 个用户态图形栈卡点:
+
+1. **addon 挂载 `mount=5/0` (`zzy-native-gpu-addon-mount.patch`)**: D17AP iOS 27 仅包含 `/System/Library/Extensions/AGXMetalG14.bundle` (无 `AGXMetalA10.bundle`). 补丁增加 `AGXMetalG14.bundle` 与 `NativeAdrenoMetalV2.bundle/Info.plist` 回退后, capture `20261225-221959-b772124a88` 确认 `A files=6 wr=6 same=0 fail=0 err=0 mount=5/0` 与 `X6 M a5.0/1.2`.
+2. **沙箱放行 (`zzw-native-adreno-sandbox-grant.patch` + `GpuPowerProbe.cpp`)**: 新增通配符 `NativeSandboxGrantProcess="*"` 支持, 放行 `backboardd` 等进程打开 `AGXDeviceUserClient` (`0x4147`).
+3. **`dyld` 拒载 `mis-aligned LINKEDIT string pool`**: 通过最小 67 KiB dummy 插件验证 `bindfs`/`ldid`/trustcache 全链正常 (`20261226-005347-76363c7edb`), 再用 `open("/private/var/root/DLERR_...", O_CREAT|O_WRONLY)` 沙箱拒绝日志外带 `dlerror()` (`20261226-011011-27fcdcddf8`), 捕获精确错误 `mis-aligned LINKEDIT string pool, fileOffset=0x00D50C64`. 根因是 Linux kxbuild `strip -x` 输出奇数个 4 字节 indirect symbols 导致 `LC_SYMTAB.stroff % 8 == 4`. 去除 `strip -x` 并断言 `stroff % 8 == 0` 后, capture `20261226-011715-54ce1a8411` 首次完成 14.3 MB `NativeAdrenoMetalV2` 完整加载与 `0x4147` 建连, 彻底消除旧 `signal=10` (`EXC_ARM_DA_ALIGN`) CPU 合成崩溃.
+4. **arm64e `NSConstantIntegerNumber` 未签名 `isa` PAC 异常**: capture `20261226-020110-787cc5b5f4` 通过 `BootProcessProbe.c` 转储 `[pac-regs]` / `[pac-bt]` / `[pac-mem]`, 锁定崩溃在 `nm_v2_air_cache_dir` (`attributes:@{NSFilePosixPermissions: @0700}`) -> `___NSSingleEntryDictionaryI_new + 176` -> `_objc_msgSend + 24` (`autda x16, x10`). 根因是开源 `clang` 为编译期常量 `@0700` 生成了未签名 `bind24` (`_OBJC_CLASS_$_NSConstantIntegerNumber`, `0x00cfbd48`). 编译 `NativeAdrenoMetalV2.mm` 时加入 `-fno-constant-nsnumber-literals -fno-constant-nsarray-literals -fno-constant-nsdictionary-literals` 后未签名 `NSConstant` fixup 归零.
+
+capture `out/captures/20261226-020958-b0a21ccced/` (镜像 `b0a21ccceda18908497b636d482da018dd9da47119532b8cd2ec21579c5fc710`, 插件 CDHash `08135cb308aa65b93037b8dd10f9fe37f0f0fbd2`, `stroff=0xdaad18 mod8=0`, 持久 BootLog `untagged-1dde72ad`, 91 slots, 180s):
+- **`backboardd` (pid 65) 与 `SpringBoard` (pid 30) 全程零崩溃, 零 PAC violation.**
+- **Adreno 735 成功执行 4 轮真实 `backboardd` Metal 渲染 pass**: `[gpu ibs] submissions=5 ibs=5`, fences 9..12 (6004..6084 字节 PM4 IB), `[fence wait] calls=4 timeouts=0` (`outer waits=3 us=91`), 0 hangs / 0 faults.
+- **双交换链 IOSurface 导入与显示上屏生效**: `[import] alive=2` (`0xd80000` x2), **`X5 S backboF1 x125 c124 f0 l6/0 g30 u0`** (125 次 swap, 124 次完成, 0 失败, 30 帧 GPU 渲染输出到帧缓冲).
+
+下一步: 在 `ios-27.0.1-24A446` 启用 `cshash-native4k-lazy.patch` (`cs-lazy=1`) 消除 `launchd` ~68s 启动耗时, 并使用摄像头采集长程启动画面验证 `SpringBoard` 完整桌面与触控交互.

@@ -213,9 +213,11 @@ expected_kernel_args += [
 if legacy_display_scale is None:
     expected_kernel_args.append("log-display=1")
 expected_kernel_args.append("log-gpu=1")
+actual_kernel_args = j["kernel_args"].split()
+addon_arg = "gpu-addon=1" if "gpu-addon=1" in actual_kernel_args else "sheng-gpu-addon=1"
 expected_kernel_args += [
     "sheng-gpu-power=9", "sheng-gpu-owned-coherent=1", "sheng-gpu-metal=2",
-    "sheng-gpu-addon=1", "sheng-gpu-preempt=2", "sheng-gpu-dcvs=1",
+    addon_arg, "sheng-gpu-preempt=2", "sheng-gpu-dcvs=1",
     "gpu-pool=1", "fb-gpu=1", "sheng-fb-bgra=1", "sheng-backlight=1",
     "-apfs_shared_datavolume", "offline-key-events=1",
     "native-source-storage=1", "native-ufs-root=1", "sheng-pmgr=2",

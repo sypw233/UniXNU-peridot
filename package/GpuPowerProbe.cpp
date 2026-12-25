@@ -1540,6 +1540,7 @@ void publishMetal(unsigned frontend) {
     const bool nativeMetal = frontend == 2;
     accelerator->setProperty("MetalPluginName", nativeMetal ? "NativeAdrenoMetalV2" : "NativeAdrenoMetal");
     accelerator->setProperty("MetalPluginClassName", nativeMetal ? "NativeAdrenoMetalV2Device" : "NativeAdrenoMetalDevice");
+    accelerator->setProperty("NativeSandboxGrantProcess", "*");
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
     accelerator->setProperty("IOGLBundleName", "AppleMetalOpenGLRenderer");
 #else

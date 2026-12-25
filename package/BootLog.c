@@ -2413,11 +2413,15 @@ void boot_log_panic_flush(void) {
 // The RELEASE prelinked kernel builds the XNU core with CONFIG_NO_PRINTF_STRINGS, which turns its
 // printf() into a format-string-less argument sink. The process-exit and init-signal observation
 // hooks therefore call these helpers in this archive, which is compiled without that define.
+extern void peridot_current_user_regs(uint64_t *pc, uint64_t *lr, uint64_t *sp) __attribute__((weak));
 void peridot_ui_exit_log(int pid, const char *comm, int rv, int has_reason, unsigned ns,
                          unsigned long long code, unsigned long long flags, int self_exit,
                          int exception, unsigned long long ecode, unsigned long long esubcode) {
-  printf("[peridot-ui-exit] pid=%d proc=%s signal=%d status=%d has_reason=%d ns=%u code=0x%llx flags=0x%llx self_exit=%d exception=%d exception_code=0x%llx exception_subcode=0x%llx\n",
-         pid, comm ? comm : "?", rv & 0x7f, (rv >> 8) & 0xff, has_reason, ns, code, flags, self_exit, exception, ecode, esubcode);
+  uint64_t upc = 0, ulr = 0, usp = 0;
+  if (self_exit && peridot_current_user_regs) peridot_current_user_regs(&upc, &ulr, &usp);
+  printf("[peridot-ui-exit] pid=%d proc=%s signal=%d status=%d has_reason=%d ns=%u code=0x%llx flags=0x%llx self_exit=%d exception=%d exception_code=0x%llx exception_subcode=0x%llx pc=0x%llx lr=0x%llx sp=0x%llx\n",
+         pid, comm ? comm : "?", rv & 0x7f, (rv >> 8) & 0xff, has_reason, ns, code, flags, self_exit, exception, ecode, esubcode,
+         (unsigned long long)upc, (unsigned long long)ulr, (unsigned long long)usp);
 }
 
 void peridot_init_signal_log(int signum, const char *proc, unsigned ns, unsigned long long code, unsigned flags,

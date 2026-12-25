@@ -51,3 +51,16 @@
   - iPadOS 27 (`J820AP`, `collection_slide=0x1f000000000`) 与 iOS 27 (`D17AP`, `collection_slide=0x0`, `kernelcache_sha256=d99b7719...`) 的 kext 地址完全不同. 所有原始 kext 绑定脚本 (`build-gop-legacy-display.py`, `build-adreno740-accelerator.py`) 必须核对 `kernelcache_sha256` 并检查 `kernel.json` 的 `native_original_branches` 中每个 `owner` kext 是否正确.
 - **单 archive 修改 2 分钟极速增量重链**:
   - 修改 `build-adreno740-accelerator.py` 或单个板级 archive 时, 无需重跑全量 `unixnu build kernel`: 在 `unixnu.config.Context` 构造的相同 `linux_env + xnu_env + version_env` 下只重跑受影响的 archive 脚本, 删除 `mach.development.bcm2837.unstripped.noctf` 后调用 `bash scripts/build-xnu-4k-baseline.sh` 增量重链, 同步更新 pairing-pin (`native_sha256` + `reference_sha256`), 跑 Pass 2 `unixnu prelink` 与 `build-entry-probe.sh`, 实测端到端仅需 ~1 分 50 秒.
+  - **注意**: 不要轻易改动 `osfmk/` 内核核心文件做临时插桩 (会移动上千个内核符号导致 pairing-pin 失配); 临时用户态异常/寄存器转储优先放在板级 archive (`package/BootProcessProbe.c` 的 `peridot_current_user_regs`), 编译 2 秒且仅需 `ld` 重链, 不会破坏 `osfmk` 偏移.
+
+## 6. iOS 27 用户态 Metal 插件 (`NativeAdrenoMetalV2`) 与 PAC 排错
+
+- **沙箱进程 `dlerror()` 零内核改动外带技巧**:
+  - 在无串口/无控制台的沙箱守护进程 (`backboardd`) 中定位 `dlopen()` 失败原因时, 可用极简 dummy 插件调用 `dlopen()` 并将 `dlerror()` 拼成路径执行 `open("/private/var/root/DLERR_<msg>", O_CREAT|O_WRONLY, 0644)`. 沙箱拒绝日志 `Sandbox: backboardd deny(1) file-write-create ...` 会原样进入内核 `msgbuf.txt`, 无需改动内核即可拿到精确的 `dyld` 错误文本.
+- **Linux `strip -x` 破坏 `LC_SYMTAB.stroff` 8 字节对齐**:
+  - Kxbuild 的 `strip -x` 在 `nindirectsyms` 为奇数时会把 `LC_SYMTAB.stroff` 压到 4 字节对齐 (`stroff % 8 == 4`), iOS 27 `dyld` 会在 `F_ADDFILESIGS` 之前直接以 `mis-aligned LINKEDIT string pool` 拒载. 构建脚本中跳过 `strip -x`, 并在 `ldid` 签名前后断言 `stroff % 8 == 0 && symoff % 8 == 0`.
+- **开源 `clang` arm64e `NSConstant*` 未签名 `isa` PAC 陷阱**:
+  - 开源 `clang` 为编译期 ObjC 字面量 (`@0700` 等 `NSConstantIntegerNumber`) 生成未签名 `bind24`, 在 iOS 27 `objc_msgSend` (`autda x16, x10`) 处触发 PAC violation (`code=0x105`, `subcode=0xdac11950`).
+  - 编译 `NativeAdrenoMetalV2.mm` 时必须加 `-fno-constant-nsnumber-literals -fno-constant-nsarray-literals -fno-constant-nsdictionary-literals`, 并在链接后用 `ipsw macho info --fixups` 断言 `NSConstant` 未签名条目数为 0.
+- **DSC 崩溃地址快速符号化**:
+  - 通过 `apfs-fuse-local` 挂载 `043-70208-711.dmg` 后 (注意 DSC 路径带 `root/` 前缀), 用 `ipsw dyld a2s` 定位符号, 用 `ipsw dyld extract` 提取对应 dylib 再用 `kxbuild` 的 `llvm-objdump -d` 反汇编.

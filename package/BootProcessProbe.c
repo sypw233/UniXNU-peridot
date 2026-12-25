@@ -92,6 +92,12 @@ static int capture(proc_t p,void *arg) {
  if(trace_slot[index] && boot_ui_trace_task)boot_ui_trace_task(task,index,proc_pid(p),name,slide);
  capture_seen=capture_seen+1;return PROC_RETURNED;
 }
+void peridot_current_user_regs(uint64_t *pc, uint64_t *lr, uint64_t *sp) {
+ thread_t thread = current_thread();
+ if (pc) *pc = (thread && thread->machine.upcb) ? (uint64_t)get_saved_state_pc(thread->machine.upcb) : 0;
+ if (lr) *lr = (thread && thread->machine.upcb) ? (uint64_t)get_saved_state_lr(thread->machine.upcb) : 0;
+ if (sp) *sp = (thread && thread->machine.upcb) ? (uint64_t)get_saved_state_sp(thread->machine.upcb) : 0;
+}
 void boot_process_capture(void) {
  // Exactly one capture worker. Refuse reentry without waiting or modifying its
  // partial results, including in host failure-injection checks.
