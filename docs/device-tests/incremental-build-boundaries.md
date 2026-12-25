@@ -776,3 +776,17 @@ mem_setup、auth 或 secure-mode fence 的具体停点。
 
 现将 `CP_MEMCPY` 诊断默认关闭（`sheng-gpu-memcpy=1` 可重新启用），并记录入口、
 IRQ attach 和 NOP fence 阶段，优先推进所需的中断与 Metal 路径。
+
+## 2026-12-25 IRQ attach 成功，使能后立即停住
+
+**真机结果**（capture `out/captures/20261225-081613-53fe8083ee/`）：
+
+- 镜像 `53fe8083ee5820f9f81e6be5f45b7fa04f0f3a3279f6f3e24cacbb60b84b87a9`，
+  source `88b8cc43ae5ea15e5edc04ccb5a34fb4c2e19e8c74b428d58f9ce19c669c6f06`。
+- `msgbuf`：`I0 enter`、`I1 memcpy=-100`（诊断已关闭）、
+  `I2 attach=0 readback=a003 router=0`；没有 `I3`。
+- 说明 SPI 332 已成功启用，阻塞发生在随后 20 ms 等待或首个 NOP fence；
+  attach 前 `CP_CACHE_FLUSH_TS` 仍为 pending，使能后可能立即形成中断风暴。
+
+现于 attach 前读取并清除 `RBBM_INT_0_STATUS` 的 pending 位，并在 20 ms 后记录
+中断计数与状态；下一轮可区分中断风暴和 NOP fence 阻塞。

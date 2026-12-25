@@ -853,11 +853,15 @@ void irqAndTimer() {
     if (&native_adreno_preempt_irq && !gPreemptCall)
         gPreemptCall = thread_call_allocate_with_options(finishPreemption, nullptr,
             THREAD_CALL_PRIORITY_HIGH, THREAD_CALL_OPTIONS_ONCE);
+    const uint32_t pending = gpuRd(A740_RBBM_INT_0_STATUS);
+    if (pending) gpuWr(A740_RBBM_INT_CLEAR_CMD, pending);
+    IOLog("UKE GPU I2 preclear=%x now=%x\n", pending, gpuRd(A740_RBBM_INT_0_STATUS));
     q[0] = armcpu_spi_attach ? uint32_t(armcpu_spi_attach(332, false, gpuIrq, nullptr, &readback, &router)) : 0xdead;
     gIrqAttached = q[0] == 0;
     q[1] = readback;
     IOLog("UKE GPU I2 attach=%x readback=%x router=%llx\n", q[0], readback, (unsigned long long)router);
     IOSleep(20);
+    IOLog("UKE GPU I2a irq=%u status=%x\n", gIrqCount, gpuRd(A740_RBBM_INT_0_STATUS));
     q[2] = gIrqCount;
     uint32_t nop = 0;
     const bool fenced = AdrenoPM4Type7(0x10, 0, &nop) == AdrenoPM4Success && cpFence(&nop, 1);

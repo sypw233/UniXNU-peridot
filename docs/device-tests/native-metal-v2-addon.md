@@ -447,3 +447,11 @@ scratch 值均成功。此后无日志并最终返回 bootloader，阻塞转入
 在 capture `out/captures/20261225-080059-561f8c7523/` 中记录 `Z1..Z7` 与
 `Z9/4`，zap 完整成功。随后阻塞在 `irqAndTimer()`：其诊断性 `CP_MEMCPY`
 再次写 scratch。该诊断现默认关闭并加 IRQ attach/NOP fence 阶段日志。
+
+## 2026-12-25 IRQ attach 成功
+
+镜像 `53fe8083ee5820f9f81e6be5f45b7fa04f0f3a3279f6f3e24cacbb60b84b87a9`
+（source `88b8cc43ae5ea15e5edc04ccb5a34fb4c2e19e8c74b428d58f9ce19c669c6f06`）
+在 capture `out/captures/20261225-081613-53fe8083ee/` 中记录
+`I2 attach=0 readback=a003 router=0`，但没有 `I3`。SPI 已启用，阻塞发生在
+20 ms 等待或首个 NOP fence；现于 attach 前清除 pending 中断并增加等待后日志。
