@@ -857,3 +857,18 @@ SPI attach（`sheng-gpu-irq=1` 可恢复），继续验证 NOP fence、wrapper �
   secure-mode fence 的返回值，表示 fence 已成功；`Z9` 在 `zapEnd()` 的
   `IOSleep(2000)` 后记录，因此阻塞点是这段只用于等待空闲页统计的诊断睡眠。
 - 现移除该睡眠，fence 成功后立即记录 `Z9`，继续验证 `I4` 和发布阶段。
+
+## 2026-12-25 删除 zap 睡眠导致启动布局回归
+
+**真机结果**：
+
+- 镜像 `943460ebe5e5d5bf0119db41802b1d86e1939b45f8c6ee12f9f9d52d7f845570`，
+  source `741df4cd1b38ad4d71bf3a8bf9a2ba2c2cd0899d4a5cf37da2647e9ceadef940`。
+- capture `out/captures/20261225-095543-943460ebe5/` 与同镜像复跑
+  `out/captures/20261225-100434-943460ebe5/` 都在 `27.9–28.4s` 的
+  launchd shared-region 后停止，没有 `UKE GPU LLCC`，持久槽 `X0..X7` 全空。
+- 删除 `IOSleep(2000)` 缩短了设备代码，镜像哈希变化后稳定出现早期停滞；
+  这是此前已记录过的代码布局回归模式，不是 `Z7` fence 失败。
+
+现改为 `IODelay(1)`：保留同样的单参数调用形态以恢复代码布局，但不再进入
+secure-mode fence 后的睡眠路径；空闲页统计改为立即采样。

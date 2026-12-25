@@ -497,3 +497,12 @@ aperture/publish 阶段日志。
 `Z7/4 ... s0`，没有 `Z9`。`s0` 表示 CP secure-mode fence 已成功；`Z9`
 位于 `zapEnd()` 的 `IOSleep(2000)` 后，阻塞点是仅用于空闲页统计的诊断睡眠。
 现移除该等待并继续验证 `Z9 → I4 → P0`。
+
+## 2026-12-25 删除 zap 睡眠导致启动布局回归
+
+镜像 `943460ebe5e5d5bf0119db41802b1d86e1939b45f8c6ee12f9f9d52d7f845570`
+（source `741df4cd1b38ad4d71bf3a8bf9a2ba2c2cd0899d4a5cf37da2647e9ceadef940`）
+在 capture `out/captures/20261225-095543-943460ebe5/` 和复跑
+`out/captures/20261225-100434-943460ebe5/` 中均只到 launchd shared-region，
+没有 `UKE GPU LLCC` 且 `X0..X7` 全空。删除 `IOSleep(2000)` 后的代码布局回归
+稳定复现；现改为 `IODelay(1)` 保留单参数调用形态并绕过睡眠路径。
