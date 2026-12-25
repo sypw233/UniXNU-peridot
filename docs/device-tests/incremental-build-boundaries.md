@@ -920,6 +920,11 @@ secure-mode fence 后的睡眠路径；空闲页统计改为立即采样。
   `checkCpSwitch()` 的 createVm/probeBuffer/submit 均成功，但 `waitAll`
   返回 `kIOReturnTimeout`，`readTtbr0` 未执行，探测 VM 未释放。
 
-现加入 `gpu-ttbr=1` 强制 CPU 表切换（`tableMode()` 不再走 CP 探测），验证
-`native_adreno_publish()` 是否能返回并完成服务注册；测试脚本对
-`gpu-ttbr=[12]` 做同样的镜像内存在性校验。
+随后核对 Linux mainline `a6xx_set_pagetable()`：正常路径是在 ring 中发送
+`CP_SMMU_TABLE_UPDATE`，把 TTBR0 写 memstore 只用于调试/抢占；UniXNU
+`docs/drivers/adreno740.md` 也以 mode 2 为参考。已完成移植的 uke 使用
+`sheng-gpu-preempt=2` 且没有 `gpu-ttbr`；fuxi 只在诊断阶段临时用过
+`gpu-ttbr=1`，修好 ZAP 后已移除并确认 `tableMode=2`。因此 `gpu-ttbr=1`
+只是强制 CPU 写 TTBR0、绕过 `checkCpSwitch()` 的诊断回退，不是 peridot 的
+必需配置，也不应作为最终桌面路径。已从 `board.toml` 移除；下一步保持
+mode 2，定位 peridot 的 `checkCpSwitch()` `waitAll` 超时。

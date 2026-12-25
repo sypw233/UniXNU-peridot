@@ -229,7 +229,6 @@ kernel_args = [
   "sheng-gpu-preempt=2",
   "sheng-gpu-dcvs=1",
   "gpu-pool=1",
-  "gpu-ttbr=1",
   "fb-gpu=1",
   "sheng-fb-bgra=1",
   "sheng-backlight=1",

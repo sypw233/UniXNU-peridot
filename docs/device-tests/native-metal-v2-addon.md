@@ -533,5 +533,11 @@ aperture/publish 阶段日志。
 在 capture `out/captures/20261225-105728-869577bc83/` 中记录
 `I0..I4`、`P0..P6`，没有 `Z` 行也没有 `P7`。持久槽
 `[gpu preempt] ... check 0 0 0 e00002d6 ffffffff f7` 表明 CP 表切换探测的
-`waitAll` 超时且 live VM 未释放。现加入 `gpu-ttbr=1` 强制 CPU 表切换，
-绕过该探测后继续观察发布返回值。
+`waitAll` 超时且 live VM 未释放。随后核对 Linux mainline
+`a6xx_set_pagetable()`（正常路径是在 ring 中发送 `CP_SMMU_TABLE_UPDATE`，
+memstore 的 TTBR0 写入用于调试/抢占）、UniXNU `adreno740.md` 的 mode 2
+参考配置，以及已完成移植的 uke（`sheng-gpu-preempt=2`、无 `gpu-ttbr`）和
+fuxi（临时 `gpu-ttbr=1` 在 ZAP 修复后移除并确认 `tableMode=2`）。因此
+`gpu-ttbr=1` 只是强制 CPU 写 TTBR0 并绕过 `checkCpSwitch()` 的诊断回退，
+不是 peridot 的必需配置，也不应作为最终桌面路径。已从 `board.toml` 移除；
+下一步保持 mode 2，定位 peridot 的 `checkCpSwitch()` `waitAll` 超时。
