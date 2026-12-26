@@ -122,7 +122,14 @@ def _hex_value(value: str) -> str:
 
 
 def _int_value(value: str) -> int:
-    return int(value, 0)
+    text = value.strip()
+    try:
+        return int(text, 0)
+    except ValueError:
+        # Thread-state codes may be printed as a single hex letter (st=d).
+        if re.fullmatch(r"[0-9a-fA-F]+", text):
+            return int(text, 16)
+        raise
 
 
 def _field_map(text: str) -> dict[str, str]:
