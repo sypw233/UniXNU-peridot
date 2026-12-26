@@ -4,7 +4,7 @@ schema_version = 1
 name = "peridot"
 soc = "SM8635"
 os_profile = "ios-27.0.1-24A446"
-summary = "Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) iOS 27.0.1 bring-up. This repository contains board configuration, SM8635/Cliffs kit sources, temporary fastboot diagnostics and porting notes. A bootable iOS desktop has not been verified."
+summary = "Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) running iOS 27.0.1 24A446. Capture 20261226-145609-db7f0ace07 verified a live UI without the green debug grid and user-confirmed touch input. Response remains slow with cpus=1 and CPU framebuffer copies."
 
 [[area]]
 id = "configuration"
@@ -35,6 +35,7 @@ findings = [
   "GitHub Actions calls the reusable official Porting record workflow. The repository carries the unixnu topic so the catalog can discover the published commit.",
   "Component snapshots under drivers/ and kits/XnuPrelink/ override the base submodules. XnuPrelink is synced from UniXNU/XnuPrelink 0ac4483f0ae82dda136c6fb831e43ddeb7924c30 with the peridot D17AP 24A446 fixture retained.",
   "board.toml [payload] pmgr_arg = sheng-pmgr tells payload.py which PMGR boot argument the board bridge in package/PeridotPower.cpp reads.",
+  "scripts/build-peridot-entry.py now merges the full board ADT, including adt.defaults.u32, into kernel.macho.adt. Extracted ADTs for cb03916513, 137a998af2 and 7646316351 each contain vmm-present=1 and sleep-disabled=1 as 32-bit values.",
 ]
 completion = [
   "Device identity in board.toml and porting.toml matches, the porting record check reports all structured areas, and every source pin resolves against the supported UniXNU base.",
@@ -42,7 +43,7 @@ completion = [
 ]
 limits = [
   "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at a566132ec52d5c586dd4ef219c3746178a6ed4ee, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
-  "No build or hardware result is claimed for this extracted repository snapshot. Source implementation status does not mean the current tree boots or enters a desktop.",
+  "The December 26 results apply to the recorded temporary images. Reproduction from a clean checkout requires the matching core and component revisions.",
 ]
 next_action = [
   "Pair this repository with the pinned core branch commit, run defconfig, fetch, status, tree and the porting record check, then record the resulting build output and hashes.",
@@ -243,7 +244,7 @@ completion = [
   "UFS registers, link, SMMU stream and block capacity match the board, the authenticated OS and SystemOS volumes publish with the expected identities, root authentication succeeds and any claimed persistent Data survives reboot inside its assigned region.",
 ]
 limits = [
-  "No OS or SystemOS root mount, persistent Data write or desktop startup is verified by this standalone snapshot. RAM Data is volatile.",
+  "RAM Data is volatile. The UI observations leave OS and SystemOS root authentication and persistent Data writes unverified.",
   "The policy headers are metadata inputs only. Full signed images, Data seeds and device captures remain local proprietary inputs.",
 ]
 next_action = [
@@ -287,18 +288,22 @@ findings = [
   "The board uses the legacy display path for the D17AP 24A446 ABI and a fail-closed original-binding scheme rather than patching original kext instructions.",
   "The device GopFramebuffer snapshot comes from Allenwdk/GopFramebuffer main 2848d67262707487eabdfc2eca4a84da49348bd2 and overrides the base catalog submodule during tree assembly.",
   "Camera frames and progress grids are diagnostic outputs. A decoded frame or completed decoder process does not independently prove a kernel fault or a successful iOS boot.",
+  "The 560s image 137a998af2 from 2026-12-26 still drew the progress grid with --no-display-grid. The entry packer now requires a verified show_grid-to-park branch in the probe log. Both renderers bypass pixel writes while preserving the watchdog event and fatal words. The aligned FAT16 payload module must forward no_display_grid to the probe in the build tree.",
   "2026-12-24 capture 20261224-230510-0f000189c2-sync0-300: backboardd exited twice (197.656s pid 65 and 238.667s pid 151) after request_power_change; live pid 171 stack is CAWindowServer _detectDisplays -> AppleDisplay::new_server -> AccelServer::renderer -> CAMetalContextCreate -> CAMetalContextCreate_block_invoke. Display state stayed all zero and prepare calls=0, so the active blocker is Metal frontend loading rather than further blind IOMFB registration changes.",
   "2026-12-25 capture 20261225-010704-2bc84085d9 (source_sha256 1cbef52c0ef407429234a80d3daa5fc76860b81c73fb03e2045320bab187d23d, image 2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb): native_legacy_display_late_probe now weak-calls sheng_gpu_power_probe and the build gate requires _sheng_gpu_power_probe. The GPU probe ran and the addon mounted 6 files (A files=6 wr=6 same=0 fail=0 err=0 mount=5/0), but the probe stopped at GMUCTX step 1 running; [display state] stayed zero, prepare calls=0, and backboardd still exited four times with EXC_ARM_DA_ALIGN (169.188s pid 65, 212.881s pid 148, 268.995s pid 172, 303.074s pid 201). No SpringBoard UI or Metal publication was observed.",
   "2026-12-25 capture 20261225-013800-f4adf215f6 (source_sha256 20b45a9048dcd40fde62fedcdb6f62f32c408a4f32ff95417eba0a7eb771c83f, image f4adf215f644660e8ba2e6a5af0bfe1ff9056460ad761dbdc39b096e7c95ccd2): the GMU context allocation no longer blocks at step 1. Persistent rows show X4 GPU m9 io=0 pw11 G1/0/0/0, X5 C s7 f0 l3 u2/1 pe0000005 o1 h505 g303, X6 pe0000005 o1 l44440016 g0303 h0505 b111013 v3 and X7 S skip c7/0 p0 s1 i1. The GMU SMMU context and clock bring-up completed, but ShengGmuBuildStartup returned AdrenoHfiStartupInvalid (s1), so cold start was skipped. No publishMetal/IOAcceleratorES was reached; [display state] stayed zero, prepare calls=0, and backboardd still exited with EXC_ARM_DA_ALIGN (169.761s pid 65, 206.405s pid 146, 258.427s pid 172).",
+  "The operator reported live iOS 27.0.1 Hello/Setup with zero SpringBoard, backboardd or kernel crashes in 20261226-100243-cb03916513. Only the archived image and entry metadata were available for local review.",
+  "In 20261226-133242-137a998af2 the last process sample showed SpringBoard (30), backboardd (50) and Setup (159). The retained log showed no SpringBoard or backboardd crash or kernel panic. Green rails and cells obscure the UI in full250.jpg and full373.jpg.",
+  "Capture 20261226-145609-db7f0ace07 used no_display_grid=true. Camera frame full500.jpg shows the live iOS 27.0.1 UI without green debug rails or cells. The operator confirmed touch response on the device.",
 ]
 completion = [
   "A known frame appears with correct geometry and colors, userland presentation reaches the panel and backlight control is verified on hardware.",
 ]
 limits = [
-  "No current device display or desktop result is recorded for this standalone snapshot.",
+  "The original cb03916513 capture is unavailable locally. The grid-free observation applies to db7f0ace07. The operator reported lag with cpus=1 and CPU framebuffer copies.",
 ]
 next_action = [
-  "Rebuild against the pinned shared display ABI and capture attributable persistent logs together with retained camera frames before claiming a display milestone.",
+  "Measure touch-to-display latency and compare presentation paths with the single-core baseline.",
 ]
 
 [[area.evidence]]
@@ -320,14 +325,17 @@ result = "Device source snapshot for the peridot GopFramebuffer override."
 id = "input"
 status = "implemented"
 components = ["QcomGeniSpi"]
-paths = ["package/GoodixBerlin.*", "package/Touch*", "scripts/build-peridot-touch.py", "patches/xnu/device/**"]
+paths = ["package/GoodixBerlin.*", "package/Touch*", "drivers/ShengHidInput/**", "package/HidInputProbe.cpp", "scripts/hid-device-24A446-d17ap.json", "scripts/build-peridot-touch.py", "scripts/build-gop-legacy-display.py", "patches/xnu/device/**"]
 inputs = [
-  "Peridot Goodix Berlin touch controller, SPI wiring, reset and interrupt GPIOs, and touch firmware or board configuration.",
+  "FocalTech FT3683G SPI V2 and Goodix Berlin-D fallback, board SPI wiring, reset and interrupt GPIOs, and the D17AP 24A446 HID ABI.",
   "QcomGeniSpi from the official component catalog and the peridot device patch series.",
 ]
 configuration = [
   "configs/peridot_defconfig enables XNU_PERIDOT_TOUCH. scripts/build-peridot-touch.py compiles GoodixBerlin.c, QcomGeniSpi and TouchProbe.cpp into libPeridotTouch.a.",
   "patches/xnu/device/peridot-touch-probe.patch is listed in the device patch series after the arch, SoC and OS series.",
+  "package/TouchBoard.h and package/TouchProbe.cpp select QUPv3 wrapper 0xac0000, SE4 0xa90000, 4 MHz GENI SE_DMA and apps_smmu stream 0xa3 with VA64 bypass. FT3683G is probed before Goodix Berlin-D.",
+  "scripts/build-gop-legacy-display.py builds drivers/ShengHidInput/NativeHidInput.cpp and package/HidInputProbe.cpp against scripts/hid-device-24A446-d17ap.json. IOHIDDevice::handleReport uses IOHIDReportType at vtable slot 181 with PAC diversity 0xd548.",
+  "IOCatalogue::addDrivers registers an in-kernel IOHIDEventDriver personality for IOHIDInterface over SPI (usage page 13, usage 4, probe score 100000) to bypass DriverKit.",
 ]
 procedure = [
   "Build the touch archive from an assembled XNU tree that already contains a completed kernel object record.",
@@ -335,16 +343,23 @@ procedure = [
 ]
 findings = [
   "The board kit owns the Goodix Berlin protocol code, TouchBoard mapping and TouchProbe integration. The device patch series contains the peridot touch probe hook.",
-  "Input support is source-complete for the board diagnostic path. Touch qualification on a booted iOS desktop remains pending.",
+  "Capture 20261226-123509-daa0dabf2f logged tp:smmu a3 s5 b70, tp:dma 8d05e8000 8d05e7000, tp:fts 5672 fw 2b and peridot-hid: IOHIDEventDriver matched touch service.",
+  "Capture 20261226-133242-137a998af2 logged tp:c1 through tp:c5 at 443.91?443.95s and hid:tx 1 through 3 with r=0 e=3. The reports returned success and the edge hook was installed.",
+  "Capture 20261226-145609-db7f0ace07 with log-input=1 recorded tp:c1 through tp:c5 at 538.848–538.885s and hid:tx 1 through 3 with r=0 e=3. The operator confirmed that touch worked on the UI.",
+  "[hid] events 0 0 1 0 0 0 195 1 results 0 0 0 0 0 0 0 0",
+  "[touch edge] installed=1 contacts=25 from_edge=1 skipped=0 install=3/220/256",
+  "[touch multi] reports=0 max=1 lifts=25",
+  "All 195 HID reports returned kIOReturnSuccess. The edge hook recorded 25 contacts and 25 lifts.",
 ]
 completion = [
   "Touch contacts and buttons reach the intended iOS input stack with correct coordinates, and interaction on a running desktop is verified on hardware.",
 ]
 limits = [
-  "No desktop interaction or complete touch qualification is verified by this repository snapshot.",
+  "The edge hook accepts IOHIDEventDriver and AppleUserHIDEventService. The later capture lacks a driver match line, and the logs alone cannot establish UI gesture response.",
+  "The operator reported no UI response in 137a998af2. The probe now publishes Built-In, DisplayIntegrated and 32-bit PrimaryUsagePage 0x0d and PrimaryUsage 4 on IOHIDEventDriver and its IOHIDInterface parent.",
 ]
 next_action = [
-  "After a bootable display path exists, rebuild the touch archive against the pinned kernel ABI and record attributable touch input observations.",
+  "Measure gesture response time and verify multi-finger input with log-input=1. The verified run recorded at most one finger per report.",
 ]
 
 [[area.evidence]]
@@ -378,7 +393,7 @@ procedure = [
 findings = [
   "The board kit targets Adreno 735 with the shared A7XX GMU path but supplies SM8635-specific SMMU, LLCC, command database and power behavior.",
   "AdrenoMetal is still selected by this development board for legacy GPU experiments. It is a deprecated catalog path and does not establish a working Metal desktop.",
-  "GPU power, GMU, SMMU and memory-pool code is implemented as experimental bring-up source. No GPU submission, render or desktop result is claimed for this snapshot.",
+  "GPU power, GMU, SMMU and memory-pool support remains experimental.",
   "2026-12-24 NativeMetal V2 addon built from Allenwdk/NativeMetal feat/a735-bringup d3eaca6c8faf0c87b8176e7aae148ea77a66ee7d and Mesa pin 85fda3b36405bcaea8bffc64aa4f2651dc90770d (tree b72ff1eb2138026ed6aba524770899faabf7d7c8), targeting arm64e-apple-ios27.0. Plugin CDHash 41d29180e23829e05e9e51d7cff8ff174278cb6a, AIR worker CDHash a4a243706d7deff80bad4db2fbdb047143c20000. The NGPUADD2 addon has 6 entries, 2,643,032 bytes and SHA-256 6069692a27a340b5b80e765e7e4a6367793497934b2956076b7130c9b2f1ba4d; owner trust preserves both D17AP modules and appends one owner module (SHA-256 05ab3870b8f2f2d5270cddc3294f08a284608038ea36dc3e205abc1436390889).",
   "board.toml requests sheng-gpu-metal=2, sheng-gpu-addon=1 and log-gpu=1. Capture 20261225-010704-2bc84085d9 booted image 2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb with a fresh OKAYperidot probe and a temporary fastboot boot. The GPU probe executed (X4 GPU m9 gcc=ok cc=ok sm=ok gp=skip io=0 pw11), the addon mounted 6 files (A files=6 wr=6 same=0 fail=0 err=0 mount=5/0), and persistent BootLog attribution passed. The probe then stopped in NativeAdrenoGmuContext::Allocate at GMUCTX step 1 running: NativeAdrenoGmuAllocator::allocate requests the 0xffc000-byte icache as physically contiguous memory, which can stall on fragmented device memory before the GMU SMMU can map scattered pages. No Metal publication, IOAcceleratorES, CAMetalContextCreate success, prepare calls, or desktop UI was observed.",
   "Capture 20261225-013800-f4adf215f6 booted image f4adf215f644660e8ba2e6a5af0bfe1ff9056460ad761dbdc39b096e7c95ccd2 (source 20b45a9048dcd40fde62fedcdb6f62f32c408a4f32ff95417eba0a7eb771c83f) with the same addon. NativeAdrenoGmuAllocator::allocate now requests scattered pages and NativeAdrenoGmuContextPayloads returns the backing descriptors for write-combined CPU mappings. The GMU context reached Ready and the clock sequence completed (C s7 f0 l3 u2/1, G1/0/0/0), but the probe skipped cold start because ShengGmuBuildStartup returned AdrenoHfiStartupInvalid (s1). No GPU submission, Metal publication, IOAcceleratorES, prepare calls or desktop UI was observed.",
@@ -417,15 +432,17 @@ findings = [
   "Capture 20261225-203311-175f11bff3 booted image 175f11bff30091ee8b20f42973967edaebcbc0d803ca38f51c30d6259aabab73 (DEVELOPMENT candidate be40383ee2955779aae591dc280fd093fe25462dddce8db3579f963596f91c8e, unresolved 0, stubbed 92, IOAcceleratorES branches owned by com.apple.iokit.IOGPUFamily). The device ran 80s cleanly to sheng-autoreset=80 with zero crashes (persistent BootLog untagged-1e4cccae, 41 slots, 37693 bytes msgbuf, 8072 bytes kernel.rings.txt). GPU bring-up completed in 27ms: LLCC result=0, C6sent/C10ok, Z1..Z9/4 (i0.17.2, a0.1.0, s0), I0..I4, P0..P6, NativeAdreno external preflight enabled, UKE GPU P7 publish=0, UKE DCVS 13 levels 500..1114MHz, CP table switching mode 2 (check 0, live 0, peak 1, fail 0), coherent on, fence=8 with 0 hangs, 0 timeouts and 0 faults. launchd spent ~68s in cs_native4k_prepare before completing 31 early boot tasks through launchd_cache_loader and init-exclavekit before the 80s autoreset.",
   "Phase 3 Metal frontend and backboardd bring-up resolved four sequential blockers on hardware: (1) zzy-native-gpu-addon-mount.patch added AGXMetalG14.bundle fallback (D17AP iOS 27 ships AGXMetalG14.bundle rather than AGXMetalA10.bundle) and NativeAdrenoMetalV2.bundle/Info.plist stage-5 probe, achieving mount=5/0 and X6 M a5.0/1.2 (capture 20261225-221959-b772124a88); (2) NativeSandboxGrantProcess='*' in GpuPowerProbe.cpp + zzw-native-adreno-sandbox-grant.patch granted AGXDeviceUserClient opens; (3) O_CREAT dlerror() exfiltration (capture 20261226-011011-27fcdcddf8) identified Linux strip -x misaligning LC_SYMTAB.stroff to 4 bytes (mis-aligned LINKEDIT string pool) — omitting strip -x and enforcing stroff % 8 == 0 enabled full NativeAdrenoMetalV2 dlopen(), F_ADDFILESIGS, F_CHECK_LV, mmap(PROT_EXEC) and 0x4147 opens (capture 20261226-011715-54ce1a8411); (4) PAC violation backtrace capture (20261226-020110-787cc5b5f4) pinpointed open-source clang emitting an unsigned bind24 for _OBJC_CLASS_$_NSConstantIntegerNumber (@0700 in nm_v2_air_cache_dir) failing _objc_msgSend autda x16, x10. Recompiling NativeAdrenoMetalV2.mm with -fno-constant-nsnumber-literals -fno-constant-nsarray-literals -fno-constant-nsdictionary-literals eliminated all unsigned NSConstant fixups.",
   "Capture 20261226-020958-b0a21ccced booted image b0a21ccceda18908497b636d482da018dd9da47119532b8cd2ec21579c5fc710 (plugin CDHash 08135cb308aa65b93037b8dd10f9fe37f0f0fbd2, stroff=0xdaad18 mod8=0, 0 unsigned NSConstant fixups). Persistent BootLog untagged-1dde72ad (91 slots, 180s) confirmed zero backboardd crashes (pid 65 alive full boot), zero SpringBoard crashes (pid 30 alive full boot), 4 real backboardd Metal render passes (6004..6084 byte PM4 IBs, fences 9..12, [gpu ibs] submissions=5 ibs=5, [fence wait] calls=4 timeouts=0, 0 hangs/faults), 2 display swapchain IOSurfaces imported (0xd80000 each), and live framebuffer presentation (X5 S backboF1 x125 c124 f0 l6/0 g30 u0: 125 swaps, 124 completed, 0 failures, 30 GPU frames presented).",
+  "Capture 20261226-133242-137a998af2 reported 1334 submissions and IBs, 1323 validated, copied and retired, and 284 fence waits with zero timeouts. The GPU recorded two hangs and two restarts with zero failed restarts.",
+  "Capture 20261226-145609-db7f0ace07 recorded [gpu recovery] hangs 0 restarts 0 failed 0, faults ended 0. [gpu ibs] submissions=2367 ibs=2367. [swap stats] validated 1661 copy 1661 retires 1661. The run used cpus=1 and CPU-copy framebuffer presentation.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
 ]
 limits = [
-  "The peridot component revisions are carried as device snapshots. Hardware Metal rendering (fences 9..12) and backboardd display presentation (x125 c124 g30) are verified in persistent BootLog, while visual verification of the live SpringBoard desktop in camera frames and cs-lazy=1 boot-time optimization remain in progress.",
+  "The peridot component revisions are carried as device snapshots. The live UI used CPU framebuffer copies. Smooth interactive performance and cs-lazy=1 boot-time optimization remain open.",
 ]
 next_action = [
-  "Enable cshash-native4k-lazy.patch (cs-lazy=1) to cut the ~68s launchd startup delay, then run a camera-captured temporary boot with sufficient uptime to verify live SpringBoard desktop rendering and touch interaction.",
+  "Compare frame pacing and touch latency against db7f0ace07 when testing multicore startup or a different presentation path.",
 ]
 
 [[area.evidence]]
@@ -589,6 +606,10 @@ findings = [
   "scripts/patch-xnu-entry-probe.py now validates both DEVELOPMENT and RELEASE proc_prepareexit vararg layouts. The 4a9aab78-based RELEASE fileset candidate 94897c1248c9662254e141772178fb2db855e118de14d3ae77269202480b2fd5 passed mapping_complete=true with missing 0 and stubbed modules/targets/references 17/92/92; loadable and runtime_qualified remain false. Device bisection with --reset-symbol proved the RELEASE candidate returned past vm_set_page_size (014f6595, 56.84s) and panicked inside arm_vm_prot_init (e5302342, 150.43s) because RELEASE activates the !(DEVELOPMENT || DEBUG) TrustCache placement panic when DarwinBoot places TrustCache above segLOWEST.",
   "Core commit 5b749c712a840b417ff5311be1eb8258d9e92029 restored ios-27.0.1-24A446 prelink.kernel to DEVELOPMENT (matching ipados-27.0.1-24A446 and other working OS profiles). The rebuilt 4a9aab78 DEVELOPMENT candidate eccd0492690e1b3bd0f1bbf193c0cea88ad02fc209fdb27df068bc0f8f7d76da (unresolved 0, stubbed 92) booted on hardware in capture 20261225-200342-7c7c19f998 (image 7c7c19f99897f897521c1d3446496a9229a7cb7ae5d5cd078b356a98ed2dcef6), produced a fresh attributable persistent BootLog (boot_id 507436635, msgbuf 27270 bytes), mounted OS/SystemOS/Data, started launchd (pid 1 in cs_native4k_prepare), entered GPU probeThread GMUCTX step 6 at t=10s, and then hit __stack_chk_fail (camera fatal grid 0x272d907c = stack_protector.c).",
   "After fixing the D17AP IOAcceleratorES ABI binding in scripts/build-adreno740-accelerator.py and scripts/ioaccelerator-base-abi-d17ap-24A446.json, candidate be40383ee2955779aae591dc280fd093fe25462dddce8db3579f963596f91c8e (unresolved 0, stubbed 92) booted cleanly for the full 80s window in capture 20261225-203311-175f11bff3 (image 175f11bff30091ee8b20f42973967edaebcbc0d803ca38f51c30d6259aabab73), completing GPU Z9/4 + P7 publish=0 and advancing launchd through launchd_cache_loader and init-exclavekit before sheng-autoreset=80.",
+  "The earlier 24A446 native __TEXT_EXEC layout used old=0xfffffff007310000, new=0xfffffff00a17c000 and size=0xa20000 on a 4 KiB boundary. The touch and HID builds use -Os to stay within this span.",
+  "Of 51 unnamed __TEXT,__cstring mappings checked against the current kernelcache and relocated kernel.macho, 45 matched at both NUL boundaries. Of those, 44 were unique in the relocated span. Six mappings remain unmatched.",
+  "The paired UniXNU scripts/unixnu/payload.py forwards --no-display-grid to scripts/patch-xnu-entry-probe.py, which defines NO_DISPLAY_GRID for scripts/peridot-caller.S. scripts/build-peridot-entry.py requires the branch verification in the patch log.",
+  "The 560s repack 76463163518fc7828c594091efd9df44b85462ada9d7cb7e31c56fb9a3bc1bff reused the built kernel. Binary inspection confirmed show_grid branches to park at 0xfffffff00a3fce60 after saving watchdog state. The fatal path also skips drawing. The later db7f0ace07 image supplied the hardware result.",
 ]
 completion = [
   "A clean pinned base builds the kernel, payload and boot image, all pinned input digests match, the bootloader accepts only the temporary boot request and attributable logs identify the expected image and source revision.",
@@ -695,16 +716,20 @@ findings = [
   "Format 2 keeps board diagnostic sources under package/. The assembled tree links that device package as kits/peridot/, so the archive build sees the existing board headers and implementations without registering a custom catalog component.",
   "2026-12-24 capture 20261224-230510-0f000189c2-sync0-300 passed persistent-log attribution: boot baseline 489552841, boot_id 486873896, header state=5, rounds=129, slots_written=128, write_errors=0, msg_bytes=95843 and diag_bytes=3454. rounds=slots_written+1 is the panic flush increment; UFS reported log_sync=1653/0/0 and zero log I/O failures.",
   "sheng-autoreset=300 was preempted by the 282.467579s watchdogd panic; the capture returned to fastboot at 627.884s through the host watchdog/grace path and Android returned at 664.919s. build-peridot-entry.py now records gpu_addon_sha256 and gpu_addon_entries, and peridot-timed-test.py rejects a GPU addon without the exact owner trust metadata.",
+  "Capture 20261226-133242-137a998af2 passed baseline, window and parser checks. Boot ID changed from 500393923 to 508403896 and the window digest changed. The recovered log covers 561s, 273 rounds and contiguous slots 0?272 with zero write errors.",
+  "Capture 20261226-145609-db7f0ace07 used image SHA-256 db7f0ace071f94b00f46f18ca7e60e57b9e9fef7ccbaa3696362218a17aa1dca with no_display_grid=true and native_exec_layout old=0xfffffff007310000, new=0xfffffff00a17c000, size=0xa18000.",
+  "Persistent BootLog untagged-1da43e8e passed baseline comparison and report parsing. At 561s the log retained all 259 slots and 259 rounds with zero write errors. SpringBoard (PID 30), backboardd (PID 50) and Setup (PID 166) were alive in the final sample.",
+  "The persistent log was the primary evidence. Camera frame full500.jpg was reviewed independently for the absence of a green grid.",
 ]
 completion = [
   "Each claimed milestone has a reproducible host or device command, matching source and image revision, attributable persistent log or clearly separated fallback report, and an accessible result.",
 ]
 limits = [
-  "This repository snapshot contains diagnostic tooling and unit tests, not device capture logs. It does not claim that persistent log flushing, panic commit, automatic reset or desktop entry has been fixed.",
+  "Capture logs remain local under out/. The attributed December 26 window documents this run only. Panic commit and recovery behavior need separate checks.",
   "Running USB live log output from iOS is not implemented. The main flow still ends the temporary boot, returns to Android and reads the persistent window.",
 ]
 next_action = [
-  "Run the host test suite in a clean environment, then use a fresh verified OKAYperidot session for the next approved temporary boot and retain its attributable logs and frames.",
+  "Retain the baseline, recovered log and camera frames for comparison with db7f0ace07 during performance testing.",
 ]
 
 [[area.evidence]]

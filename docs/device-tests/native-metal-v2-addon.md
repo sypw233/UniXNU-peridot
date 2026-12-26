@@ -647,3 +647,27 @@ capture `out/captures/20261226-020958-b0a21ccced/` (镜像 `b0a21ccceda18908497b
 - **双交换链 IOSurface 导入与显示上屏生效**: `[import] alive=2` (`0xd80000` x2), **`X5 S backboF1 x125 c124 f0 l6/0 g30 u0`** (125 次 swap, 124 次完成, 0 失败, 30 帧 GPU 渲染输出到帧缓冲).
 
 下一步: 在 `ios-27.0.1-24A446` 启用 `cshash-native4k-lazy.patch` (`cs-lazy=1`) 消除 `launchd` ~68s 启动耗时, 并使用摄像头采集长程启动画面验证 `SpringBoard` 完整桌面与触控交互.
+
+## 2026-12-26 · iOS 27.0.1（24A446）Hello 与触控
+
+- **Hello / Setup**　实测人员报告 `20261226-100243-cb03916513` 进入 Hello / Setup，SpringBoard、backboardd 和内核均无崩溃。本地只保留该镜像及入口元数据，无法复核原始画面和全程日志。修正 `build-peridot-entry.py` 的 ADT 合并后，回读镜像确认 `vmm-present=1` 和 `sleep-disabled=1`。
+- **触控**　`20261226-123509-daa0dabf2f` 记录了 `tp:smmu a3 s5 b70`、`tp:dma 8d05e8000 8d05e7000`、`tp:fts 5672 fw 2b` 和 `peridot-hid: IOHIDEventDriver matched touch service`。后续 `20261226-133242-137a998af2` 在 443.91–443.95 秒记录 `tp:c1` 至 `tp:c5`，三次 `hid:tx` 均为 `r=0 e=3`。报告提交成功，边沿钩子已安装。驱动匹配证据来自前一轮。
+- **长程运行**　后一轮 BootLog 的 boot ID 从基线 `500393923` 变为 `508403896`，窗口摘要变化，561 秒内 273 个连续槽位，写入错误为 0。末次采样中 SpringBoard、backboardd 和 Setup 均在运行，保留日志未见前两者崩溃或内核 panic。GPU 提交 1334 次，回收 1323 次，284 次围栏等待均未超时，另有 2 次挂起和 2 次重启，重启失败 0 次。
+- **无网格重打包**　`137a998af2` 的 `full250.jpg` 和 `full373.jpg` 仍有绿色网格。复用现有内核生成 `7646316351`，回读确认 `NO_DISPLAY_GRID` 使 `show_grid` 保存看门狗状态后直接跳到 `park`。摄像头未能取帧，新镜像尚未启动，需在同一轮核对无网格画面和 Setup 手势反馈。
+
+## 2026-12-26 · iOS 27.0.1（24A446）无网格画面与触控实机验证
+
+采集 `20261226-145609-db7f0ace07` 使用镜像 `db7f0ace071f94b00f46f18ca7e60e57b9e9fef7ccbaa3696362218a17aa1dca`。入口记录为 `no_display_grid=true`，`native_exec_layout` 为 `old=0xfffffff007310000`、`new=0xfffffff00a17c000`、`size=0xa18000`。
+
+- **界面与触控**　`full500.jpg` 中的 iOS 界面没有绿色调试横条或方格。用户确认设备能响应触控。当前采用单核 `cpus=1` 和 CPU 复制帧缓冲，交互仍有明显延迟。
+- **持久日志**　`untagged-1da43e8e` 通过启动前基线比对和报告解析。运行 561 秒，保留 259 个槽位、259 轮，写入错误 0 次。末次采样中 SpringBoard（PID 30）、backboardd（PID 50）和 Setup（PID 166）均在运行。
+- **HID**　`msgbuf.txt` 在 538.848–538.885 秒记录 `tp:c1` 至 `tp:c5`，`hid:tx 1` 至 `hid:tx 3` 均为 `r=0 e=3`。195 份 HID 报告均返回 `kIOReturnSuccess`。本轮最多同时记录一指。
+- **GPU**　`[gpu recovery] hangs 0 restarts 0 failed 0`，`faults ended 0`。提交和回收计数见下方。
+
+```text
+[hid] events 0 0 1 0 0 0 195 1 results 0 0 0 0 0 0 0 0
+[touch edge] installed=1 contacts=25 from_edge=1 skipped=0 install=3/220/256
+[touch multi] reports=0 max=1 lifts=25
+[gpu ibs] submissions=2367 ibs=2367
+[swap stats] validated 1661 copy 1661 retires 1661
+```

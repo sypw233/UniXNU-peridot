@@ -5,11 +5,17 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/pwr_mgt/IOPMpowerState.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <libkern/c++/OSSerialize.h>
 #include <libkern/c++/OSData.h>
 #include <kern/task.h>
+#include <kern/thread.h>
 #include <sys/proc.h>
+#include <sys/fcntl.h>
+#include <sys/vnode.h>
+#include <sys/uio.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
@@ -18,6 +24,8 @@ extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
 extern "C" IOService *native_gop_presenter_create(void);
+extern "C" void native_keyevents_static_init(void) __asm__("__GLOBAL__sub_I_NativeKeyStoreEvents.cpp");
+extern "C" void native_keystore_probe(void);
 static IOService *pendingLegacyDisplay;
 static IOService *activeGOPPresenter,*activeGOPNub;
 // GPU hand-off presenter (fb-gpu=1, phase 4): lives beside the display driver, which offers it frames instead of copying them.
@@ -119,6 +127,7 @@ void native_legacy_pm_observed(unsigned stage,IOReturn status,unsigned long ordi
     native_legacy_pm_stage=stage;native_legacy_pm_status=status;native_legacy_pm_ordinal=(uint32_t)ordinal;
     native_legacy_pm_calls=native_legacy_pm_calls+1;
     if(stage==3)native_legacy_pm_callbacks=native_legacy_pm_callbacks+1;
+    if(stage==3 || stage==4)printf("peridot-fb: pm cb stage=%u status=0x%x ord=%lu\n",stage,(unsigned)status,ordinal);
 }
 __attribute__((noinline)) void native_legacy_swap_validation_checkpoint(bool,unsigned,const void *,const void *) {__asm__ volatile("" ::: "memory");}
 // Last rejected swap request, copied from the original request layout the validator reads (offsets
@@ -360,13 +369,27 @@ static void interpose(IOUserClient *client,int pid) {
     *reinterpret_cast<uintptr_t **>(client)=copy;
 }
 // The display object's state words the original wait selector tests (offsets 5832..5864, as dwords), for the log.
+extern "C" volatile uint32_t native_legacy_swapstat[16];
 extern "C" unsigned native_legacy_state_words(char *out,unsigned cap) {
     out[0]=0;
     const unsigned char *object=reinterpret_cast<const unsigned char *>(native_legacy_object);
     if(!object)return 0;
-    unsigned at=snprintf(out,cap,"d+5808:");
-    for(unsigned o=5808;o<5872 && at+16<cap;o+=4){uint32_t v;memcpy(&v,object+o,4);at+=snprintf(out+at,cap-at," %x",v);}
-    return at;
+    uint32_t req=0,pwr=0;uint64_t vc=0,cur=0,head=0;
+    memcpy(&req,object+7180,4);memcpy(&pwr,object+7184,4);
+    memcpy(&vc,object+6840,8);memcpy(&cur,object+6720,8);memcpy(&head,object+6728,8);
+    IOService *disp=activeLegacyDisplay;
+    IOPMrootDomain *pmRoot=IOService::getPMRootDomain();
+    unsigned pmr=pmRoot?(unsigned)pmRoot->getPowerState():99u;
+    unsigned dp=disp?(unsigned)disp->getPowerState():99u;
+    unsigned inP=(disp && gIOPowerPlane)?(disp->inPlane(gIOPowerPlane)?1u:0u):9u;
+    unsigned pmrInP=(pmRoot && gIOPowerPlane)?(pmRoot->inPlane(gIOPowerPlane)?1u:0u):9u;
+    return snprintf(out,cap,
+        "req=%u pwr=%u vc=%llx cur=%llx head=%llx cli=%u(p%d/%x) pm=%u/%u pmr=%u(%u) dp=%u(%u) val=%u/%u/%u st=%u/%u/%u/%u",
+        req,pwr,(unsigned long long)vc,(unsigned long long)cur,(unsigned long long)head,
+        native_legacy_client_calls,native_legacy_client_pid,(unsigned)native_legacy_client_status,
+        native_legacy_pm_stage,native_legacy_pm_callbacks,pmr,pmrInP,dp,inP,
+        native_legacy_swap_validation_calls,native_legacy_swap_accepted_count,native_legacy_swap_rejected_count,
+        native_legacy_swapstat[0],native_legacy_swapstat[1],native_legacy_swapstat[3],native_legacy_swapstat[4]);
 }
 extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {
     unsigned at=0;out[0]=0;
@@ -461,7 +484,7 @@ void native_legacy_display_probe(void) {
     if(native_legacy_stage)return;
     native_legacy_stage=1;void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if(!handle){native_legacy_display_checkpoint();return;}
-    native_legacy_display_static_init();native_gop_presenter_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
+    native_legacy_display_static_init();native_gop_presenter_static_init();native_keyevents_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
     if(native_legacy_meta_status){native_legacy_display_checkpoint();return;}
     PE_Video video={};native_legacy_stage=2;
     if(PE_current_console(&video) || !video.v_baseAddr || !video.v_width || !video.v_height || video.v_depth!=32
@@ -483,9 +506,12 @@ void native_legacy_display_probe(void) {
 }
 void native_legacy_display_late_probe(void);
 extern void native_touch_probe(void) __attribute__((weak_import));
+extern "C" void native_hid_input_probe(void) __attribute__((weak_import));
 extern "C" void sheng_gpu_power_probe(void) __attribute__((weak_import));
 void native_legacy_display_late_probe(void) {
+    native_keystore_probe();
     if(native_touch_probe)native_touch_probe();
+    if(native_hid_input_probe)native_hid_input_probe();
     if(sheng_gpu_power_probe)sheng_gpu_power_probe();
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
@@ -535,6 +561,9 @@ void native_legacy_display_late_probe(void) {
                     SInt32 score=0;native_legacy_probe_match=(phase!=4 || dtAttached) && display->probe(nub,&score)==display;
                     if(native_legacy_probe_match)attached=display->attach(nub);
                     if(attached){native_legacy_stage=5;started=display->start(nub);native_legacy_start_result=started;}
+                    printf("peridot-fb: start=%u stage=%u pm=%u/%d calls=%u cb=%u ord=%u\n",
+                           started?1u:0u,native_legacy_stage,native_legacy_pm_stage,native_legacy_pm_status,
+                           native_legacy_pm_calls,native_legacy_pm_callbacks,native_legacy_pm_ordinal);
                     if(started && phase==4) {
                         activeLegacyDisplay=display;activeGOPNub=nub;native_legacy_stage=10;
                         {

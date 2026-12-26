@@ -500,7 +500,18 @@ def branch(from_va, to_va):
     return 0x14000000 | (delta & 0x3FFFFFF)
 
 
-def add_progress_grid(data, symbols, base, console, tmp):
+def verify_hidden_progress_grid(code, renderer):
+    # show_grid publishes the watchdog word and saves x1 before branching.
+    # Match the register restore at park, including the final ret.
+    show = code.find(struct.pack('<II', 0xb81f4020, 0xaa0103e5))
+    park = code.find(struct.pack('<I', 0xa9467bec), show + 8)
+    if (show < 0 or park < 0 or code[park+28:park+32] != struct.pack('<I', 0xd65f03c0)
+            or code[show+8:show+12] != struct.pack('<I', branch(show+8, park))):
+        raise SystemExit('NO_DISPLAY_GRID did not bypass the progress renderer')
+    print(f'NO_DISPLAY_GRID show_grid {renderer+show:#x} -> park {renderer+park:#x}')
+
+
+def add_progress_grid(data, symbols, base, console, tmp, no_display_grid=False):
     calls = [('_bsd_init', '_' + name) for name in (
         'kauth_init', 'native_source_storage_start', 'IOFindBSDRoot',
         'vfs_mountroot', 'native_owner_root_accepted_checkpoint', 'bsd_utaskbootstrap')]
@@ -578,6 +589,8 @@ def add_progress_grid(data, symbols, base, console, tmp):
         raise SystemExit('Unexpected v4 progress event count')
     reset = next(site + 4 for site, _, name in sites if name == '_kauth_init') & 0xffffffff
     source = f'#define PROGRESS_GRID 1\n#define EVENT_COUNT {len(events)}\n'
+    if no_display_grid:
+        source = '#define NO_DISPLAY_GRID 1\n' + source
     [(syscall, prepare)] = call_sites(data, symbols, '_unix_syscall', '_arm_prepare_syscall_return')
     # uthread is x2, errno is w3. Check the clearing store for syscall_code.
     if (struct.unpack_from('<4I', data, file_offset(syscall - 16)) !=
@@ -593,6 +606,8 @@ def add_progress_grid(data, symbols, base, console, tmp):
         print(f'event {index} {name}')
     source += f'syscall_marker: .word {(syscall+4) & 0xffffffff:#x}\n'
     code = assemble(source, renderer, {'vinfo': console}, tmp)
+    if no_display_grid:
+        verify_hidden_progress_grid(code, renderer)
     start = file_offset(base)
     end = renderer + len(code)
     if (not code or end > PANIC_CAVE_END or file_offset(end - 1) != start + end - base - 1
@@ -1402,6 +1417,8 @@ def main():
     early_reset.add_argument('--reset-before-platform-init', action='store_true',
                              help='request PSCI reset before arm_init calls PE_init_platform')
     parser.add_argument('--progress-grid', action='store_true')
+    parser.add_argument('--no-display-grid', action='store_true',
+                        help='keep progress/watchdog scratch heartbeat without drawing green debug grid on framebuffer')
     parser.add_argument('--critical-exit-log', action='store_true',
                         help='flush the critical process exit message to BootLog before drawing')
     parser.add_argument('--mac-notify-grid', action='store_true',
@@ -1423,6 +1440,8 @@ def main():
         parser.error('UFS grid requires progress grid')
     if args.progress_grid and not args.caller_data:
         parser.error('progress grid requires fatal caller diagnostics')
+    if args.no_display_grid and not args.progress_grid:
+        parser.error('--no-display-grid requires --progress-grid')
     if args.critical_exit_log and not args.progress_grid:
         parser.error('critical exit log requires the timed progress grid')
     if args.lock_grid and not args.caller_data:
@@ -1627,7 +1646,10 @@ def main():
                 )
         if args.caller_data:
             grid = (timer + len(code) + 15) & ~15
-            draw = assemble((ROOT / 'scripts/peridot-caller.S').read_text(), grid, {'vinfo': console, 'record_data': diag + 0x100}, Path(tmp))
+            caller = (ROOT / 'scripts/peridot-caller.S').read_text()
+            if args.no_display_grid:
+                caller = '#define NO_DISPLAY_GRID 1\n' + caller
+            draw = assemble(caller, grid, {'vinfo': console, 'record_data': diag + 0x100}, Path(tmp))
             start = file_offset(grid)
             if (not draw or grid + len(draw) > PANIC_CAVE_END or
                     file_offset(grid + len(draw) - 1) != start + len(draw) - 1 or any(data[start:start+len(draw)])):
@@ -1641,7 +1663,7 @@ def main():
                 add_layout_grid(data, symbols, kernel_names['_panic'], grid, extra, Path(tmp))
                 extra += 80
             if args.progress_grid:
-                extra = add_progress_grid(data, symbols, extra, console, Path(tmp))
+                extra = add_progress_grid(data, symbols, extra, console, Path(tmp), no_display_grid=args.no_display_grid)
                 slot_va, slot_bytes = loader_stub_slot(data)
                 padding_start = slot_va + len(slot_bytes)
                 padding_end = (padding_start + 4095) & ~4095

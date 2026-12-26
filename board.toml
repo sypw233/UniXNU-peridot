@@ -130,6 +130,7 @@ thin-bezel = 1
 [adt.defaults]
 [adt.defaults.u32]
 sleep-disabled = 1
+vmm-present = 1
 [adt.buttons]
 [adt.buttons.string]
 compatible = "buttons"
@@ -190,8 +191,6 @@ system_volume_auth_source = "Firmware/043-69323-664.dmg.aea.root_hash -> IM4P pa
 tools = true
 trust_cache_sha256 = []
 kernel_args = [
-  "-v",
-  "serial=3",
   "use_contiguous_hint=0",
   "debug=0x14e",
   "kt_fixed_zones=120",
@@ -202,13 +201,13 @@ kernel_args = [
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",
   "offline-legacy-cpu-present=1",
-  "offline-hid-home=1",
-  "offline-hid-input=1",
+  "vsync=10",
+  "peridot-touch=4",
+  "touch-hid=1",
   "offline-legacy-phase=4",
   "offline-mobile-graphics-client=1",
   "offline-mobile-graphics-load=1",
   "offline-apfs-load=1",
-  "boot-progress=2",
   "boot-ui-trace=1",
   "sheng-log=1",
   "sheng-log-sync=0",
@@ -216,24 +215,27 @@ kernel_args = [
   "sheng-diag-shots=0",
   "log-display=1",
   "log-gpu=1",
+  "log-input=1",
   "cpus=1",
   "sheng-autoreset=300",
   "native-source-storage=1",
   "native-ufs-root=1",
   "sheng-pmgr=2",
   "sheng-gpu-power=9",
-  "gpu-delay-ms=10000",
+  "gpu-delay-ms=9000",
   "sheng-gpu-owned-coherent=1",
   "sheng-gpu-metal=2",
   "gpu-addon=1",
   "sheng-gpu-preempt=2",
   "sheng-gpu-dcvs=1",
   "gpu-pool=1",
-  "fb-gpu=1",
-  "sheng-fb-bgra=1",
-  "sheng-backlight=1",
   "-apfs_shared_datavolume",
+  "owner-dataprotect=1",
   "offline-key-events=1",
+  "aks=1",
+  "aks-sls=3",
+  "sheng-disable-watchdogd=1",
+  "sheng-lite=1",
 ]
 
 [payload.adt]

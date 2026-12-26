@@ -64,3 +64,11 @@
   - 编译 `NativeAdrenoMetalV2.mm` 时必须加 `-fno-constant-nsnumber-literals -fno-constant-nsarray-literals -fno-constant-nsdictionary-literals`, 并在链接后用 `ipsw macho info --fixups` 断言 `NSConstant` 未签名条目数为 0.
 - **DSC 崩溃地址快速符号化**:
   - 通过 `apfs-fuse-local` 挂载 `043-70208-711.dmg` 后 (注意 DSC 路径带 `root/` 前缀), 用 `ipsw dyld a2s` 定位符号, 用 `ipsw dyld extract` 提取对应 dylib 再用 `kxbuild` 的 `llvm-objdump -d` 反汇编.
+
+## 7. iOS 27 Hello、触控与无网格验证
+
+1. **检查最终 ADT。** `build-peridot-entry.py` 应合并整个 `adt`，只取 `adt.chosen` 会漏掉 `adt.defaults.u32`。从镜像提取 `kernel.macho.adt`，逐项确认 `vmm-present` 和 `sleep-disabled` 都是 32 位整数 1。三份归档镜像 `cb03916513`、`137a998af2`、`7646316351` 均通过此检查。
+2. **核对可执行段边界。** 24A446 的 `__TEXT_EXEC` 从 `0xfffffff007310000` 重定位到 `0xfffffff00a17c000`，长度 `0xa20000`，按 4 KiB 对齐。触控与 HID 使用 `-Os` 控制体积。当前 51 条无名 `__TEXT,__cstring` 映射中，45 条在两端 NUL 边界完整匹配，其中 44 条在目标范围内唯一。另 6 条需逐项复查，重复字符串需结合上下文定位。
+3. **按 D17AP ABI 生成 HID 声明。** 对照 `scripts/hid-device-24A446-d17ap.json`，核对虚表槽 181 的 `IOHIDDevice::handleReport(IOMemoryDescriptor *, IOHIDReportType, IOOptionBits)`。保留枚举类型 `IOHIDReportType`，核对 PAC diversity `0xd548`。
+4. **验证内核驱动匹配。** `HidInputProbe.cpp` 通过 `IOCatalogue::addDrivers` 注册内核 `IOHIDEventDriver` 的 SPI personality，匹配 `IOHIDInterface`、usage page 13、usage 4，绕过 DriverKit。用 `peridot-hid: IOHIDEventDriver matched touch service` 确认绑定。另查 `tp:c` 和 `hid:tx`，其中 `r=0` 表示提交成功，`e=3` 表示边沿钩子安装成功。该钩子也支持 `AppleUserHIDEventService`，需单独核对匹配日志。
+5. **核对实际打包入口。** 先查 `payload.__file__`，避免旧 FAT16 helper 遮蔽核心脚本。确认 `--no-display-grid` 传到 `patch-xnu-entry-probe.py`，并在 `peridot-caller.S` 启用 `NO_DISPLAY_GRID`。检查 `show_grid` 保存状态后跳到 `park`，再以实机帧检查绿条和方格。

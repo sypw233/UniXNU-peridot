@@ -4,10 +4,13 @@
 
 #include <stdint.h>
 
-/* peridot.dts: spi@a90000 on the QUPv3 wrapper at 0xa80000, GENI SE4. */
-#define TB_QUP_WRAPPER_BASE 0x00a80000ULL
+/* peridot.dts: spi@a90000 on the QUPv3 wrapper at 0xac0000, GENI SE4, apps_smmu stream 0xa3. */
+#define TB_QUP_WRAPPER_BASE 0x00ac0000ULL
 #define TB_SE_BASE          0x00a90000ULL
 #define TB_SE_SIZE          0x4000ULL
+#define TB_APPS_SMMU_BASE   0x15000000ULL
+#define TB_APPS_SMMU_SIZE   0x000d0000ULL
+#define TB_SE4_SMMU_STREAM  0x00a3u
 
 /* clock-controller@100000, gcc-sm8650.c: QUPv3 wrapper 1 branches and SE4 RCG. */
 #define TB_GCC_BASE          0x00100000ULL
@@ -55,7 +58,7 @@
 #define TB_TOUCH_MAX_Y   43392
 #define TB_TOUCH_SLOTS   10
 #define TB_SPI_MODE      0
-#define TB_SPI_DEFAULT_HZ 1000000u
+#define TB_SPI_DEFAULT_HZ 4000000u
 #define TB_SPI_MAX_HZ    10000000u
 
 /* RPMh RSC v3.0 (Cliffs) and the command database, from hk_goodix.c and rpmh-rsc.c. */

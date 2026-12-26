@@ -4,6 +4,7 @@
 // `peridot-touch-hz=N`, `peridot-touch-flip=N` (1 mirror x, 2 mirror y), `peridot-touch-ms=N`.
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include "TouchKernelLibc.h"
 #include <libkern/c++/OSSharedPtr.h>
@@ -54,14 +55,145 @@ void wr32(uintptr_t base, uint32_t reg, uint32_t value)
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
-Region gGcc, gTlmm, gWrapper, gSe, gRsc, gCmdDb;
+Region gGcc, gTlmm, gWrapper, gSe, gRsc, gCmdDb, gSmmu;
+OSSharedPtr<IOBufferMemoryDescriptor> gDmaTx, gDmaRx;
 uintptr_t gcc, tlmm, se, rsc, cmd_db;
 struct geni_spi gSpi;
 struct goodix_berlin_chip gChip;
 uint32_t gSeSourceHz, gSeClockSelect;
 unsigned gFlip;
+enum TouchController { kCtrlNone = 0, kCtrlFocalTech = 1, kCtrlGoodix = 2 };
+TouchController gController = kCtrlNone;
 void (*gTouchSink)(void *);
 void *gTouchSinkContext;
+
+void cacheClean(void *, void *virt, size_t len)
+{
+    uintptr_t p = reinterpret_cast<uintptr_t>(virt) & ~63ULL;
+    uintptr_t end = reinterpret_cast<uintptr_t>(virt) + len;
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (; p < end; p += 64) {
+        __asm__ volatile("dc cvac, %0" :: "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+void cacheCleanInval(void *, void *virt, size_t len)
+{
+    uintptr_t p = reinterpret_cast<uintptr_t>(virt) & ~63ULL;
+    uintptr_t end = reinterpret_cast<uintptr_t>(virt) + len;
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (; p < end; p += 64) {
+        __asm__ volatile("dc civac, %0" :: "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+bool smmuBypassStream(uint16_t stream)
+{
+    if (!gSmmu.va && !mapRegion(TB_APPS_SMMU_BASE, TB_APPS_SMMU_SIZE, gSmmu)) {
+        return false;
+    }
+    uintptr_t smmu = gSmmu.va;
+    uint32_t idr0 = rd32(smmu, 0x20);
+    uint32_t idr1 = rd32(smmu, 0x24);
+    unsigned count = idr0 & 0xffu;
+    if (count > 128) {
+        count = 128;
+    }
+    unsigned banks = idr1 & 0xffu;
+    unsigned pages = 1u << (((idr1 >> 28) & 7u) + 1u);
+    if (!count || banks < 2 || banks > 128 || (pages + banks) * 4096u > TB_APPS_SMMU_SIZE) {
+        return false;
+    }
+    uint64_t usedLo = 0, usedHi = 0;
+    unsigned slot = ~0u;
+    bool reuse = false;
+    for (unsigned i = 0; i < count; i++) {
+        uint32_t smr = rd32(smmu, 0x800 + 4 * i);
+        if (!(smr & 0x80000000u)) {
+            if (slot == ~0u) {
+                slot = i;
+            }
+            continue;
+        }
+        uint32_t s2cr = rd32(smmu, 0xc00 + 4 * i);
+        uint32_t mask = (smr >> 16) & 0x7fffu;
+        if (((smr ^ stream) & 0xffffu & ~mask) == 0 && mask == 0) {
+            slot = i;
+            if (((s2cr >> 16) & 3u) == 0) {
+                unsigned existingBank = s2cr & 0xffu;
+                uintptr_t cb = (pages + existingBank) * 4096u;
+                if (existingBank < banks && (rd32(smmu, cb) & 1u) == 0 && rd32(smmu, 0x1800 + 4 * existingBank) == 1u) {
+                    return true;
+                }
+            }
+            reuse = true;
+            continue;
+        }
+        if (((s2cr >> 16) & 3u) == 0) {
+            unsigned b = s2cr & 0xffu;
+            if (b < 64) {
+                usedLo |= (1ULL << b);
+            } else if (b < 128) {
+                usedHi |= (1ULL << (b - 64));
+            }
+        }
+    }
+    if (slot == ~0u) {
+        return false;
+    }
+    unsigned bank = ~0u;
+    for (int b = static_cast<int>(banks) - 1; b >= 0; b--) {
+        bool used = (b < 64) ? ((usedLo & (1ULL << b)) != 0) : ((usedHi & (1ULL << (b - 64))) != 0);
+        if (used) {
+            continue;
+        }
+        uintptr_t cb = (pages + static_cast<unsigned>(b)) * 4096u;
+        if ((rd32(smmu, cb) & 1u) == 0) {
+            bank = static_cast<unsigned>(b);
+            break;
+        }
+    }
+    if (bank == ~0u) {
+        return false;
+    }
+    uintptr_t cb = (pages + bank) * 4096u;
+    wr32(smmu, cb, 0);
+    wr32(smmu, 0x1800 + 4 * bank, 1);
+    wr32(smmu, 0x1000 + 4 * bank, 0x10000);
+    wr32(smmu, 0xc00 + 4 * slot, bank);
+    if (!reuse) {
+        wr32(smmu, 0x800 + 4 * slot, 0x80000000u | stream);
+    }
+    uint32_t smrRb = rd32(smmu, 0x800 + 4 * slot);
+    uint32_t s2crRb = rd32(smmu, 0xc00 + 4 * slot);
+    printf("tp:smmu %x s%u b%u\n", stream, slot, bank);
+    return smrRb == (0x80000000u | stream) && s2crRb == bank;
+}
+
+bool allocDmaBuf(OSSharedPtr<IOBufferMemoryDescriptor> &holder, uint8_t *&virt, uint64_t &phys)
+{
+    IOBufferMemoryDescriptor *md = IOBufferMemoryDescriptor::withOptions(
+        kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096, 4096);
+    if (!md) {
+        return false;
+    }
+    if (md->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        md->release();
+        return false;
+    }
+    IOByteCount segLen = 0;
+    phys = md->getPhysicalSegment(0, &segLen);
+    virt = static_cast<uint8_t *>(md->getBytesNoCopy());
+    if (!phys || !virt || segLen < 4096) {
+        md->complete(kIODirectionInOut);
+        md->release();
+        return false;
+    }
+    holder = OSSharedPtr<IOBufferMemoryDescriptor>(md, OSNoRetain);
+    return true;
+}
 
 constexpr uint32_t kGccVote = TB_GCC_VOTE_ENABLE;
 constexpr uint32_t kGccGpll0Enable = TB_GCC_GPLL0_ENABLE;
@@ -236,15 +368,15 @@ bool powerOn()
     if (!regulatorOn("ldob23", 1800)) {
         return false;
     }
-    IODelay(3000);
+    IOSleep(3);
     if (!regulatorOn("ldob13", 3300)) {
         return false;
     }
-    IODelay(10000);
+    IOSleep(10);
     gpioSet(TB_GPIO_RESET, false);
-    IODelay(15000);
+    IOSleep(15);
     gpioSet(TB_GPIO_RESET, true);
-    IODelay(100000);
+    IOSleep(100);
     return true;
 }
 
@@ -308,7 +440,7 @@ bool geniSetup(unsigned hz)
     gSpi = {};
     gSpi.se = seIo;
     gSpi.wrapper = wrapperIo;
-    gSpi.poll_limit = 400000;
+    gSpi.poll_limit = 5000;
     gSpi.poll_only = 1;
     int rc = geni_spi_read_info(&gSpi);
 
@@ -323,8 +455,24 @@ bool geniSetup(unsigned hz)
         return false;
     }
     if (gSpi.info.fifo_disabled) {
-        printf("peridot-touch: the SE4 FIFO interface is disabled; DMA is not implemented here\n");
-        return false;
+        uint8_t *txVirt = nullptr, *rxVirt = nullptr;
+        uint64_t txPhys = 0, rxPhys = 0;
+        if (!smmuBypassStream(TB_SE4_SMMU_STREAM) ||
+            !allocDmaBuf(gDmaTx, txVirt, txPhys) || !allocDmaBuf(gDmaRx, rxVirt, rxPhys)) {
+            printf("tp:dma err\n");
+            return false;
+        }
+        gSpi.use_dma = 1;
+        gSpi.dma.ctx = nullptr;
+        gSpi.dma.clean = cacheClean;
+        gSpi.dma.clean_inval = cacheCleanInval;
+        gSpi.dma.inval = cacheCleanInval;
+        gSpi.dma.tx_virt = txVirt;
+        gSpi.dma.rx_virt = rxVirt;
+        gSpi.dma.tx_phys = txPhys;
+        gSpi.dma.rx_phys = rxPhys;
+        gSpi.dma.size = 4096;
+        printf("tp:dma %llx %llx\n", txPhys, rxPhys);
     }
     rc = geni_spi_init(&gSpi);
     if (!rc) {
@@ -351,14 +499,147 @@ void busDelay(void *, unsigned ms) { IODelay(ms * 1000); }
 void chipReset(void *)
 {
     gpioSet(TB_GPIO_RESET, false);
-    IODelay(10000);
+    IOSleep(10);
     gpioSet(TB_GPIO_RESET, true);
-    IODelay(120000);
+    IOSleep(120);
 }
 
 struct goodix_berlin_bus gBus = {
     nullptr, busTransfer, busDelay, chipReset,
 };
+
+// ---- FocalTech FT3683G SPI V2 (TianMa panel on peridot) -----------------------------------------
+
+uint16_t ftsCrcKermit(const uint8_t *data, size_t len)
+{
+    uint16_t crc = 0xffffu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 1u) ? static_cast<uint16_t>((crc >> 1) ^ 0x8408u) : static_cast<uint16_t>(crc >> 1);
+        }
+    }
+    return crc;
+}
+
+bool ftsReadReg(uint8_t addr, uint8_t *out, size_t len)
+{
+    if (!out || !len || len > 128) {
+        return false;
+    }
+    uint8_t tx[144] = {};
+    uint8_t rx[144] = {};
+    constexpr size_t kDp = 7; // 4-byte header + 3 dummy bytes
+    size_t total = kDp + len + 2;
+
+    tx[0] = addr;
+    tx[1] = 0xa0u; // READ_CMD (0x80) | DATA_CRC_EN (0x20)
+    tx[2] = static_cast<uint8_t>((len >> 8) & 0xffu);
+    tx[3] = static_cast<uint8_t>(len & 0xffu);
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+        memset(rx, 0, total);
+        if (geni_spi_transfer(&gSpi, tx, rx, total, 0) == 0 && (rx[3] & 0xa0u) == 0) {
+            uint16_t calc = ftsCrcKermit(rx + kDp, len);
+            uint16_t got = static_cast<uint16_t>(rx[kDp + len]) | (static_cast<uint16_t>(rx[kDp + len + 1]) << 8);
+            if (calc == got) {
+                memcpy(out, rx + kDp, len);
+                IODelay(20);
+                return true;
+            }
+        }
+        IODelay(20);
+    }
+    return false;
+}
+
+bool ftsProbe()
+{
+    uint8_t idH = 0, idL = 0, fw = 0;
+    if (!ftsReadReg(0xa3, &idH, 1) || !ftsReadReg(0x9f, &idL, 1)) {
+        return false;
+    }
+    uint16_t chipId = (static_cast<uint16_t>(idH) << 8) | idL;
+    if (chipId == 0x5672u || chipId == 0x5662u || chipId == 0x5652u) {
+        ftsReadReg(0xa6, &fw, 1);
+        printf("tp:fts %04x fw %02x\n", chipId, fw);
+        gChip.max_x = TB_TOUCH_MAX_X;
+        gChip.max_y = TB_TOUCH_MAX_Y;
+        gController = kCtrlFocalTech;
+        native_touch_stage_done = 3;
+        return true;
+    }
+    printf("tp:id %04x\n", chipId);
+    return false;
+}
+
+enum goodix_berlin_poll ftsPoll(struct goodix_berlin_contact *contacts, unsigned *countOut)
+{
+    uint8_t buf[84] = {};
+    if (!ftsReadReg(0x01, buf, sizeof(buf))) {
+        return GOODIX_BERLIN_POLL_ERROR;
+    }
+    if (buf[1] == 0xffu && buf[2] == 0xffu && buf[3] == 0xffu && buf[4] == 0xffu) {
+        *countOut = 0;
+        return GOODIX_BERLIN_POLL_IDLE;
+    }
+    uint8_t etype = (buf[1] >> 4) & 0x0fu;
+    unsigned active = 0;
+    if (etype == 0x02u) {
+        unsigned eventNum = buf[1] & 0x0fu;
+        if (eventNum == 0 || eventNum > TB_TOUCH_SLOTS) {
+            *countOut = 0;
+            return GOODIX_BERLIN_POLL_IDLE;
+        }
+        for (unsigned i = 0; i < eventNum; i++) {
+            unsigned base = 8u * i + 4u;
+            unsigned id = buf[base + 2] >> 4;
+            unsigned flag = buf[base + 0] >> 6;
+            if (id >= TB_TOUCH_SLOTS) {
+                continue;
+            }
+            if (flag == 0 || flag == 2) { // DOWN or CONTACT
+                uint32_t x = ((static_cast<uint32_t>(buf[base + 0] & 0x0fu)) << 12) |
+                             ((static_cast<uint32_t>(buf[base + 1])) << 4) |
+                             ((static_cast<uint32_t>(buf[base + 4] >> 4)) & 0x0fu);
+                uint32_t y = ((static_cast<uint32_t>(buf[base + 2] & 0x0fu)) << 12) |
+                             ((static_cast<uint32_t>(buf[base + 3])) << 4) |
+                             (static_cast<uint32_t>(buf[base + 4]) & 0x0fu);
+                contacts[active].id = static_cast<uint8_t>(id);
+                contacts[active].x = static_cast<uint16_t>(x > 65535u ? 65535u : x);
+                contacts[active].y = static_cast<uint16_t>(y > 65535u ? 65535u : y);
+                active++;
+            }
+        }
+    } else if (etype == 0x00u) {
+        unsigned fingerNum = buf[1] & 0x0fu;
+        if (fingerNum > TB_TOUCH_SLOTS) {
+            *countOut = 0;
+            return GOODIX_BERLIN_POLL_IDLE;
+        }
+        for (unsigned i = 0; i < TB_TOUCH_SLOTS; i++) {
+            unsigned base = 6u * i + 2u;
+            unsigned id = buf[base + 2] >> 4;
+            if (id >= TB_TOUCH_SLOTS) {
+                break;
+            }
+            unsigned flag = buf[base + 0] >> 6;
+            if (flag == 0 || flag == 2) {
+                uint32_t x = (((static_cast<uint32_t>(buf[base + 0] & 0x0fu)) << 8) | buf[base + 1]) * 16u;
+                uint32_t y = (((static_cast<uint32_t>(buf[base + 2] & 0x0fu)) << 8) | buf[base + 3]) * 16u;
+                contacts[active].id = static_cast<uint8_t>(id);
+                contacts[active].x = static_cast<uint16_t>(x > 65535u ? 65535u : x);
+                contacts[active].y = static_cast<uint16_t>(y > 65535u ? 65535u : y);
+                active++;
+            }
+        }
+    } else {
+        *countOut = 0;
+        return GOODIX_BERLIN_POLL_IDLE;
+    }
+    *countOut = active;
+    return active ? GOODIX_BERLIN_POLL_TOUCH : GOODIX_BERLIN_POLL_IDLE;
+}
 
 void publish(unsigned count, const struct goodix_berlin_contact *contacts)
 {
@@ -404,13 +685,18 @@ bool probeChip()
     gChip.bus = &gBus;
     gChip.max_x = TB_TOUCH_MAX_X;
     gChip.max_y = TB_TOUCH_MAX_Y;
+    gController = kCtrlNone;
     for (int attempt = 0; attempt < 3; attempt++) {
         chipReset(nullptr);
+        if (ftsProbe()) {
+            return true;
+        }
         if (goodix_berlin_confirm(&gChip) && goodix_berlin_probe(&gChip, true)) {
             if (gChip.max_x < 4096 || gChip.max_y < 4096) {
                 gChip.max_x = TB_TOUCH_MAX_X;
                 gChip.max_y = TB_TOUCH_MAX_Y;
             }
+            gController = kCtrlGoodix;
             native_touch_stage_done = 3;
             return true;
         }
@@ -473,15 +759,29 @@ void touchThread(void *, wait_result_t)
     if (stage < 4) {
         return;
     }
-    unsigned lastCount = ~0u, errors = 0;
+    unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0;
     for (;;) {
+        if (gController == kCtrlFocalTech && lastCount == 0) {
+            bool irqLow = (rd32(tlmm, tb_tlmm_ctl(TB_GPIO_INT) + 4) & 1u) == 0;
+            if (!irqLow && (++idleSkip < 8)) {
+                IOSleep(16);
+                continue;
+            }
+            idleSkip = 0;
+        }
         struct goodix_berlin_contact contacts[TB_TOUCH_SLOTS] = {};
         unsigned count = 0;
-        enum goodix_berlin_poll poll = goodix_berlin_poll(&gChip, contacts, &count);
+        enum goodix_berlin_poll poll = (gController == kCtrlFocalTech)
+            ? ftsPoll(contacts, &count)
+            : goodix_berlin_poll(&gChip, contacts, &count);
 
         if (poll == GOODIX_BERLIN_POLL_TOUCH) {
             native_touch_valid = native_touch_valid + 1;
             native_touch_frames = native_touch_frames + 1;
+            if (loggedTouches < 5) {
+                loggedTouches++;
+                printf("tp:c%u n=%u %u,%u\n", loggedTouches, count, contacts[0].x, contacts[0].y);
+            }
             publish(count, contacts);
             lastCount = count;
             errors = 0;

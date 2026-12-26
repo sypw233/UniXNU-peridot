@@ -65,6 +65,10 @@ draw:
 #ifndef PROGRESS_GRID
   ldur w15, [x1, #WATCHDOG_COMMIT_WORD]
   mov x5, x1
+#ifdef NO_DISPLAY_GRID
+  // Preserve fatal diagnostics, including the owned-mutex reset marker.
+  b after_pixels
+#endif
 #endif
 #ifdef EVENT_COUNT
   // The final pixel above the grid is scratch space on the peridot console.
@@ -194,6 +198,9 @@ show_grid:
   // A preempted renderer can otherwise finish over a newer frame.
   stur w0, [x1, #WATCHDOG_SHOWN_WORD]
   mov x5, x1
+#ifdef NO_DISPLAY_GRID
+  b park
+#endif
 redraw:
   mov x1, x5
 #endif
@@ -253,6 +260,7 @@ pixels:
   cmp w2, #1280
   b.lo row
   dsb sy
+after_pixels:
 #ifdef EVENT_COUNT
   ldur w4, [x5, #WATCHDOG_SHOWN_WORD]
   cmp w4, w0

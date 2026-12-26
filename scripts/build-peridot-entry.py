@@ -198,7 +198,11 @@ parser.add_argument('--pmgr-check', action='store_true', help='Check original PM
 parser.add_argument('--data-ramdisk', type=Path, help='Packed volatile APFS Data seed matching the built kernel')
 parser.add_argument('--legacy-display-scale', type=int, choices=(1, 2, 3),
                     help='publish the boot GOP through the legacy display path at this logical UI scale')
+parser.add_argument('--no-display-grid', action='store_true',
+                    help='disable green debug grid framebuffer overlay while retaining CPU1 watchdog heartbeat')
 args = parser.parse_args()
+if args.no_display_grid and not args.progress_grid:
+    parser.error('--no-display-grid requires --progress-grid')
 if args.status is not None:
     status_path = args.status.resolve()
 elif args.fileset:
@@ -212,8 +216,8 @@ board = status['board']
 device_config = tomllib.loads((repo / 'board.toml').read_text())
 if device_config.get('payload', {}).get('pmgr_arg'):
     board.setdefault('payload', {})['pmgr_arg'] = device_config['payload']['pmgr_arg']
-merge_dict(board.setdefault('adt', {}).setdefault('chosen', {}),
-           device_config['adt']['chosen'])
+merge_dict(board.setdefault('adt', {}),
+           device_config.get('adt', {}))
 if status['name'] != 'peridot' or board['board']['os_profile'] != 'ios-27.0.1-24A446':
     raise SystemExit('Rebuild peridot 24A446 first')
 uefi = cache / 'fw/Mu-Silicium'
@@ -418,9 +422,10 @@ out.mkdir(exist_ok=True)
 auth_sha256 = device_config['payload'].get('system_volume_auth_sha256')
 if not auth_sha256:
     raise SystemExit('board.toml [payload] must pin system_volume_auth_sha256')
+base_kernel_args = [] if args.ufs_root else ['-v', 'serial=3']
 board['payload'] = dict(volume='PERIDOT', size_mib=32, title='peridot XNU MMU test - reset 8s',
                         panic_screen=args.panic_screen,
-                        timeout=5, kernel_args=['-v', 'serial=3'],
+                        timeout=5, kernel_args=base_kernel_args,
                         entry_probe_reset_delay=0 if args.panic_only else 8,
                         adt=board['payload']['adt'], dram_size=board['payload']['dram_size'],
                         system_volume_auth_sha256=auth_sha256,
@@ -439,6 +444,7 @@ if args.fileset:
         layout = plan['statistics']['segment_layout']['__DATA']
         board['payload']['caller_data'] = [layout[k] for k in ('old', 'new', 'size')]
         board['payload']['progress_grid'] = args.progress_grid
+        board['payload']['no_display_grid'] = args.no_display_grid
         board['payload']['critical_exit_log'] = args.progress_grid and args.sheng_log
         board['payload']['reset_at_mmu_enable'] = args.reset_at_mmu_enable
         board['payload']['reset_at_arm_init'] = args.reset_at_arm_init
@@ -559,7 +565,10 @@ if args.timer:
         watchdog_max_seconds=args.watchdog_max,
         watchdog_reset_grace_seconds=args.watchdog_grace,
     )
-    board['payload']['kernel_args'].append('cpus=1')
+    if 'smp=1' not in board['payload']['kernel_args']:
+        board['payload']['kernel_args'].append('cpus=1')
+    elif 'smp-skip-cpu=1' not in board['payload']['kernel_args']:
+        board['payload']['kernel_args'].append('smp-skip-cpu=1')
     if not delay:
         board['payload'].update(title='peridot CPU1 timer test 60s', entry_probe_reset_delay=35)
 board['payload']['kernel_args'] = normalize_kernel_args(board['payload']['kernel_args'])
@@ -657,6 +666,8 @@ with tempfile.TemporaryDirectory() as tmp:
         info['root_match_volume_uuid'] = root_uuid
     patch_log = (work / 'payload-patch.log').read_text()
     print(patch_log)
+    if args.no_display_grid and 'NO_DISPLAY_GRID show_grid ' not in patch_log:
+        raise SystemExit(f'Unverified --no-display-grid in {payload.__file__} using {tree / "scripts/patch-xnu-entry-probe.py"}')
     img = bootimg.build(ctx, uefi, fd, uefi / 'Resources/DTBs/peridot.dtb', ramdisk,
                         work / 'peridot-xnu-entry-ram-only.img')
     data = img.read_bytes()
@@ -734,6 +745,7 @@ with tempfile.TemporaryDirectory() as tmp:
         report.update(caller_shift=args.caller_shift, reset_delay_seconds=None)
     if board['payload'].get('caller_data'):
         report['progress_grid'] = args.progress_grid
+        report['no_display_grid'] = args.no_display_grid
         report['lock_grid'] = args.lock_grid
         report.update(caller_grid=True, grid_version=3, reset_delay_seconds=60,
                       checkpoint='fatal diagnostics: unresolved LR, panic LR or saved exception PC',

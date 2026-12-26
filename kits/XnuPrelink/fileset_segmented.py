@@ -72,6 +72,7 @@ class SegmentedEmit(Emit):
         self.native_pointers, counts = relocate_native(self.data, self.layout)
         self.bind_peridot_power()
         self.bind_peridot_display()
+        self.bind_peridot_hid()
         self.original_branches = relocate_original_stubs(self.data, self.layout)
         self.report['native_original_branches_rebound'] = len(self.original_branches)
         self.report['native_split_relocations'] = dict(counts)
@@ -171,7 +172,7 @@ class SegmentedEmit(Emit):
             if new[0] in imports and imports[new[0]] != old[0]:
                 raise ValueError(f'Legacy display slot {i} differs from the original ABI')
             inherited += new[0] in imports
-        if len(imports) != 213 or inherited != 201 or table + 379*8 in self.native_pointers:
+        if (len(imports), inherited) not in ((213, 201), (212, 200), (218, 200)) or table + 379*8 in self.native_pointers:
             raise ValueError('Rebuild the D17AP Legacy display archive for segmented prelink')
 
         # ld emits absolute imports without chained fixups. Only the two GOT
@@ -193,6 +194,61 @@ class SegmentedEmit(Emit):
         self.report['peridot_display_imports'] = len(imports)
         self.report['peridot_display_data'] = len(refs)
         self.report['peridot_display_slots'] = 379
+
+    def bind_peridot_hid(self):
+        if b'__ZTV14NativeHidInput\0' not in self.native.data:
+            return
+        names = {name: pc for pc, aliases in self.native.symbols().items() for name in aliases}
+        table = self.layout.translate(names['__ZTV14NativeHidInput']) + 16
+        original = self.cache.fixups()
+        base = 0xfffffff008004020
+        meta = 0xfffffff00af03d80
+        owner = 'com.apple.iokit.IOHIDFamily'
+        starts = set(Image(self.cache.data, self.cache.entries[owner][1]).function_starts())
+        imports = {}
+        for name, pc in names.items():
+            if '11IOHIDDevice' not in name:
+                continue
+            if (self.native.section(pc) or {}).get('name') != '__text':
+                continue
+            code = self.native.read(pc, 12)
+            if code[:8] != bytes.fromhex('5f2403d5200020d4'):
+                continue
+            site = self.layout.translate(pc)
+            target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
+            delta = target - site - 4
+            if (target not in starts or not self.in_closure(target) or self.owner(target) != owner
+                    or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
+                raise ValueError(f'Invalid HID import {name} -> {target:#x}')
+            struct.pack_into('<I', self.data, site + 4 - self.cache.base,
+                             0x14000000 | ((delta >> 2) & 0x3ffffff))
+            imports[site] = target
+        for i in range(207):
+            new = self.native_pointers[table + 8*i]
+            old = original[base + 8*i]
+            if (new[1], new[2], new[4]) != (old[1], old[2], old[4]):
+                raise ValueError(f'HID slot {i} auth differs from original ABI')
+            # Use original slot PAC diversity for all slots (including opaque/pure virtual slots).
+            self.native_pointers[table + 8*i] = (new[0], old[1], old[2], old[3], old[4])
+            if new[0] in imports and imports[new[0]] != old[0]:
+                raise ValueError(f'HID slot {i} target differs from original ABI')
+        got, = [s for s in self.native.sections if s['name'] == '__got']
+        refs = {names['__ZN14NativeHidInput10superClassE']: meta}
+        for target in (meta, base - 16):
+            word = struct.pack('<Q', target)
+            blob = self.native.read(got['va'], got['size'])
+            if blob.count(word) != 1 or blob.index(word) % 8:
+                raise ValueError(f'Unexpected HID GOT target {target:#x}')
+            refs[got['va'] + blob.index(word)] = target
+        for pc, target in refs.items():
+            site = self.layout.translate(pc)
+            if (site in self.native_pointers or not self.in_closure(target) or
+                    self.native.read(pc, 8) != struct.pack('<Q', target)):
+                raise ValueError(f'Unexpected HID data import {pc:#x}')
+            self.native_pointers[site] = (target, 0, 0, 0, 0)
+        self.report['peridot_hid_imports'] = len(imports)
+        self.report['peridot_hid_data'] = len(refs)
+        self.report['peridot_hid_slots'] = 207
 
     def rebuild_linkedit(self):
         # Read original chains before any native bytes were placed in vacated

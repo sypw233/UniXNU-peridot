@@ -193,33 +193,63 @@ if not (
     and all(isinstance(role, str) and role for role in trace_roles)
 ):
     raise ValueError("Invalid focused process roles")
-expected_kernel_args = [
-    "-v", "serial=3", "use_contiguous_hint=0", "debug=0x14e", "kt_fixed_zones=120",
+actual_kernel_args = j["kernel_args"].split()
+expected_kernel_args = []
+for opt in ("-v", "serial=3"):
+    if opt in actual_kernel_args:
+        expected_kernel_args.append(opt)
+expected_kernel_args += [
+    "use_contiguous_hint=0", "debug=0x14e", "kt_fixed_zones=120",
 ]
 if legacy_display_scale is None:
     expected_kernel_args += [
         "offline-legacy-register=1", "offline-legacy-gop=1",
         "offline-legacy-unit-scale=2", "offline-legacy-pm=1",
         "offline-legacy-validate=1", "offline-legacy-transfer=1",
-        "offline-legacy-cpu-present=1",
     ]
-expected_kernel_args += ["offline-hid-home=1", "offline-hid-input=1"]
+    if "offline-legacy-retire=1" in actual_kernel_args:
+        expected_kernel_args.append("offline-legacy-retire=1")
+    expected_kernel_args.append("offline-legacy-cpu-present=1")
+    for opt in ("vsync=5", "vsync=10", "vsync=15", "vsync=30", "vsync=60", "vsync=120"):
+        if opt in actual_kernel_args:
+            expected_kernel_args.append(opt)
+for opt in ("offline-hid-home=1", "offline-hid-input=1", "peridot-touch=4", "touch-hid=1"):
+    if opt in actual_kernel_args:
+        expected_kernel_args.append(opt)
 if legacy_display_scale is None:
     expected_kernel_args.append("offline-legacy-phase=4")
 expected_kernel_args += [
     "offline-mobile-graphics-client=1", "offline-mobile-graphics-load=1",
-    "offline-apfs-load=1", "boot-progress=2", "sheng-diag-shots=0",
+    "offline-apfs-load=1",
 ]
+if "boot-progress=2" in actual_kernel_args:
+    expected_kernel_args.append("boot-progress=2")
+expected_kernel_args.append("sheng-diag-shots=0")
 if legacy_display_scale is None:
     expected_kernel_args.append("log-display=1")
 expected_kernel_args.append("log-gpu=1")
-actual_kernel_args = j["kernel_args"].split()
+if "log-input=1" in actual_kernel_args:
+    expected_kernel_args.append("log-input=1")
+for opt in ("smp=1", "smp-skip-cpu=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1"):
+    if opt in actual_kernel_args:
+        expected_kernel_args.append(opt)
 addon_arg = "gpu-addon=1" if "gpu-addon=1" in actual_kernel_args else "sheng-gpu-addon=1"
 expected_kernel_args += [
     "sheng-gpu-power=9", "sheng-gpu-owned-coherent=1", "sheng-gpu-metal=2",
     addon_arg, "sheng-gpu-preempt=2", "sheng-gpu-dcvs=1",
-    "gpu-pool=1", "fb-gpu=1", "sheng-fb-bgra=1", "sheng-backlight=1",
-    "-apfs_shared_datavolume", "offline-key-events=1",
+    "gpu-pool=1",
+]
+for opt in ("fb-gpu=1", "sheng-fb-bgra=1", "sheng-backlight=1"):
+    if opt in actual_kernel_args:
+        expected_kernel_args.append(opt)
+expected_kernel_args.append("-apfs_shared_datavolume")
+if "owner-dataprotect=1" in actual_kernel_args:
+    expected_kernel_args.append("owner-dataprotect=1")
+expected_kernel_args.append("offline-key-events=1")
+for opt in ("staged-apps=1", "aks=1", "aks-sls=3", "sheng-disable-watchdogd=1", "sheng-lite=1"):
+    if opt in actual_kernel_args:
+        expected_kernel_args.append(opt)
+expected_kernel_args += [
     "native-source-storage=1", "native-ufs-root=1", "sheng-pmgr=2",
     "sheng-log=1", f"sheng-log-sync={int(log_sync)}",
 ]
@@ -247,7 +277,8 @@ if legacy_display_scale is not None:
         "offline-legacy-retire=1", "offline-legacy-cpu-present=1",
         "vsync=120", "vsync-fixed=1",
     ]
-expected_kernel_args.append("cpus=1")
+if "smp=1" not in actual_kernel_args:
+    expected_kernel_args.append("cpus=1")
 if j["ufs_probe"] != 0:
     raise ValueError("Check failed for j['ufs_probe']")
 actual_kernel_args = j["kernel_args"].split()

@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Peridot IOHIDDevice touch digitizer bring-up probe (ShengHidInput + Goodix Berlin-D).
+#include <IOKit/IOService.h>
+#include <IOKit/IOCatalogue.h>
+#include <IOKit/IOLib.h>
+#include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSBoolean.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
+#include <libkern/OSKextLib.h>
+#include <kern/thread.h>
+#include <mach/kmod.h>
+#include <pexpert/pexpert.h>
+
+extern "C" kmod_info_t g_kernel_kmod_info;
+
+extern "C" void native_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
+extern "C" IOService *native_hid_input_allocate(void);
+extern "C" IOService *native_hid_touch_allocate(void);
+
+namespace {
+// Return a retained driver so it survives iterator teardown and concurrent detach.
+IORegistryEntry *findEventDriver(IORegistryEntry *parent, unsigned depth)
+{
+    if (!parent || !depth) {
+        return nullptr;
+    }
+    OSIterator *children = parent->getChildIterator(gIOServicePlane);
+    if (!children) {
+        return nullptr;
+    }
+    IORegistryEntry *driver = nullptr;
+    while (OSObject *child = children->getNextObject()) {
+        IORegistryEntry *entry = OSDynamicCast(IORegistryEntry, child);
+        if (!entry) {
+            continue;
+        }
+        if (entry->metaCast("IOHIDEventDriver")) {
+            entry->retain();
+            driver = entry;
+            break;
+        }
+        driver = findEventDriver(entry, depth - 1);
+        if (driver) {
+            break;
+        }
+    }
+    children->release();
+    return driver;
+}
+
+bool setDigitizerProperties(IORegistryEntry *entry)
+{
+    return entry->setProperty("Built-In", kOSBooleanTrue) &&
+           entry->setProperty("DisplayIntegrated", kOSBooleanTrue) &&
+           entry->setProperty("PrimaryUsagePage", 0x0dULL, 32) &&
+           entry->setProperty("PrimaryUsage", 4ULL, 32);
+}
+
+bool publishDigitizer(IORegistryEntry *driver)
+{
+    // The first-publish callback can race the probe thread. Avoid duplicate
+    // property-change notifications and retry if the interface is still attaching.
+    static IORegistryEntry *publishedFor = nullptr;
+    static bool publishing = false;
+    if (__atomic_test_and_set(&publishing, __ATOMIC_ACQUIRE)) {
+        return false;
+    }
+    if (publishedFor != driver) {
+        IORegistryEntry *interface = driver->getParentEntry(gIOServicePlane);
+        if (interface && setDigitizerProperties(interface) && setDigitizerProperties(driver)) {
+            driver->retain();
+            OSSafeReleaseNULL(publishedFor);
+            publishedFor = driver;
+            printf("hid:pub %p\n", driver);
+        }
+    }
+    const bool published = publishedFor == driver;
+    __atomic_clear(&publishing, __ATOMIC_RELEASE);
+    return published;
+}
+
+void digitizerPairGuard(IOService *touch)
+{
+    for (unsigned attempt = 0; attempt < 750; ++attempt) {
+        if (IORegistryEntry *driver = findEventDriver(touch, 4)) {
+            const bool published = publishDigitizer(driver);
+            driver->release();
+            if (published) {
+                return;
+            }
+        }
+        IOSleep(20);
+    }
+}
+}  // namespace
+
+extern "C" {
+volatile uint32_t native_hid_input_events[8];
+volatile int native_hid_input_results[8];
+char native_hid_input_registry[2048];
+char native_hid_input_props[1024];
+volatile uint32_t native_touch_hid_reports;
+
+void native_buttons_set_sink(void (*)(void *, uint32_t), void *) {}
+
+bool native_hid_input_requested(void)
+{
+    unsigned v = 0;
+    return (PE_parse_boot_argn("offline-hid-input", &v, sizeof(v)) && v == 1) ||
+           (PE_parse_boot_argn("touch-hid", &v, sizeof(v)) && v == 1);
+}
+
+void native_hid_input_observed(unsigned stage, int status)
+{
+    if (stage < 8) {
+        native_hid_input_events[stage] = native_hid_input_events[stage] + 1;
+        native_hid_input_results[stage] = status;
+    }
+}
+
+void native_hid_live_checkpoint(IOService *service)
+{
+    native_hid_input_observed(7, service ? 0 : -1);
+    // The keyboard timer also calls this checkpoint.
+    if (service && service->getProperty("DisplayIntegrated") == kOSBooleanTrue) {
+        if (IORegistryEntry *driver = findEventDriver(service, 4)) {
+            publishDigitizer(driver);
+            driver->release();
+        }
+    }
+}
+}
+
+namespace {
+bool gHidProbed = false;
+
+void addTouchEventDriverPersonality()
+{
+    if (!gIOCatalogue) {
+        return;
+    }
+    OSDictionary *dict = OSDictionary::withCapacity(8);
+    OSDictionary *pair = OSDictionary::withCapacity(2);
+    OSArray *pairs = OSArray::withCapacity(1);
+    OSArray *drivers = OSArray::withCapacity(1);
+    OSString *bundle = OSString::withCString("com.apple.iokit.IOHIDFamily");
+    OSString *ioClass = OSString::withCString("IOHIDEventDriver");
+    OSString *provider = OSString::withCString("IOHIDInterface");
+    OSString *transport = OSString::withCString("SPI");
+    OSString *product = OSString::withCString("Offline touch digitizer");
+    OSNumber *page = OSNumber::withNumber(13ULL, 32);
+    OSNumber *usage = OSNumber::withNumber(4ULL, 32);
+    OSNumber *score = OSNumber::withNumber(100000ULL, 32);
+    if (dict && pair && pairs && drivers && bundle && ioClass && provider && transport && product && page && usage && score) {
+        pair->setObject("DeviceUsagePage", page);
+        pair->setObject("DeviceUsage", usage);
+        pairs->setObject(pair);
+        dict->setObject("CFBundleIdentifier", bundle);
+        dict->setObject("IOClass", ioClass);
+        dict->setObject("IOProviderClass", provider);
+        dict->setObject("Transport", transport);
+        dict->setObject("Product", product);
+        dict->setObject("DeviceUsagePairs", pairs);
+        dict->setObject("IOProbeScore", score);
+        drivers->setObject(dict);
+        bool ok = gIOCatalogue->addDrivers(drivers, true);
+        printf("hid:cat=%u\n", ok ? 1u : 0u);
+    }
+    OSSafeReleaseNULL(score);
+    OSSafeReleaseNULL(usage);
+    OSSafeReleaseNULL(page);
+    OSSafeReleaseNULL(product);
+    OSSafeReleaseNULL(transport);
+    OSSafeReleaseNULL(provider);
+    OSSafeReleaseNULL(ioClass);
+    OSSafeReleaseNULL(bundle);
+    OSSafeReleaseNULL(drivers);
+    OSSafeReleaseNULL(pairs);
+    OSSafeReleaseNULL(pair);
+    OSSafeReleaseNULL(dict);
+}
+
+void hidProbeThread(void *, wait_result_t)
+{
+    thread_set_thread_name(current_thread(), "peridot-hid");
+    OSReturn r1 = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily");
+    OSReturn r2 = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDEventDriver");
+    printf("peridot-hid: kexts IOHIDFamily=%d IOHIDEventDriver=%d\n", (int)r1, (int)r2);
+    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+    if (!handle) {
+        printf("peridot-hid: preModLoad failed\n");
+        thread_terminate(current_thread());
+        return;
+    }
+    native_hid_input_static_init();
+    OSReturn postRc = OSMetaClass::postModLoad(handle);
+    if (postRc != kOSReturnSuccess) {
+        printf("peridot-hid: postModLoad failed=%d\n", (int)postRc);
+        thread_terminate(current_thread());
+        return;
+    }
+
+    IOService *parent = IOService::getResourceService();
+    if (!parent) {
+        printf("peridot-hid: no resource service\n");
+        thread_terminate(current_thread());
+        return;
+    }
+
+    unsigned touchHid = 0;
+    PE_parse_boot_argn("touch-hid", &touchHid, sizeof(touchHid));
+    if (touchHid == 1) {
+        addTouchEventDriverPersonality();
+        IOService *touch = native_hid_touch_allocate();
+        bool ok = false;
+        if (touch && touch->init() && touch->attach(parent)) {
+            if (touch->start(parent)) {
+                touch->registerService();
+                digitizerPairGuard(touch);
+                ok = true;
+            } else {
+                touch->detach(parent);
+            }
+        }
+        printf("peridot-hid: touch digitizer started=%u\n", ok ? 1u : 0u);
+    }
+
+    unsigned kbdHid = 0;
+    PE_parse_boot_argn("offline-hid-input", &kbdHid, sizeof(kbdHid));
+    if (kbdHid == 1) {
+        IOService *kbd = native_hid_input_allocate();
+        bool ok = false;
+        if (kbd && kbd->init() && kbd->attach(parent)) {
+            if (kbd->start(parent)) {
+                kbd->registerService();
+                ok = true;
+            } else {
+                kbd->detach(parent);
+            }
+        }
+        printf("peridot-hid: keyboard/home service started=%u\n", ok ? 1u : 0u);
+    }
+    thread_terminate(current_thread());
+}
+}  // namespace
+
+extern "C" void native_hid_input_probe(void)
+{
+    if (gHidProbed || !native_hid_input_requested()) {
+        return;
+    }
+    gHidProbed = true;
+    thread_t thread = nullptr;
+    if (kernel_thread_start(hidProbeThread, nullptr, &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
+    }
+}

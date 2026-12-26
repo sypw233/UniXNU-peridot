@@ -41,7 +41,7 @@ def command(source, destination, c_mode):
         index += 1
     result.extend(['-I', str(ROOT / 'kits/peridot'), '-I', str(ROOT / 'drivers/QcomGeniSpi'),
                    '-I', str(ROOT / '.cache/xnu-work/osfmk')])
-    result.extend(['-Wno-everything', '-Wno-unused-command-line-argument'])
+    result.extend(['-Os', '-Wno-everything', '-Wno-unused-command-line-argument'])
     return current['directory'], result
 
 

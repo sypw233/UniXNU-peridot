@@ -315,9 +315,9 @@ def compile_cpp(src, dst, extra=()):
 
 
 compile_cpp.cached = 0
-compile_cpp(ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', OUT / 'LegacyDisplayProbe.o')
+compile_cpp(ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', OUT / 'LegacyDisplayProbe.o', ['-Os'])
 compile_cpp(ROOT / 'kits/peridot/LegacyDisplaySupport27.cpp', OUT / 'LegacyDisplaySupport27.o',
-            ['-DPERIDOT_HAS_ADRENO=1'] if os.environ.get('XNU_NATIVE_ADRENO') == '1' else [])
+            (['-Os', '-DPERIDOT_HAS_ADRENO=1'] if os.environ.get('XNU_NATIVE_ADRENO') == '1' else ['-Os']))
 adreno_includes = [
     '-I', str(ROOT / 'drivers/Adreno740'),
     '-I', str(ROOT / 'build/sheng-gmu'),
@@ -327,10 +327,122 @@ adreno_includes = [
     '-I', str(ROOT / 'kits/AdrenoPM4'),
     '-I', str(ROOT / 'kits/ArmSmmu4K'),
 ]
-compile_cpp(ROOT / 'kits/peridot/GpuMemoryPool.cpp', OUT / 'GpuMemoryPool.o', adreno_includes)
-compile_cpp(ROOT / 'kits/peridot/KernelAdapters.cpp', OUT / 'KernelAdapters.o', adreno_includes)
-compile_cpp(ROOT / 'kits/peridot/GpuLatencyStubs.cpp', OUT / 'GpuLatencyStubs.o', adreno_includes)
-compile_cpp(ROOT / 'kits/peridot/GpuPowerProbe.cpp', OUT / 'GpuPowerProbe.o', adreno_includes)
+compile_cpp(ROOT / 'kits/peridot/GpuMemoryPool.cpp', OUT / 'GpuMemoryPool.o', ['-Os', *adreno_includes])
+compile_cpp(ROOT / 'kits/peridot/KernelAdapters.cpp', OUT / 'KernelAdapters.o', ['-Os', *adreno_includes])
+compile_cpp(ROOT / 'kits/peridot/GpuLatencyStubs.cpp', OUT / 'GpuLatencyStubs.o', ['-Os', *adreno_includes])
+compile_cpp(ROOT / 'kits/peridot/GpuPowerProbe.cpp', OUT / 'GpuPowerProbe.o', ['-Os', *adreno_includes])
+compile_cpp(ROOT / 'kits/peridot/KeyStoreProbe.cpp', OUT / 'KeyStoreProbe.o', ['-Os'])
+compile_cpp(ROOT / 'kits/peridot/HidInputProbe.cpp', OUT / 'HidInputProbe.o', ['-Os'])
+compile_cpp(ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp', OUT / 'NativeKeyStoreEvents.o',
+            ['-Os', '-I', str(ROOT / 'drivers/AppleKeyStoreState')])
+aks_late = OUT / 'NativeKeyStoreEvents.late.o'
+run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeKeyStoreEvents.cpp',
+     OUT / 'NativeKeyStoreEvents.o', aks_late])
+
+# Build NativeHidInput against D17AP 24A446 IOHIDDevice ABI (segmented prelink veneers + PAC slots).
+hid_abi_path = Path(__file__).resolve().with_name('hid-device-24A446-d17ap.json')
+hid_abi = json.loads(hid_abi_path.read_text())
+hid_slots = [(int(t, 16), int(d, 16)) for t, d in hid_abi['slots']]
+hid_header = '''// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Generated from hid-device-24A446-d17ap.json; opaque private storage only.
+#pragma once
+#include <IOKit/IOService.h>
+#include <IOKit/IOMemoryDescriptor.h>
+enum IOHIDReportType {
+ kIOHIDReportTypeInput = 0,
+ kIOHIDReportTypeOutput,
+ kIOHIDReportTypeFeature,
+ kIOHIDReportTypeCount
+};
+class IOHIDDevice : public IOService {
+ OSDeclareAbstractStructors(IOHIDDevice)
+ unsigned char originalPrivate[0xd0-sizeof(IOService)];
+public:
+ using IOService::setProperty;
+ IOReturn Dispatch(IORPC) override;
+ void free() override;
+ bool init(OSDictionary *properties=nullptr) override;
+ bool setProperty(const OSSymbol *,OSObject *) override;
+ bool willTerminate(IOService *,IOOptionBits) override;
+ IOReturn configureReport(IOReportChannelList *,IOReportConfigureAction,void *,void *) override;
+ IOReturn updateReport(IOReportChannelList *,IOReportUpdateAction,void *,void *) override;
+ bool start(IOService *) override;
+ void stop(IOService *) override;
+ bool handleOpen(IOService *,IOOptionBits,void *) override;
+ void handleClose(IOService *,IOOptionBits) override;
+ bool handleIsOpen(const IOService *) const override;
+ bool matchPropertyTable(OSDictionary *,SInt32 *) override;
+ IOReturn message(UInt32,IOService *,void *) override;
+ IOReturn newUserClient(task_t,void *,UInt32,OSDictionary *,IOUserClient **) override;
+'''
+for i in range(168, len(hid_slots)):
+    if i == 171:
+        hid_header += ' virtual OSString *newTransportString() const;\n'
+    elif i == 173:
+        hid_header += ' virtual OSString *newProductString() const;\n'
+    elif i == 180:
+        hid_header += ' virtual IOReturn newReportDescriptor(IOMemoryDescriptor **) const=0;\n'
+    elif i == 181:
+        hid_header += ' virtual IOReturn handleReport(IOMemoryDescriptor *,IOHIDReportType=kIOHIDReportTypeInput,IOOptionBits=0);\n'
+    else:
+        hid_header += f' virtual __attribute__((deprecated("Unclassified ABI"))) void opaque{i}();\n'
+hid_header += '};\nstatic_assert(sizeof(IOHIDDevice)==0xd0,"Original IOHIDDevice instance size");\n'
+(OUT / 'OriginalHidDeviceABI.h').write_text(hid_header)
+hid_obj = OUT / 'NativeHidInput.o'
+compile_cpp(ROOT / 'drivers/ShengHidInput/NativeHidInput.cpp', hid_obj,
+            ['-Os', '-DNATIVE_HID_PERIDOT_ABI=1', '-I', str(OUT), '-Wno-deprecated-declarations', '-Wno-sign-compare'])
+hid_raw = hid_obj.read_bytes()
+hid_img = macho(hid_raw)
+hid_st = next(p for c, p, _ in hid_img['commands'] if c == 2)
+hid_sy, hid_count, hid_strings, _ = struct.unpack_from('<4I', hid_raw, hid_st + 8)
+hid_syms = []
+for i in range(hid_count):
+    ix, kind, section, _, va = struct.unpack_from('<IBBHQ', hid_raw, hid_sy + i * 16)
+    hid_syms.append((hid_raw[hid_strings + ix:hid_raw.index(b'\0', hid_strings + ix)].decode(), va, kind))
+hid_vt = next(va for name, va, _ in hid_syms if name == '__ZTV14NativeHidInput')
+hid_entries = {}
+for segment in hid_img['segments']:
+    for sec in segment['sections']:
+        if sec['va'] <= hid_vt < sec['va'] + sec['size']:
+            ro, rc = struct.unpack_from('<2I', hid_raw, sec['command_offset'] + 56)
+            for i in range(rc):
+                offset, bits = struct.unpack_from('<2I', hid_raw, ro + i * 8)
+                if bits >> 27 & 1 and bits >> 25 & 3 == 3 and bits >> 28 == 11:
+                    word = struct.unpack_from('<Q', hid_raw, sec['fileoff'] + offset)[0]
+                    hid_entries[sec['va'] + offset] = (hid_syms[bits & 0xffffff][0], word)
+hid_compiled = [hid_entries.get(hid_vt + 16 + i * 8) for i in range(len(hid_slots))]
+require(all(hid_compiled) and hid_vt + 16 + len(hid_slots) * 8 not in hid_entries, 'Exact 207-slot NativeHidInput vtable')
+for i in (*range(168), 171, 173, 180, 181):
+    name, word = hid_compiled[i]
+    div = (word >> 32) & 0xffff
+    require(div == hid_slots[i][1], f'HID slot {i} ({name}) diversity {div:#x} != original {hid_slots[i][1]:#x}')
+hid_bindings = {
+    '__ZN11IOHIDDeviceC2EPK11OSMetaClass': int(hid_abi['C2'], 16),
+    '__ZN11IOHIDDeviceD2Ev': int(hid_abi['D2'], 16),
+    '__ZN11IOHIDDevice10gMetaClassE': int(hid_abi['gMetaClass'], 16),
+    '__ZTV11IOHIDDevice': int(hid_abi['ztv'], 16),
+}
+for i, (name, _) in enumerate(hid_compiled):
+    if '11IOHIDDevice' in name:
+        hid_bindings[name] = hid_slots[i][0]
+hid_undef = {n for n, _, k in hid_syms if k == 1 and '11IOHIDDevice' in n}
+require(hid_undef <= set(hid_bindings), 'Every IOHIDDevice import bound: ' + ', '.join(sorted(hid_undef - set(hid_bindings))))
+hid_text, hid_addrs = '.text\n.p2align 2\n', ''
+HID_DATA = {'__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice'}
+for name, va in sorted(hid_bindings.items()):
+    if name in HID_DATA:
+        hid_addrs += f'.globl {name}\n.set {name}, {va:#x}\n'
+    else:
+        offset = va - 0xfffffff000000000
+        require(0 <= offset < 2**32, f'Unexpected IOHIDDevice target for {name}')
+        hid_text += f'.globl {name}\n{name}:\n bti c\n brk #1\n .long {offset:#x}\n'
+(OUT / 'hid-original-bindings.S').write_text(hid_text)
+(OUT / 'hid-original-addresses.S').write_text(hid_addrs)
+run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'hid-original-bindings.S', '-o', OUT / 'hid-original-bindings.o'])
+run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'hid-original-addresses.S', '-o', OUT / 'hid-original-addresses.o'])
+hid_late = OUT / 'NativeHidInput.late.o'
+run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeHidInput.cpp', hid_obj, hid_late])
+
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeGOPPresenter'], text=True), end='')
 gop = ROOT / 'build/native-gop-presenter'
 gop_late = gop / 'NativeGOPPresenter.late.o'
@@ -340,12 +452,14 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive_objects = [late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o',
      OUT / 'GpuLatencyStubs.o', OUT / 'GpuPowerProbe.o', OUT / 'GpuMemoryPool.o',
-     OUT / 'KernelAdapters.o', gop_late]
+     OUT / 'KernelAdapters.o', OUT / 'KeyStoreProbe.o', aks_late,
+     OUT / 'HidInputProbe.o', hid_late, OUT / 'hid-original-bindings.o', OUT / 'hid-original-addresses.o',
+     gop_late]
 manifest = hashlib.sha256(chr(10).join(p.name for p in archive_objects).encode()).hexdigest()
 manifest_path = OUT / 'archive-objects.sha256'
 cpp_cached = getattr(compile_cpp, 'cached', 0)
 if (archive.is_file() and manifest_path.is_file() and manifest_path.read_text().strip() == manifest
-        and cpp_cached >= 6):
+        and cpp_cached >= 10):
     print(f'Reusing unchanged archive {archive.name} ({cpp_cached} compile_cpp hits cached)')
 else:
     archive.unlink(missing_ok=True)

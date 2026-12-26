@@ -25,11 +25,13 @@ enum class Decision {
     NeedsPhase,        // no recent frame-end phase anchor: wait for next frame end to learn phase
     Ordinary,          // phasedOrdinary: too early for next frame end, goes at once as an ordinary frame
     OrdinaryUnphased,  // unphased, and within 1 period + wake jitter of acceptance: goes at once
+    LatchupBroken,     // Darwin 26/27 free_pages==1 2-frame latch-up (nextFrameEnd + (0.75..0.9375)*P) broken
 };
 
 inline bool due(Decision d)
 {
-    return d == Decision::Due || d == Decision::Ordinary || d == Decision::OrdinaryUnphased;
+    return d == Decision::Due || d == Decision::Ordinary ||
+           d == Decision::OrdinaryUnphased || d == Decision::LatchupBroken;
 }
 
 constexpr uint64_t kMaxPhaseAgePeriods = 120;
@@ -116,7 +118,7 @@ inline Decision decide(uint64_t requestedContinuous, const Clock &c)
     if (!c.phasedOrdinary && agePeriods <= 2 &&
         requested > nextFrameEnd + (c.period * 3) / 4 &&
         requested < nextFrameEnd + c.period - c.period / 16)
-        return Decision::Due;
+        return Decision::LatchupBroken;
     return ordinary && c.phasedOrdinary ? Decision::Ordinary : Decision::Early;
 }
 

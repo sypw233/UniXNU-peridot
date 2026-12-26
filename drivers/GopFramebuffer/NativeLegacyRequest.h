@@ -16,6 +16,20 @@ static inline int native_legacy_single_layer_state(uint32_t updated,
     return background == 0;
 }
 
+// Multi-layer swap state validation (up to 4 layers, bits 0..3 + bit 31 background).
+// kRequestMasks+4 is IOMFB's layers_completed/ready mask (set immediately for
+// disabled/null layers and ORed with (1<<l) by swap_submit_gated/swap_signal when
+// each surface's GPU render completes). Disabled layers are detected by
+// surfaces[l] == NULL (NOT by testing (completed >> l) & 1). Arbitrary ARGB
+// background colors are accepted.
+static inline int native_legacy_multi_layer_state(uint32_t updated,
+    uint32_t completed, uint32_t background) {
+    (void)background;
+    const uint32_t known = 0x8000000fU;
+    if (((updated | completed) & ~known) || (completed & ~updated)) return 0;
+    return 1;
+}
+
 // A swap that disables every updated layer over the black background asks the
 // display to show nothing. It carries no surface; presenting it is a solid fill,
 // not composition. Bit 31 is the background pseudo-layer, as above.
@@ -29,11 +43,28 @@ static inline int native_legacy_blank_state(uint32_t updated,
 
 // IOSurface rows and allocation have independent alignment. Copy visible
 // pixels only, after bounding every row in the real memory descriptor.
+// bpp is 4 for 32-bit BGRA/'&BGA' and 8 for 64-bit half-float 'RGhA'.
+static inline int native_legacy_surface_bounds_bpp(uint32_t width, uint32_t height,
+    uint32_t bpp, uint64_t stride, uint64_t allocation, uint64_t descriptorBytes) {
+    if (!width || !height || width>16384 || height>16384 || (bpp!=4 && bpp!=8) ||
+        stride<(uint64_t)width*bpp || stride>UINT64_MAX/height) return 0;
+    return allocation>=stride*height && descriptorBytes>=allocation;
+}
 static inline int native_legacy_surface_bounds(uint32_t width,uint32_t height,
     uint64_t stride,uint64_t allocation,uint64_t descriptorBytes) {
-    if (!width || !height || width>16384 || height>16384 ||
-        stride<(uint64_t)width*4 || stride>UINT64_MAX/height) return 0;
-    return allocation>=stride*height && descriptorBytes>=allocation;
+    return native_legacy_surface_bounds_bpp(width,height,4,stride,allocation,descriptorBytes);
+}
+// Validate a non-empty {x, y, w, h} rectangle inside (boundW, boundH) without
+// 32-bit addition overflow (e.g., negative signed coordinates wrapped to u32).
+static inline int native_legacy_rect_in_bounds(const uint32_t rect[4],
+    uint64_t boundW, uint64_t boundH) {
+    if (!rect || !rect[2] || !rect[3] || boundW>16384 || boundH>16384 ||
+        rect[0]>16384 || rect[1]>16384 || rect[2]>16384 || rect[3]>16384) return 0;
+    return (uint64_t)rect[0]+rect[2]<=boundW && (uint64_t)rect[1]+rect[3]<=boundH;
+}
+static inline int native_legacy_is_full_rect(const uint32_t rect[4],
+    uint32_t width, uint32_t height) {
+    return rect && rect[0]==0 && rect[1]==0 && rect[2]==width && rect[3]==height;
 }
 
 // The GOP destination is device memory: use aligned scalar pixel stores,
@@ -63,131 +94,6 @@ static inline int native_legacy_fill_pixels(volatile void *destination,
     }
     return 1;
 }
-
-#ifdef __cplusplus
-struct NativeLegacyRect {
-    uint32_t x, y, width, height;
-
-    bool fits(uint32_t columns,uint32_t rows) const {
-        return width && height && x<=columns && y<=rows &&
-               width<=columns-x && height<=rows-y;
-    }
-    bool covers(uint32_t columns,uint32_t rows) const {
-        return !x && !y && width==columns && height==rows;
-    }
-};
-
-// Like native_legacy_surface_bounds, with the actual row length for the
-// source format and only the bytes through the last visible pixel.
-static inline bool native_legacy_external_bounds(uint32_t width,uint32_t height,uint32_t pixelBytes,
-    uint64_t pitch,uint64_t length) {
-    if(!width || !height || width>16384 || height>16384 || !pixelBytes ||
-       pitch<uint64_t(width)*pixelBytes || pitch>UINT64_MAX/height) return false;
-    return pitch*(height-1)+uint64_t(width)*pixelBytes<=length;
-}
-
-// Same B/G/R ordering as the prior Uke b3a8 scanout. An XR10 code of 384
-// is black and 894 is SDR white. Plane 0 carries the premultiplied RGB for
-// this single layer over black.
-struct NativeLegacyXr10Table {
-    uint8_t channel[1024]{};
-    constexpr NativeLegacyXr10Table() {
-        for (unsigned code=385;code<1024;++code)
-            channel[code]=code>=894?255:(code-383)>>1;
-    }
-};
-static constexpr NativeLegacyXr10Table kNativeLegacyXr10ToSdr;
-static inline uint32_t native_legacy_xr10_to_bgra(uint32_t color) {
-    const auto &channel=kNativeLegacyXr10ToSdr.channel;
-    return 0xff000000u | (uint32_t(channel[(color>>20)&1023])<<16) |
-        (uint32_t(channel[(color>>10)&1023])<<8) | channel[color&1023];
-}
-
-// Keep the three XR10 channels in separate lanes while applying 16 weight
-// units. The largest weighted channel is 16368, so no lane carries into the next.
-static inline uint64_t native_legacy_xr10_lanes(uint32_t color) {
-    return (color&0x3ffu) | (uint64_t(color&0xffc00u)<<6) |
-        (uint64_t(color&0x3ff00000u)<<12);
-}
-
-static inline uint32_t native_legacy_xr10_filtered(uint64_t sum) {
-    const auto &channel=kNativeLegacyXr10ToSdr.channel;
-    sum+=0x000800080008ULL;
-    return 0xff000000u | (uint32_t(channel[(sum>>36)&1023])<<16) |
-        (uint32_t(channel[(sum>>20)&1023])<<8) | channel[(sum>>4)&1023];
-}
-
-// Pixel-center 3:2 bilinear filter. Every group of two output positions lands
-// one quarter and one and three quarters into three input positions.
-// The caller verifies that each source extent is exactly 3/2 of the target.
-static inline void native_legacy_external_xr10_downscale(void *destination,uint64_t destinationStride,
-    NativeLegacyRect target,const void *source,uint64_t sourceStride,NativeLegacyRect region) {
-    for(uint32_t y=0;y<target.height;y+=2) {
-        const auto *top=reinterpret_cast<const uint32_t *>(
-            static_cast<const uint8_t *>(source)+(region.y+y/2*3)*sourceStride)+region.x;
-        const auto *middle=reinterpret_cast<const uint32_t *>(reinterpret_cast<const uint8_t *>(top)+sourceStride);
-        const auto *bottom=reinterpret_cast<const uint32_t *>(reinterpret_cast<const uint8_t *>(middle)+sourceStride);
-        auto *outTop=reinterpret_cast<uint32_t *>(
-            static_cast<uint8_t *>(destination)+(target.y+y)*destinationStride)+target.x;
-        auto *outBottom=reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(outTop)+destinationStride);
-        for(uint32_t x=0,input=0;x<target.width;x+=2,input+=3) {
-            const uint64_t shared=native_legacy_xr10_lanes(middle[input+1]);
-            const uint64_t upper=3*native_legacy_xr10_lanes(top[input+1])+shared;
-            const uint64_t lower=3*native_legacy_xr10_lanes(bottom[input+1])+shared;
-            const auto vertical=[&](const uint32_t *outer,uint32_t index) {
-                return 3*native_legacy_xr10_lanes(outer[index])+native_legacy_xr10_lanes(middle[index]);
-            };
-            outTop[x]=native_legacy_xr10_filtered(3*vertical(top,input)+upper);
-            outTop[x+1]=native_legacy_xr10_filtered(3*vertical(top,input+2)+upper);
-            outBottom[x]=native_legacy_xr10_filtered(3*vertical(bottom,input)+lower);
-            outBottom[x+1]=native_legacy_xr10_filtered(3*vertical(bottom,input+2)+lower);
-        }
-    }
-}
-
-// The source and target rectangles have independent extents. The caller
-// qualifies both against their surfaces before entering the copy.
-// Source columns use the existing GOP nearest-neighbor rule, with the
-// divisions hoisted out of the inner pixel loop.
-template <typename Pixel, typename Decode>
-static inline void native_legacy_external_rectangle(void *destination,uint64_t destinationStride,
-    NativeLegacyRect target,const void *source,uint64_t sourceStride,NativeLegacyRect region,Decode decode) {
-    if (region.width == target.width && region.height == target.height) {
-        for (uint32_t y = 0; y < target.height; ++y) {
-            const auto *in = reinterpret_cast<const Pixel *>(
-                static_cast<const uint8_t *>(source) + sourceStride * (region.y + y)) + region.x;
-            auto *out = reinterpret_cast<uint32_t *>(
-                static_cast<uint8_t *>(destination) + destinationStride * (target.y + y)) + target.x;
-            for (uint32_t x = 0; x < target.width; ++x) out[x] = decode(in[x]);
-        }
-        return;
-    }
-    const uint32_t step=(region.width<<16)/target.width;
-    for(uint32_t y=0;y<target.height;++y) {
-        const uint32_t sourceY=region.y+uint32_t(uint64_t(y)*region.height/target.height);
-        const auto *in=reinterpret_cast<const Pixel *>(
-            static_cast<const uint8_t *>(source)+sourceStride*sourceY)+region.x;
-        auto *out=reinterpret_cast<uint32_t *>(
-            static_cast<uint8_t *>(destination)+destinationStride*(target.y+y))+target.x;
-        uint32_t sourceX=0;
-        for(uint32_t x=0;x<target.width;++x,sourceX+=step)out[x]=decode(in[sourceX>>16]);
-    }
-}
-
-// Only clear the borders. The blit overwrites every pixel inside target.
-static inline void native_legacy_external_black_border(void *pixels, uint64_t stride,
-    uint32_t width, uint32_t height, NativeLegacyRect target) {
-    for (uint32_t y = 0; y < height; ++y) {
-        auto *row = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(pixels) + y * stride);
-        const bool inside = y >= target.y && y - target.y < target.height;
-        const uint32_t left = inside ? target.x : width;
-        const uint32_t right = inside ? target.x + target.width : width;
-        for (uint32_t x = 0; x < left; ++x) row[x] = 0xff000000u;
-        for (uint32_t x = right; x < width; ++x) row[x] = 0xff000000u;
-    }
-}
-#endif
-
 // Observation only: count pixels whose color channels are not all zero and their bounding box, so
 // hardware photographs can tell an empty compositor frame from a display-path loss. out = count, minx,
 // miny, maxx, maxy (min fields are UINT64_MAX and max fields 0 when every pixel is black).
@@ -303,4 +209,114 @@ static inline uint64_t native_legacy_copy_diff(volatile void *destination,
         }
     }
     return stored;
+}
+
+// Validate buffers and rectangles for scaled/cropped/letterboxed single-layer
+// blits into 32-bit aligned device scanout memory.
+static inline int native_legacy_scaled_layout(volatile void *destination,
+    uint64_t destinationBytes, uint64_t destinationStride,
+    uint32_t displayW, uint32_t displayH,
+    const void *source, uint64_t sourceBytes, uint64_t sourceStride,
+    uint32_t sourceBpp, const uint32_t srcRect[4], const uint32_t dstRect[4]) {
+    uintptr_t dst=(uintptr_t)destination, src=(uintptr_t)source;
+    if (!dst || !src || (dst&3) || (destinationStride&3) ||
+        !native_legacy_surface_bounds(displayW,displayH,destinationStride,destinationBytes,destinationBytes) ||
+        !native_legacy_rect_in_bounds(dstRect,displayW,displayH) ||
+        !native_legacy_rect_in_bounds(srcRect,16384,16384) ||
+        !native_legacy_surface_bounds_bpp(srcRect[0]+srcRect[2],srcRect[1]+srcRect[3],
+            sourceBpp,sourceStride,sourceBytes,sourceBytes) ||
+        destinationBytes>UINTPTR_MAX || sourceBytes>UINTPTR_MAX ||
+        dst>UINTPTR_MAX-destinationBytes || src>UINTPTR_MAX-sourceBytes) return 0;
+    return 1;
+}
+
+// Clear letterbox/pillarbox margins outside dstRect with strictly 32-bit aligned
+// device stores, touching each margin pixel once and leaving dstRect untouched.
+static inline void native_legacy_clear_margins(uintptr_t dst,
+    uint64_t destinationStride, uint32_t displayW, uint32_t displayH,
+    const uint32_t dstRect[4], uint32_t fill) {
+    const uint32_t dstX=dstRect[0], dstY=dstRect[1];
+    const uint32_t dstEndX=dstX+dstRect[2], dstEndY=dstY+dstRect[3];
+    for (uint32_t row=0;row<dstY;++row) {
+        volatile uint32_t *out=(volatile uint32_t *)(dst+(uint64_t)row*destinationStride);
+        for (uint32_t col=0;col<displayW;++col) out[col]=fill;
+    }
+    if (dstX || dstEndX<displayW) {
+        for (uint32_t row=dstY;row<dstEndY;++row) {
+            volatile uint32_t *out=(volatile uint32_t *)(dst+(uint64_t)row*destinationStride);
+            for (uint32_t col=0;col<dstX;++col) out[col]=fill;
+            for (uint32_t col=dstEndX;col<displayW;++col) out[col]=fill;
+        }
+    }
+    for (uint32_t row=dstEndY;row<displayH;++row) {
+        volatile uint32_t *out=(volatile uint32_t *)(dst+(uint64_t)row*destinationStride);
+        for (uint32_t col=0;col<displayW;++col) out[col]=fill;
+    }
+}
+
+// Scaled/letterboxed single-layer blit (srcRect -> dstRect) using center-sampled
+// 32.32 fixed-point DDA and strictly 32-bit aligned scalar device stores.
+// isHalf=0 copies 32-bit BGRA/'&BGA'; isHalf=1 converts 64-bit 'RGhA' via halfLut.
+static inline int native_legacy_blit_scaled(volatile void *destination,
+    uint64_t destinationBytes, uint64_t destinationStride,
+    uint32_t displayW, uint32_t displayH,
+    const void *source, uint64_t sourceBytes, uint64_t sourceStride,
+    const uint32_t srcRect[4], const uint32_t dstRect[4],
+    int isHalf, const uint8_t *halfLut, uint32_t background) {
+    if ((isHalf && !halfLut) || !native_legacy_scaled_layout(destination,destinationBytes,
+            destinationStride,displayW,displayH,source,sourceBytes,sourceStride,
+            isHalf?8U:4U,srcRect,dstRect)) return 0;
+    const uintptr_t dst=(uintptr_t)destination, src=(uintptr_t)source;
+    native_legacy_clear_margins(dst,destinationStride,displayW,displayH,dstRect,background);
+    const uint32_t srcX=srcRect[0], srcY=srcRect[1], srcW=srcRect[2], srcH=srcRect[3];
+    const uint32_t dstX=dstRect[0], dstY=dstRect[1], dstW=dstRect[2], dstH=dstRect[3];
+    const uint64_t stepX=((uint64_t)srcW<<32)/dstW;
+    const uint64_t stepY=((uint64_t)srcH<<32)/dstH;
+    const uint64_t baseX=((uint64_t)srcX<<32)+(stepX>>1);
+    uint64_t accY=((uint64_t)srcY<<32)+(stepY>>1);
+    for (uint32_t dy=0;dy<dstH;++dy,accY+=stepY) {
+        const uint32_t sy=(uint32_t)(accY>>32);
+        const unsigned char *in=(const unsigned char *)(src+(uint64_t)sy*sourceStride);
+        volatile uint32_t *out=(volatile uint32_t *)(dst+(uint64_t)(dstY+dy)*destinationStride)+dstX;
+        uint64_t accX=baseX;
+        if (!isHalf) {
+            for (uint32_t dx=0;dx<dstW;++dx,accX+=stepX) {
+                const uint32_t sx=(uint32_t)(accX>>32);
+                uint32_t value;
+                __builtin_memcpy(&value,in+(uint64_t)sx*4,4);
+                out[dx]=value;
+            }
+        } else {
+            for (uint32_t dx=0;dx<dstW;++dx,accX+=stepX) {
+                const uint32_t sx=(uint32_t)(accX>>32);
+                uint64_t p;
+                __builtin_memcpy(&p,in+(uint64_t)sx*8,8);
+                const uint32_t r=(uint32_t)(p&0xffffU), g=(uint32_t)((p>>16)&0xffffU), b=(uint32_t)((p>>32)&0xffffU);
+                const uint32_t rv=(r&0x8000U)?0U:(uint32_t)halfLut[r];
+                const uint32_t gv=(g&0x8000U)?0U:(uint32_t)halfLut[g];
+                const uint32_t bv=(b&0x8000U)?0U:(uint32_t)halfLut[b];
+                out[dx]=0xff000000U|(rv<<16)|(gv<<8)|bv;
+            }
+        }
+    }
+    return 1;
+}
+
+static inline int native_legacy_blit_scaled_bgra(volatile void *destination,
+    uint64_t destinationBytes, uint64_t destinationStride,
+    uint32_t displayW, uint32_t displayH,
+    const void *source, uint64_t sourceBytes, uint64_t sourceStride,
+    const uint32_t srcRect[4], const uint32_t dstRect[4], uint32_t background) {
+    return native_legacy_blit_scaled(destination,destinationBytes,destinationStride,
+        displayW,displayH,source,sourceBytes,sourceStride,srcRect,dstRect,0,(const uint8_t *)0,background);
+}
+
+static inline int native_legacy_blit_scaled_half(volatile void *destination,
+    uint64_t destinationBytes, uint64_t destinationStride,
+    uint32_t displayW, uint32_t displayH,
+    const void *source, uint64_t sourceBytes, uint64_t sourceStride,
+    const uint32_t srcRect[4], const uint32_t dstRect[4],
+    const uint8_t *halfLut, uint32_t background) {
+    return native_legacy_blit_scaled(destination,destinationBytes,destinationStride,
+        displayW,displayH,source,sourceBytes,sourceStride,srcRect,dstRect,1,halfLut,background);
 }
