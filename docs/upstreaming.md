@@ -1,6 +1,6 @@
 # 上游边界、配套核心分支与组件快照
 
-本仓库只发布 peridot 设备层. 官方 `UniXNU/UniXNU` 始终作为只读上游, 不修改也不推送. peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支, 当前固定提交为 `5b749c712a840b417ff5311be1eb8258d9e92029`, 已合并官方 `main` 的 `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a` 并将 `ios-27.0.1-24A446` prelink 内核恢复为 `DEVELOPMENT`.
+本仓库只发布 peridot 设备层. 官方 `UniXNU/UniXNU` 始终作为只读上游, 不修改也不推送. peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支, 当前固定提交为 `d97693c523f00fc9527e485fe6c5694ae23b4df3`, 已合并官方 `main` 的 `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a` 并将 `ios-27.0.1-24A446` prelink 内核恢复为 `DEVELOPMENT`.
 
 本地工作区保持两个仓库并列：
 
@@ -52,6 +52,7 @@ git merge main
 | `drivers/Adreno740/` | Allenwdk/NativeAdreno `06c4c3a6fb54c528d3af46404232bd00719fdac4` 之上的 peridot 提交 `ca2e6b0b7e9aca731a6e649eb3b6454a5856bdac` |
 | `drivers/AdrenoMetal/` | UniXNU/AdrenoMetal `68c292a533f10e10342b73b18da6a78baa68b244` 之上的 peridot 提交 `fb184d517b292021b2543b8b3802cbfd63b32e04` |
 | `drivers/GopFramebuffer/` | Allenwdk/GopFramebuffer main `2848d67262707487eabdfc2eca4a84da49348bd2` |
+| `drivers/ShengHidInput/` | UniXNU/ShengHidInput `d28309218dc11839d1478d384dcc5bdfc5d3563c` 之上的 peridot D17AP 24A446 arm64e ABI 适配快照 |
 | `drivers/DarwinBoot/` | peridot 源码快照，包含 arm64e v0 MH_FILESET 成员解析修正 |
 | `kits/XnuPrelink/` | UniXNU/XnuPrelink `0ac4483f0ae82dda136c6fb831e43ddeb7924c30`，另保留 D17AP 24A446 fixture |
 
