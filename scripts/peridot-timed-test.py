@@ -302,11 +302,15 @@ if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=
     raise ValueError(
         f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"
     )
+timer_metadata_ok = (
+    (j["secondary_timer_seconds"] == watchdog_idle and j["reset_delay_seconds"] is None)
+    if adaptive else
+    (j["secondary_timer_seconds"] in (None, 60) and j["reset_delay_seconds"] in (0, 60))
+)
 if not (
     j["mode"] == "fileset-probe"
-    and j["secondary_timer_seconds"] == (watchdog_idle if adaptive else 60)
+    and timer_metadata_ok
     and j["flash_supported"] is False
-    and (j["reset_delay_seconds"] is None if adaptive else j["reset_delay_seconds"] == 60)
     and j['image_bytes'] == len(image) and image[:8] == b'ANDROID!'
     and (j["image_sha256"] == args.boot == hashlib.sha256(image).hexdigest())
 ):
@@ -350,8 +354,15 @@ if j.get("gpu_addon_sha256"):
         or j.get("gpu_addon_owner_trust_only") is not True
     ):
         raise ValueError("GPU addon metadata is incomplete")
+# Timer builds carry the timed progress grid; panic-only builds alias the
+# probe record straight to the panic screen without caller data.
+grid_ok = (
+    j.get("progress_grid") is True
+    or (j.get("checkpoint") == "unixnu_fileset_unmapped:before panic #1"
+        and j.get("reset_delay_seconds") == 0)
+)
 if not (
-    j["progress_grid"]
+    grid_ok
     and j["device"] == "peridot"
     and j.get("persistent_diagnostics") is True
     and j.get("sheng_diag_export_seconds") == diag_export

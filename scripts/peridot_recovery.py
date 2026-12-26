@@ -25,7 +25,7 @@ def recovery_timing(entry):
         raise ValueError("Missing or invalid watchdog reset grace metadata")
     if type(autoreset) is not int or autoreset < 0:
         raise ValueError("Invalid sheng-autoreset metadata")
-    if autoreset and (not adaptive or autoreset >= idle):
+    if autoreset and adaptive and autoreset >= idle:
         raise ValueError("sheng-autoreset must fire before the CPU1 idle watchdog")
     if "sheng_autoreset_bootloader" in entry and (
         type(entry["sheng_autoreset_bootloader"]) is not bool
@@ -44,7 +44,10 @@ def recovery_timing(entry):
     # Observe the configured absolute limit plus grace and boot allowance.
     # Archived entries without an armed flag have unknown Gunyah state.
     # Their legacy bite timestamp does not justify a shorter observation.
-    deadline = maximum + grace + 120 if adaptive else 120
+    # Without the CPU1 watchdog (panic-only / non-timer entry) sheng-autoreset
+    # is the only reset path; allow for BootLog writer start plus Android boot.
+    deadline = (maximum + grace + 120 if adaptive
+                else (autoreset + 150 if autoreset else 120))
     return {
         "adaptive": adaptive, "idle": idle, "maximum": maximum,
         "grace": grace, "autoreset": autoreset,

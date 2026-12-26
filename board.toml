@@ -220,9 +220,14 @@ kernel_args = [
   # cpu0-2, P cluster cpu3-7). SGI does not reach the GIC on this SoC, so IPIs
   # are software-pended SPIs (1004+core) and every secondary sends itself an IPI
   # from initCPU to clear SIGPdisabled. armcpu-edge=1 lets the last secondary
-  # call ml_cpu_init_completed() (scheduler Edge matrix). Timer builds reserve
-  # CPU1 for the progress watchdog; build-peridot-entry.py appends
-  # smp-skip-cpu=1 for them so only 7 cores come online there.
+  # call ml_cpu_init_completed() (scheduler Edge matrix).
+  # XNU's cpumask= removes CPUs from the topology instead of ArmCpu
+  # skipping them: smp-skip-cpu= leaves a logical CPU that was never
+  # processor_boot()ed, and sched_cpu_init_completed() then panics in
+  # check_all_cpus_are_done_starting (popcount == logical_cpu_max).
+  # Timer builds reserve DT cpu1 for the progress watchdog and need
+  # "cpumask=0xfd" to compact the topology to 7 CPUs; non-timer builds
+  # (--panic-only) leave cpu1 to XNU and must not carry cpumask.
   "smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
