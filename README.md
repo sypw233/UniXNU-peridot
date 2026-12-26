@@ -12,19 +12,19 @@
 
 | 部分 | 状态 | 说明 |
 | --- | --- | --- |
-| 固件与启动 | 开发中 | 临时启动镜像可以到达早期启动、launchd、backboardd 和 SpringBoard。 |
-| CPU 与中断 | 开发中 | 已选择 `ArmDTPlatform` 和 `ArmCpu`，完整 SMP 验证尚未完成。 |
-| 内存与 SMMU | 开发中 | 包含板级 SMMU、LLCC 和 GPU 内存池代码，所有权和 DMA 行为尚未验证。 |
-| 存储与根卷 | 开发中 | 只读源根卷可以进入用户态；Apple 根认证、个性化 Image4 验证、持久 Data 和可写根卷尚未验证。 |
-| 显示 | 仅诊断 | D17AP 24A446 旧显示路径已到达 `CAWindowServer` 显示枚举和 `CAMetalContextCreate`，尚未完成渲染交接和桌面呈现。 |
-| 输入 | 开发中 | 包含 Goodix Berlin SPI 触控源码和设备探针补丁，桌面交互尚未验证。 |
-| GPU | 开发中 | 真机已验证 Adreno 735 GMU CP 初始化、`CP_MEM_WRITE`、scratch 上传、ZAP 初始化和 secure-mode fence。Metal 发布和渲染尚未验证。 |
+| 固件与启动 | 已可用（临时启动） | 临时启动镜像可稳定进入 iOS 27.0.1（`24A446`）系统界面（`launchd`、`backboardd`、`SpringBoard`、`Setup` 正常运行，已关闭绿色调试格子）。 |
+| CPU 与中断 | 开发中 | 单核（`cpus=1`）已可稳定进入系统界面；完整多核 SMP 验证尚未完成。 |
+| 内存与 SMMU | 开发中 | Adreno 735 GPU/GMU SMMU 与触摸 SPI `apps_smmu` stream `0xa3` VA64 bypass 已真机验证；RAM Data 仍为易失性。 |
+| 存储与根卷 | 开发中 | 只读源根卷与易失性 RAM Data 可进入系统界面；Apple 根认证、个性化 Image4 验证、持久 Data 和可写根卷尚未验证。 |
+| 显示 | 已可用（基础） | D17AP 24A446 旧显示路径与 `CAWindowServer` / Metal 合成已真机呈现无绿色调试格子的 iOS 27.0.1 界面；当前仍使用 CPU 拷贝帧缓冲，后续待切换 DPU 直出。 |
+| 输入 | 已可用（基础） | FocalTech FT3683G SPI（`0x5672`，GENI SE_DMA）与内核 `IOHIDEventDriver` 链路已打通，`backboardd` 直触真机可用（保留 Goodix Berlin-D 回退）；单核下响应偏慢，多指触控待验证。 |
+| GPU | 已可用（基础） | Adreno 735 GMU、ZAP 与 NativeMetal V2 已在真机持续稳定渲染（零挂死、零 page fault），驱动 iOS 27.0.1 系统界面。 |
 | 电源 | 仅诊断 | 包含只读 EPSS 和 PMGR 注册探针，尚未实现稳压器、DVFS 或休眠。 |
 | 网络与蜂窝 | 计划中 | 未选择 Wi-Fi、蓝牙或 modem 支持。 |
 | 音频 | 计划中 | 未选择音频 DSP、codec 或路由支持。 |
 | 诊断 | 已实现 | 包含 Fastboot 会话探针、持久 BootLog 回收、摄像头回退和主机测试。 |
 
-截至 2026-12-25，临时启动已验证 GMU 命令提交和 ZAP 初始化，但尚未发布 Metal accelerator，也没有进入可用的 iOS 桌面。
+截至 2026-12-26（标签 `ios27-bootable`，验证镜像 `db7f0ace07`），临时启动已可稳定进入无绿色调试格子的 iOS 27.0.1（`24A446`）系统界面，Adreno 735 Metal 渲染与 FT3683G 触摸真机可用。受当前单核（`cpus=1`）与 CPU 拷贝帧缓冲限制，系统交互仍偏卡顿，后续将推进多核 SMP 与 DPU 直出优化。
 
 各部分的权威记录、证据和限制以 [porting.toml](porting.toml) 为准。
 
@@ -35,8 +35,9 @@
 | [porting.toml](porting.toml) | 子系统状态、证据和限制 |
 | [AGENTS.md](AGENTS.md) | Fastboot、证据选择和根认证规则 |
 | [docs/upstreaming.md](docs/upstreaming.md) | 共享改动边界和组件来源 |
-| [docs/device-tests/native-metal-v2-addon.md](docs/device-tests/native-metal-v2-addon.md) | GPU 和 Metal 进展 |
+| [docs/device-tests/native-metal-v2-addon.md](docs/device-tests/native-metal-v2-addon.md) | GPU、Metal、触摸与真机启动进展 |
 | [docs/device-tests/incremental-build-boundaries.md](docs/device-tests/incremental-build-boundaries.md) | 设备测试记录和构建边界 |
+| [docs/debugging-playbook.md](docs/debugging-playbook.md) | 真机调试、构建和排错手册 |
 
 ## 仓库结构
 
@@ -51,7 +52,7 @@
 
 ## 构建
 
-完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支, 当前固定提交为 `5b749c712a840b417ff5311be1eb8258d9e92029`.
+完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，当前固定提交为 `d97693c523f00fc9527e485fe6c5694ae23b4df3`。
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) 仅作为只读上游，未修改的官方 `main` 无法单独构建完整镜像。构建入口、共享改动边界和组件来源见 [docs/upstreaming.md](docs/upstreaming.md)。
 

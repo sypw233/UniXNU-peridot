@@ -12,19 +12,19 @@ Target system: **iOS 27.0.1 (`24A446`)** with the D17AP arm64e kernel and ADT AB
 
 | Area | Status | Details |
 | --- | --- | --- |
-| Firmware and boot | In development | Temporary boot images reach early boot, launchd, backboardd and SpringBoard. |
-| CPU and interrupts | In development | `ArmDTPlatform` and `ArmCpu` are selected. Full SMP qualification is not complete. |
-| Memory and SMMU | In development | Board SMMU, LLCC and GPU memory-pool code is present. Ownership and DMA behavior are not yet verified. |
-| Storage and root | In development | A read-only source root reaches userspace. Apple root authentication, personalized Image4 validation, persistent Data and a writable root are not yet verified. |
-| Display | Diagnostic only | The D17AP 24A446 legacy display path reaches `CAWindowServer` display enumeration and `CAMetalContextCreate`. Rendering handoff and desktop presentation are not yet complete. |
-| Input | In development | Goodix Berlin SPI touch sources and a device probe patch are present. Desktop interaction is not yet verified. |
-| GPU | In development | Adreno 735 GMU CP initialization, `CP_MEM_WRITE`, scratch upload, ZAP initialization and the secure-mode fence have been verified on device. Metal publication and rendering are not yet verified. |
+| Firmware and boot | Working (temp boot) | Temporary boot images reach the live iOS 27.0.1 (`24A446`) UI (`launchd`, `backboardd`, `SpringBoard`, `Setup` running without the green debug grid). |
+| CPU and interrupts | In development | Single-core (`cpus=1`) boots reliably to the live UI. Full multi-core SMP qualification is not yet complete. |
+| Memory and SMMU | In development | Adreno 735 GPU/GMU SMMU and touch SPI `apps_smmu` stream `0xa3` VA64 bypass are verified on device. RAM Data remains volatile. |
+| Storage and root | In development | A read-only source root with volatile RAM Data reaches the live UI. Apple root authentication, personalized Image4 validation, persistent Data and a writable root are not yet verified. |
+| Display | Working (basic) | The D17AP 24A446 legacy display path with `CAWindowServer` / Metal composition presents the grid-free iOS 27.0.1 UI on hardware. Presentation still uses CPU framebuffer copies; direct DPU scanout is pending. |
+| Input | Working (basic) | FocalTech FT3683G SPI (`0x5672`, GENI SE_DMA) and the in-kernel `IOHIDEventDriver` path deliver direct touch to `backboardd` on device (with Goodix Berlin-D fallback). Response is slow under `cpus=1` and multi-touch is pending verification. |
+| GPU | Working (basic) | Adreno 735 GMU, ZAP and NativeMetal V2 render the live iOS 27.0.1 UI on hardware with zero hangs and zero page faults. |
 | Power | Diagnostic only | Read-only EPSS and PMGR registration probes are present. Regulators, DVFS and sleep are not implemented. |
 | Network and cellular | Planned | Wi-Fi, Bluetooth and modem support are not selected. |
 | Audio | Planned | Audio DSP, codec and routing support are not selected. |
 | Diagnostics | Implemented | Includes a Fastboot session probe, persistent BootLog collection, camera fallback and host tests. |
 
-As of 2026-12-25, temporary boots have verified GMU command submission and ZAP initialization, but no Metal accelerator has been published and no usable iOS desktop has been reached.
+As of 2026-12-26 (tag `ios27-bootable`, verified image `db7f0ace07`), temporary boots reach the live iOS 27.0.1 (`24A446`) UI without the green debug grid, with Adreno 735 Metal rendering and FT3683G touch working on hardware. Interaction remains slow under `cpus=1` and CPU framebuffer copies; multi-core SMP and direct DPU scanout are the next optimization steps.
 
 The authoritative subsystem records, evidence and limits are in [porting.toml](porting.toml).
 
@@ -35,8 +35,9 @@ The authoritative subsystem records, evidence and limits are in [porting.toml](p
 | [porting.toml](porting.toml) | Subsystem status, evidence and limits |
 | [AGENTS.md](AGENTS.md) | Fastboot, evidence-selection and root-authentication rules |
 | [docs/upstreaming.md](docs/upstreaming.md) | Shared-change boundaries and component origins |
-| [docs/device-tests/native-metal-v2-addon.md](docs/device-tests/native-metal-v2-addon.md) | GPU and Metal progress |
+| [docs/device-tests/native-metal-v2-addon.md](docs/device-tests/native-metal-v2-addon.md) | GPU, Metal, touch and device-boot progress |
 | [docs/device-tests/incremental-build-boundaries.md](docs/device-tests/incremental-build-boundaries.md) | Device-test records and build boundaries |
+| [docs/debugging-playbook.md](docs/debugging-playbook.md) | Device debugging, build and troubleshooting playbook |
 
 ## Repository layout
 
@@ -51,7 +52,7 @@ The authoritative subsystem records, evidence and limits are in [porting.toml](p
 
 ## Build
 
-A complete build requires this repository together with the `peridot/ios27` branch of the companion core repository [sypw233/UniXNU](https://github.com/sypw233/UniXNU), currently pinned at `b9ce261e28fb696816e49a01a4e57ab3ee2cc415`.
+A complete build requires this repository together with the `peridot/ios27` branch of the companion core repository [sypw233/UniXNU](https://github.com/sypw233/UniXNU), currently pinned at `d97693c523f00fc9527e485fe6c5694ae23b4df3`.
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) is the read-only upstream. Unmodified official `main` cannot build the complete image on its own. Build entry points, shared-change boundaries and component origins are documented in [docs/upstreaming.md](docs/upstreaming.md).
 
