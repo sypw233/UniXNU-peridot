@@ -455,11 +455,10 @@ archive_objects = [late, OUT / 'original-bindings.o', OUT / 'original-addresses.
      OUT / 'KernelAdapters.o', OUT / 'KeyStoreProbe.o', aks_late,
      OUT / 'HidInputProbe.o', hid_late, OUT / 'hid-original-bindings.o', OUT / 'hid-original-addresses.o',
      gop_late]
-manifest = hashlib.sha256(chr(10).join(p.name for p in archive_objects).encode()).hexdigest()
+manifest = hashlib.sha256('\n'.join(f'{p.name}:{sha(p)}' for p in archive_objects).encode()).hexdigest()
 manifest_path = OUT / 'archive-objects.sha256'
 cpp_cached = getattr(compile_cpp, 'cached', 0)
-if (archive.is_file() and manifest_path.is_file() and manifest_path.read_text().strip() == manifest
-        and cpp_cached >= 10):
+if archive.is_file() and manifest_path.is_file() and manifest_path.read_text().strip() == manifest:
     print(f'Reusing unchanged archive {archive.name} ({cpp_cached} compile_cpp hits cached)')
 else:
     archive.unlink(missing_ok=True)

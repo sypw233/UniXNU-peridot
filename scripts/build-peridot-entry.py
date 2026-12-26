@@ -77,14 +77,14 @@ def append_unique(target, values):
 
 def normalize_kernel_args(values):
     normalized = []
-    seen = set()
-    for value in reversed(values):
+    index_by_key = {}
+    for value in values:
         key = value.split('=', 1)[0]
-        if key in seen:
-            continue
-        seen.add(key)
-        normalized.append(value)
-    normalized.reverse()
+        if key in index_by_key:
+            normalized[index_by_key[key]] = value
+        else:
+            index_by_key[key] = len(normalized)
+            normalized.append(value)
     return normalized
 
 
@@ -200,6 +200,8 @@ parser.add_argument('--legacy-display-scale', type=int, choices=(1, 2, 3),
                     help='publish the boot GOP through the legacy display path at this logical UI scale')
 parser.add_argument('--no-display-grid', action='store_true',
                     help='disable green debug grid framebuffer overlay while retaining CPU1 watchdog heartbeat')
+parser.add_argument('--kernel-arg', action='append', default=[], metavar='ARG',
+                    help='append/override a kernel boot-arg for A/B testing (repeatable)')
 args = parser.parse_args()
 if args.no_display_grid and not args.progress_grid:
     parser.error('--no-display-grid requires --progress-grid')
@@ -502,9 +504,11 @@ if args.fileset:
                 diag_args.extend([
                     'boot-ui-focus=backboardd',
                     'boot-ui-focus2=SpringBoard',
-                    f'boot-ui-focus3={args.trace_role3}',
-                    f'boot-ui-focus4={args.trace_role4}',
                 ])
+                if args.trace_role3:
+                    diag_args.append(f'boot-ui-focus3={args.trace_role3}')
+                if args.trace_role4:
+                    diag_args.append(f'boot-ui-focus4={args.trace_role4}')
                 board['payload']['kernel_args'].extend(diag_args)
             if args.legacy_display_scale:
                 board['payload']['kernel_args'].extend([
@@ -557,6 +561,8 @@ if args.reset_symbol:
         entry_probe_reset_in='_' + args.reset_symbol_in,
         entry_probe_reset_before=False,
     )
+if args.kernel_arg:
+    board['payload']['kernel_args'].extend(args.kernel_arg)
 if args.timer:
     board['payload'].update(
         peridot_timer=True,
@@ -565,13 +571,17 @@ if args.timer:
         watchdog_max_seconds=args.watchdog_max,
         watchdog_reset_grace_seconds=args.watchdog_grace,
     )
-    if 'smp=1' not in board['payload']['kernel_args']:
+    if 'smp=1' not in board['payload']['kernel_args'] and not any(a.startswith('cpus=') for a in args.kernel_arg):
         board['payload']['kernel_args'].append('cpus=1')
-    elif 'smp-skip-cpu=1' not in board['payload']['kernel_args']:
+    elif ('smp=1' in board['payload']['kernel_args']
+          and 'smp-skip-cpu=1' not in board['payload']['kernel_args']
+          and not any(a.startswith('cpumask=') for a in board['payload']['kernel_args'])):
         board['payload']['kernel_args'].append('smp-skip-cpu=1')
     if not delay:
         board['payload'].update(title='peridot CPU1 timer test 60s', entry_probe_reset_delay=35)
 board['payload']['kernel_args'] = normalize_kernel_args(board['payload']['kernel_args'])
+if 'smp=1' in board['payload']['kernel_args']:
+    board['payload']['kernel_args'] = [a for a in board['payload']['kernel_args'] if a != 'cpus=1']
 os.environ.pop('PYTHONOPTIMIZE', None)
 os.environ['SOURCE_DATE_EPOCH'] = str(payload.EPOCH)
 with tempfile.TemporaryDirectory() as tmp:

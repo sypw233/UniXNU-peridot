@@ -61,15 +61,19 @@ static const OSMetaClass *lookup(const char *name) {
 static bool describeDomains(IORegistryEntry *description) {
     constexpr uint64_t base[] = {0x17d91000, 0x17d92000, 0x17d93000};
     constexpr unsigned mask[] = {0x07, 0x78, 0x80};
+    unsigned cpufreqMode = 0;
+    PE_parse_boot_argn("peridot-cpufreq", &cpufreqMode, sizeof(cpufreqMode));
+    const bool allowWrite = cpufreqMode != 0;
     // Android filters its selectable frequencies through OPP, boost and
     // thermal policy. At the firmware handoff publish raw LUT rows separately
-    // from the decoded XO frequencies. Never vote from these observations.
+    // from the decoded XO frequencies. Only write REG_PERF_STATE (0x320) when
+    // explicitly requested via peridot-cpufreq=<1=d0 max, 2=all max, MHz=d0>.
     for (unsigned d = 0; d < 3; ++d) {
         OSSharedPtr<IOMemoryDescriptor> mem(IOMemoryDescriptor::withPhysicalAddress(
-            base[d], 4096, kIODirectionIn), OSNoRetain);
+            base[d], 4096, allowWrite ? kIODirectionInOut : kIODirectionIn), OSNoRetain);
         OSSharedPtr<IOMemoryMap> map(mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr, OSNoRetain);
         if (!map || !map->getVirtualAddress()) panic("PERIDOT_EPSS_MAP");
-        auto regs = reinterpret_cast<volatile const uint32_t *>(map->getVirtualAddress());
+        auto regs = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
         const unsigned enabled = regs[0];
         if (enabled == UINT32_MAX) panic("PERIDOT_EPSS_UNAVAILABLE");
         char key[40];
@@ -81,12 +85,37 @@ static bool describeDomains(IORegistryEntry *description) {
         uint32_t rows[40] = {};
         uint32_t frequencies[40] = {};
         unsigned n = 0;
+        unsigned bestIdx = 0, targetIdx = 0;
+        uint32_t bestKhz = 0, targetKhz = 0, prevKhz = 0;
+        const uint32_t capKhz = (cpufreqMode >= 100 && cpufreqMode <= 4000) ? cpufreqMode * 1000u : 0u;
         for (unsigned i = 0; i < 40; ++i) {
             const uint32_t row = rows[i] = regs[0x100/4 + i];
             if (!(row >> 30) || !(row & 255) || row == UINT32_MAX) continue;
-            frequencies[n++] = (row & 255) * 19200;
+            const uint32_t khz = (row & 255) * 19200u;
+            if (n > 0 && khz == prevKhz) break;
+            prevKhz = khz;
+            frequencies[n++] = khz;
+            if (khz > bestKhz) { bestKhz = khz; bestIdx = i; }
+            if (capKhz && khz <= capKhz && khz >= targetKhz) { targetKhz = khz; targetIdx = i; }
         }
         if (!n) panic("PERIDOT_EPSS_EMPTY");
+        const uint32_t stBefore = regs[0x20/4];
+        const uint32_t psBefore = regs[0x320/4];
+        const bool voteThis = (cpufreqMode == 2) || (cpufreqMode == 1 && d == 0) || (capKhz && d == 0);
+        if (voteThis) {
+            const unsigned idx = capKhz ? (targetKhz ? targetIdx : 0u) : bestIdx;
+            const uint32_t khz = capKhz ? (targetKhz ? targetKhz : frequencies[0]) : bestKhz;
+            regs[0x320/4] = idx;
+            __asm__ volatile("dsb sy" ::: "memory");
+            IODelay(200);
+            const uint32_t stAfter = regs[0x20/4];
+            const uint32_t psAfter = regs[0x320/4];
+            printf("peridot-epss: d%u voted idx=%u (%u kHz) st=0x%x->0x%x ps=0x%x->0x%x n=%u max=%u\n",
+                   d, idx, khz, stBefore, stAfter, psBefore, psAfter, n, bestKhz);
+        } else {
+            printf("peridot-epss: d%u ro st=0x%x ps=0x%x n=%u min=%u max=%u\n",
+                   d, stBefore, psBefore, n, frequencies[0], bestKhz);
+        }
         snprintf(key, sizeof(key), "qcom,epss-domain%u-lut", d);
         if (!description->setProperty(key, rows, sizeof(rows))) return false;
         snprintf(key, sizeof(key), "qcom,epss-domain%u-xo-khz", d);
@@ -98,7 +127,10 @@ static bool describeDomains(IORegistryEntry *description) {
 extern "C" void sheng_pmgr_run(void) {
     unsigned mode = 0, cpus = 0;
     if (!PE_parse_boot_argn("sheng-pmgr", &mode, sizeof(mode)) || mode != 2) return;
-    if (!PE_parse_boot_argn("cpus", &cpus, sizeof(cpus)) || cpus != 1 || originalParent)
+    // Single-CPU bring-up carried cpus=1; an smp=1 boot drops that argument (the
+    // arm64 topology parser rejects cpus= with cpumask and marks the config
+    // modified), so accept an absent or positive cpus= and reject only cpus=0.
+    if (PE_parse_boot_argn("cpus", &cpus, sizeof(cpus)) && cpus == 0)
         panic("PERIDOT_PMGR_MODE");
     if (OSKextLoadKextWithIdentifier("com.apple.driver.ApplePMGR") != kOSReturnSuccess)
         panic("PERIDOT_PMGR_LOAD_FAILED");

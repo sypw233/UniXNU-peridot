@@ -671,3 +671,40 @@ capture `out/captures/20261226-020958-b0a21ccced/` (镜像 `b0a21ccceda18908497b
 [gpu ibs] submissions=2367 ibs=2367
 [swap stats] validated 1661 copy 1661 retires 1661
 ```
+
+## 2026-12-26 · 跳过向导、锁屏上滑解锁与帧率瓶颈实测
+
+- **跳过向导与锁屏基线（`20261226-153442-e489940303`、`e489940303`）**：使用保留 UUID 的跳过向导易失 Data 种子（`scratch-data-skip-setup.img`，SHA-256 `f186c2e959012e59264bbf656623c27e5bc1733b408848a350bd61967ac92d8c`）、`vsync=60`、`--no-display-grid`。`[U] Setup: absent`，用户确认进入锁屏页；但 `RGBA16F`（`25936K`）整帧 `offer/done` 仍为 88–92 ms，`backboardd` 单核 A520 占用 `914/1000`。
+- **配对重基与归档缓存修复**：
+  - 修复 `rebase-pairing-pin.py` 中直接修改 `pin` 而未写入 `merged` 的缺陷（Round 3 初版 `5aedb2b7d1` 因 336 个函数/14 个数据项未重定址而早挂）；重基后 `20261226-163817-354bd819df`（`354bd819df`）顺利跑满 422s，完成 961 次 GPU swap，`convertHalfRows` 压至 `13.6 ms`，`flush_dcache64` 耗时 `56.7 ms`，整帧 74–76 ms。
+  - 修复 `scripts/build-gop-legacy-display.py` 归档跳过条件（原仅校验文件名与 `cpp_cached >= 10`，只改单文件时不会重建 `libNativeLegacyDisplay.late.a`），改为按对象 SHA-256 校验。
+- **`vmm-present=0` 对照（`20261226-165052-9570df4607`、`9570df4607`）**：表面切换为 `13824K` `BGRA8888`，`offer/done` 降至 35–36 ms（576 次 swap）；但 GPU 提交从 962 次降至 8 次，暂未更改 `board.toml` 默认 `vmm-present=1`，待后续补充用户上手画面确认。
+- **解锁上滑与单屏障 `dc civac`（`20261226-172657-704b6dfe68`、`704b6dfe68`）**：`NativeHidInput.cpp` 将 `kEdgeY` 从 48 提至 200 px；实测 `[touch edge] installed=1 contacts=9 from_edge=5 skipped=0 install=3/220/256`，`tp:c1 → hid:tx 1` 约 `0.37 ms`，用户确认**可解锁并滑动，但非常卡顿**。`fb-half` 实测 `m=0.26 ms`、`f=54.8 ms`、`c=14.1 ms`、`fm=1`，证明 55 ms 瓶颈是 A520 对 26 MiB 执行 `dc civac` 的带宽（而非 `_kvtophys` 与逐页屏障开销）。
+- **`dc ivac` 权限故障（`20261226-173757-d1f7607efd`、`d1f7607efd`）**：`fb-flush=2` 在 `kIOMapReadOnly` 映射上执行 `dc ivac` 于首帧 `113.8s` 触发权限异常；改为可写映射后（`20261226-184824-2b1c3da385`、`2b1c3da385`）稳定运行 `421s`（558 swaps、561 GPU IBs、`73–77 ms/frame`），`fb-half` 实测 `m=0.26 ms`、`f=53.6–54.4 ms`、`c=15.0 ms`，较 `dc civac` 仅省约 1 ms。
+- **`fb-flush=3` 无刷缓存对照（`20261226-185711-a4a17768fa`、`a4a17768fa`）**：跳过 cache 维护后 `f=0 us`，但 `c=` 从 `14.1 ms` 暴涨至 `74.5–75.4 ms`（`offer/done` `78–86 ms`，仅 `130` 次 swap，首帧仍在 `115.8s`）；用户确认**太卡基本无法操作**。结论：跳过 cache 维护只是把冷 DRAM 读取延迟转移进 `convertHalfRows`，已放弃该方向。
+- **EPSS 读数与升频开关**：Android 实机读出 `policy0`（cpu0-2 A520）`364.8–2016 MHz`、`policy3`（cpu3-6 A720）`480–2803.2 MHz`、`policy7`（cpu7 X4）`480–3014.4 MHz`。已在 `package/PeridotPower.cpp` 新增默认只读的 `peridot-cpufreq` 开关（`0`=仅打印 `REG_DOMAIN_STATE 0x20`/`REG_PERF_STATE 0x320` 与 LUT、`1`=domain0 升至最高、`2`=全 enabled domain 升至最高、`100..4000`=domain0 MHz 上限），并清理 `ArmCpu.cpp` 中的临时 `smp-die` 调试代码。
+- **SMP 早挂定位补充**：审查 `package/PeridotPower.cpp:101` 确认 `sheng_pmgr_run()` 在 `cpus != 1` 时主动执行 `panic("PERIDOT_PMGR_MODE")`，解释了此前移除 `cpus=1` 的 `smp=1`/`cpumask=0x81` 测试未进入 `sheng-log` 的原因。下一步优先实测 EPSS 升频与 `vmm=0`（`BGRA8888`），SMP 后续再恢复验证。
+
+## 2026-12-26 · 离线推进: SMP(7 核 + CPU1 看门狗) 与桌面黑屏根因定位
+
+### SMP 启用(未上机, 已构建并通过 archive-only 校验)
+
+- **早挂根因**: `package/PeridotPower.cpp` 的 `sheng_pmgr_run()` 原来要求 `cpus == 1`, 否则 `panic("PERIDOT_PMGR_MODE")`; 该函数在 `bsd_init` 阶段早于 `sheng-log`, 所以此前所有 `smp=1` / `cpumask=...` 尝试都只看到"进不到 sheng-log"。
+- **代码改动**:
+  - `package/PeridotPower.cpp`: 接受缺省或正数 `cpus=`(只拒绝 `cpus=0`), 并保留 `originalParent` 重复调用检查(`panic` 条件去掉 `originalParent` 后第二次进 `sheng_pmgr_run()` 仍会被后面的 lookup/ABI 检查拦住)。
+  - `board.toml`: 去掉 `cpus=1`, 加入 `smp=1`、`armcpu-spi-ipi=1`、`armcpu-self-ipi=1`、`armcpu-edge=1`(SM8635 SGI 不通 GIC, IPI 用 SPI 1004+core 软件挂起; secondary 在 `initCPU` 发 self-IPI 清 `SIGPdisabled`; 最后一个 secondary 调 `ml_cpu_init_completed()` 建 Edge 调度矩阵)。
+  - `scripts/peridot-timed-test.py`: 白名单补 `armcpu-edge=1`(其余 SMP 参数与 `smp=1` 时不期待 `cpus=1` 的判定原本已在)。
+  - timer 构建由 `build-peridot-entry.py` 自动追加 `smp-skip-cpu=1`(已有分支): **CPU1 仍归 `peridot-timer.S` 的看门狗循环**(DAIF 屏蔽中断, 440s idle / 480s absolute), 在线核为 cpu0 + cpu2..7 共 7 个; `ml_parse_cpu_topology` 仍报 `num_cpus=8`, `ArmCpu::probe` 跳过 CPU1 并以 `started + 1 + skipped >= num_cpus` 收尾。真正 8 核需要非 timer 入口(当前 `--fileset` 路径强制 `--timer`, 暂不可用), 待恢复非 timer 启动方式后再做。
+  - 内核命令行: 原始 46 项 962B, 加 SMP 后 1014B 超过 `payload.py` 的 1000B 上限; 本轮构建用 `--trace-role3 "" --trace-role4 ""` 省掉两个焦点进程参数(约 -38B), 总长 974B。上机调试进程栈时再按需换其它可省参数。
+- **构建链路坑**:
+  - 改 `package/PeridotPower.cpp` 会改变 native kernel 的布局(pairing 的 native 地址整体位移 8 字节), pin 的 `native_sha256` 随之失效, `unixnu kernel` 的 prelink 步骤会静默拒绝安装 pin, 新 `kernel.macho` 的 ApplePMGR 被 stub, entry 构建报 `Root requires a linked peridot power provider and --data-ramdisk`。处理: 用 `scripts/repair-pairing-map.py --fresh <新 kernel.map.json> --apply` 重基(本次 9543 函数 / 794 数据, `auth_got_bad=0`), 再跑 `helpers/peridot-tree-kernel.sh`(带 `ensure-pairing-pin.py` 的版本)。
+  - `helpers/aligned-pack/entry-root/board.toml` 是 /mnt/f 仓库的**副本**(脚本硬链接但 board.toml 不是), 改完要同步到 entry-root 再构建。
+- **产物**: `out/artifacts/driver-fileset/unmappedPanic-3s-timer-wd440-480-8-trust-ufs-root-data-gpu-smp7-edge`(kernel `d76d87f0223870dc…`, image sha256 `2f52b2be1ea02e4e27b6e15dba53eb0bd9307b57b68365975aaf324abf824b62`, 102,928,384 B, kernel_args 974B), 已通过 `peridot-timed-test.py --archive-only`(`boot-inputs/2f52b2be…`)。上机时重点看: 各 secondary `armcpu_smp_step` / `armcpu_smp_fail`, `ml_cpu_init_completed` 是否到达, 以及 CPU2..7 注册后是否出现 scheduler/定时器异常。
+
+### GPU/桌面黑屏: 根因与阻塞
+
+- 日志证据: `[gpu clients]` 中 `iconservicesagent` 反复 1/0/1、4/0/4; msgbuf 有 `Autobox: iconservicesagent(85) deny(1) syscall-mig 115` 与 `Corpse allowed 1 of 5`; `package/BootWatchdogPolicy.c:30` 注释明确 `iconservicesagent also dies in CI::GLContext::init, but disabling it leaves the icons missing (seen on hardware), so it stays enabled` -> 图标服务在 CoreImage 初始化处崩溃循环, 桌面图标生成不出来, 表现为"桌面大多为黑色"。
+- 参考仓库解法: uke/sheng(同 24A446) 给 launchd 服务缓存里 `com.apple.iconservices.iconservicesagent` job 注入 `FORCE_SOFTWARE_RENDERER=0`、`CI_ENABLE_METAL_GPU=0`(uke `scripts/build-icon-service-cache.py` 把系统原 `launchd.plist` bplist 原位改 EnvironmentVariables 并用原 `.sig` 的 CodeDirectory 布局重签 adhoc; XNU 侧 `uke-icon-services-cache.patch` 用 bindfs 把 xpc 目录挂到 `/System/Library/xpc`, 可见原文件 + own 覆盖的 `launchd.plist`/`.sig`); uke 真机报告加 env 后 iconservicesagent 走 Adreno Metal 完成 149 draws、冷缓存启动桌面图标完整。
+- **当前阻塞**: 本机 24A446 OS 镜像(`dmg/043-69323-664.dmg`)里 `/System/Library/xpc/launchd.plist`(2,475,926B) 与 `launchd.plist.sig`(19,661B) 的 extent 指向 7.76GB/7.65GB 处且全为 0 字节; libfsapfs 与 apfs-fuse 两种实现读到的都是 0; SystemCryptex dmg(`043-70208-711.dmg`)内含 `/System` 子集(framework 等)没有 `xpc` 目录。`foreground_user_endpoints.plist`/`extensions.plist` 用 compression method 9, pyfsapfs 不支持。原始未改的 launchd.plist 拿不到, 无法生成重签后的服务缓存。
+- 另: 在 LaunchDaemons 目录单独放改过的单服务 plist 不可行——iOS 27 launchd 读 `xpc/launchd.plist` 服务缓存, 目录扫描只在缓存读取失败(no_cache 分支)才走。
+- 待手机恢复/拿到有效 launchd.plist 后: 移植 uke `build-icon-service-cache.py` -> peridot `scripts/`, 新增 XNU 补丁在 `native_gpu_addon_mount` 处加 `/System/Library/xpc` 挂载(scratch+0xa00 空闲), `scripts/pack-native-metal-addon.py` 增加 `xpc/launchd.plist` + `.sig` 条目并把其 cdhash 写进 owner trust, 重建 kernel/entry 后验证。

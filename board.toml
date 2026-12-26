@@ -216,7 +216,17 @@ kernel_args = [
   "log-display=1",
   "log-gpu=1",
   "log-input=1",
-  "cpus=1",
+  # SMP: all arm64 topology nodes (make-peridot-adt.py: 8 cpu nodes, E cluster
+  # cpu0-2, P cluster cpu3-7). SGI does not reach the GIC on this SoC, so IPIs
+  # are software-pended SPIs (1004+core) and every secondary sends itself an IPI
+  # from initCPU to clear SIGPdisabled. armcpu-edge=1 lets the last secondary
+  # call ml_cpu_init_completed() (scheduler Edge matrix). Timer builds reserve
+  # CPU1 for the progress watchdog; build-peridot-entry.py appends
+  # smp-skip-cpu=1 for them so only 7 cores come online there.
+  "smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+  "armcpu-edge=1",
   "sheng-autoreset=300",
   "native-source-storage=1",
   "native-ufs-root=1",

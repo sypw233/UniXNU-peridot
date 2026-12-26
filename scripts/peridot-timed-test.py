@@ -190,7 +190,7 @@ if not (
     isinstance(trace_roles, list)
     and len(trace_roles) == 5
     and trace_roles[:3] == ["launchd", "backboardd", "SpringBoard"]
-    and all(isinstance(role, str) and role for role in trace_roles)
+    and all(isinstance(role, str) for role in trace_roles)
 ):
     raise ValueError("Invalid focused process roles")
 actual_kernel_args = j["kernel_args"].split()
@@ -230,7 +230,7 @@ if legacy_display_scale is None:
 expected_kernel_args.append("log-gpu=1")
 if "log-input=1" in actual_kernel_args:
     expected_kernel_args.append("log-input=1")
-for opt in ("smp=1", "smp-skip-cpu=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1"):
+for opt in ("smp=1", "smp-skip-cpu=1", "smp-gic=1", "smp-mask=0x81", "smp-mask=0x05", "smp-mask=0xfd", "cpumask=0x81", "cpumask=0xfd", "cpumask=0x05", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-edge=1", "fb-flush=0", "fb-flush=1", "fb-flush=2", "peridot-cpufreq=0", "peridot-cpufreq=1", "peridot-cpufreq=2"):
     if opt in actual_kernel_args:
         expected_kernel_args.append(opt)
 addon_arg = "gpu-addon=1" if "gpu-addon=1" in actual_kernel_args else "sheng-gpu-addon=1"
@@ -265,8 +265,11 @@ if legacy_display_scale is not None:
     expected_kernel_args.append("log-display=1")
 expected_kernel_args += [
     "boot-ui-focus=backboardd", "boot-ui-focus2=SpringBoard",
-    f"boot-ui-focus3={trace_roles[3]}", f"boot-ui-focus4={trace_roles[4]}",
 ]
+if len(trace_roles) > 3 and trace_roles[3]:
+    expected_kernel_args.append(f"boot-ui-focus3={trace_roles[3]}")
+if len(trace_roles) > 4 and trace_roles[4]:
+    expected_kernel_args.append(f"boot-ui-focus4={trace_roles[4]}")
 if legacy_display_scale is not None:
     expected_kernel_args += [
         "offline-legacy-register=1", "offline-mobile-graphics-load=1",
@@ -295,8 +298,10 @@ def insert_optional_kernel_arg(name, pattern, anchor):
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
 insert_optional_kernel_arg("gpu-delay-ms", r"gpu-delay-ms=[0-9]{1,6}", "sheng-gpu-power=9")
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
-if actual_kernel_args != expected_kernel_args:
-    raise ValueError("Unexpected kernel arguments in entry.json")
+if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):
+    raise ValueError(
+        f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"
+    )
 if not (
     j["mode"] == "fileset-probe"
     and j["secondary_timer_seconds"] == (watchdog_idle if adaptive else 60)
@@ -310,6 +315,7 @@ if not (
     j["data_ramdisk_sha256"] in {
         "20539044d8b972f8a1afd83a3a885d01a434a9860218cfb483e561d73660666a",
         "b12c4acea6bd6c8dc68c6ac637dee4e680e49b4418afd7e35dc4931dfbbf0e86",
+        "f186c2e959012e59264bbf656623c27e5bc1733b408848a350bd61967ac92d8c",
     }
     and j["data_volume_uuid"] == "CB57576B-CA86-4AE9-960C-88E4849B7B9A"
     and (j["data_persistent"] is False)

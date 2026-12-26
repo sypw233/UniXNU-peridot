@@ -4,7 +4,7 @@ schema_version = 1
 name = "peridot"
 soc = "SM8635"
 os_profile = "ios-27.0.1-24A446"
-summary = "Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) running iOS 27.0.1 24A446. Capture 20261226-145609-db7f0ace07 verified a live UI without the green debug grid and user-confirmed touch input. Response remains slow with cpus=1 and CPU framebuffer copies."
+summary = "Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) running iOS 27.0.1 24A446. Captures e489940303 and 704b6dfe68 verified Setup skip to the Lock Screen and user-confirmed home-bar swipe-up unlock with kEdgeY=200. Smoothness optimization is in progress (cpus=1 CPU0 EPSS frequency scaling not yet enabled; 26 MiB RGBA16F dc civac takes ~55 ms/frame)."
 
 [[area]]
 id = "configuration"
@@ -295,6 +295,13 @@ findings = [
   "The operator reported live iOS 27.0.1 Hello/Setup with zero SpringBoard, backboardd or kernel crashes in 20261226-100243-cb03916513. Only the archived image and entry metadata were available for local review.",
   "In 20261226-133242-137a998af2 the last process sample showed SpringBoard (30), backboardd (50) and Setup (159). The retained log showed no SpringBoard or backboardd crash or kernel panic. Green rails and cells obscure the UI in full250.jpg and full373.jpg.",
   "Capture 20261226-145609-db7f0ace07 used no_display_grid=true. Camera frame full500.jpg shows the live iOS 27.0.1 UI without green debug rails or cells. The operator confirmed touch response on the device.",
+  "Capture 20261226-153442-e489940303 (skip-setup volatile Data seed f186c2e9..., vsync=60, no_display_grid=true) reached the Lock Screen with [U] Setup: absent. RGBA16F (25936K) swap offer/done remained 88-92 ms/frame with backboardd at 914/1000 CPU on single A520.",
+  "Capture 20261226-163817-354bd819df (rebased pairing pin after fixing rebase-pairing-pin.py to mutate merged instead of pin; optimized convertHalfRows with same-pixel cache, shadow diff, and 64-bit stores) completed 961 swaps at 74-76 ms/frame; fb-half reported flush_dcache64 f=56.7 ms and convertHalfRows c=13.6 ms.",
+  "Capture 20261226-165052-9570df4607 (vmm-present=0) switched surfaces to 13824K BGRA8888 at 35-36 ms/frame (576 swaps), but GPU submissions dropped from 962 to 8; vmm-present remains 1 in board.toml until verified visually and on the GPU path.",
+  "Capture 20261226-172657-704b6dfe68 (after fixing build-gop-legacy-display.py to hash archive object SHA-256 instead of filenames + cpp_cached>=10) linked single-barrier dc civac (fb-flush=1). fb-half reported m=0.26 ms, f=54.8 ms, c=14.1 ms, proving the 55 ms cost is A520 cache-maintenance bandwidth rather than kvtophys/barrier overhead.",
+  "Capture 20261226-173757-d1f7607efd (fb-flush=2 dc ivac on kIOMapReadOnly) stopped at 113.8s on the first swap because ARMv8 dc ivac requires writable PTE permission. Rebuilt with writable mapping for fb-flush=2 and added fb-flush=3 (no-flush floor test) for A/B timing.",
+  "Capture 20261226-184824-2b1c3da385 (fb-flush=2 dc ivac on writable kIOMapCopybackCache) ran 421s cleanly (558 swaps, 561 GPU IBs, 73-77 ms/frame); fb-half reported m=0.26 ms, f=53.6-54.4 ms, c=15.0 ms, saving only ~1 ms over dc civac.",
+  "Capture 20261226-185711-a4a17768fa (fb-flush=3 no cache maintenance) regressed: fb-half reported m=0.26 ms, f=0 us, c=74.5-75.4 ms (offer/done 78-86 ms, only 130 swaps vs 558-708). The operator reported the device was too laggy to operate and felt slower. Skipping cache maintenance shifts the full cold DRAM read latency into convertHalfRows and is discarded.",
 ]
 completion = [
   "A known frame appears with correct geometry and colors, userland presentation reaches the panel and backlight control is verified on hardware.",
@@ -350,6 +357,8 @@ findings = [
   "[touch edge] installed=1 contacts=25 from_edge=1 skipped=0 install=3/220/256",
   "[touch multi] reports=0 max=1 lifts=25",
   "All 195 HID reports returned kIOReturnSuccess. The edge hook recorded 25 contacts and 25 lifts.",
+  "NativeHidInput.cpp raised kEdgeY from 48 to 200 panel pixels (1220x2712) so natural bottom-edge swipe-ups carry FromEdgeTip (prior swipe started at y=40322, 192 px above bottom 43392).",
+  "Capture 20261226-172657-704b6dfe68 logged [touch edge] installed=1 contacts=9 from_edge=5 skipped=0 install=3/220/256 with tp:c1 to hid:tx 1 latency ~0.37 ms. The operator confirmed Lock Screen swipe-up unlock and sliding work, though rendering remains very laggy.",
 ]
 completion = [
   "Touch contacts and buttons reach the intended iOS input stack with correct coordinates, and interaction on a running desktop is verified on hardware.",
@@ -434,6 +443,7 @@ findings = [
   "Capture 20261226-020958-b0a21ccced booted image b0a21ccceda18908497b636d482da018dd9da47119532b8cd2ec21579c5fc710 (plugin CDHash 08135cb308aa65b93037b8dd10f9fe37f0f0fbd2, stroff=0xdaad18 mod8=0, 0 unsigned NSConstant fixups). Persistent BootLog untagged-1dde72ad (91 slots, 180s) confirmed zero backboardd crashes (pid 65 alive full boot), zero SpringBoard crashes (pid 30 alive full boot), 4 real backboardd Metal render passes (6004..6084 byte PM4 IBs, fences 9..12, [gpu ibs] submissions=5 ibs=5, [fence wait] calls=4 timeouts=0, 0 hangs/faults), 2 display swapchain IOSurfaces imported (0xd80000 each), and live framebuffer presentation (X5 S backboF1 x125 c124 f0 l6/0 g30 u0: 125 swaps, 124 completed, 0 failures, 30 GPU frames presented).",
   "Capture 20261226-133242-137a998af2 reported 1334 submissions and IBs, 1323 validated, copied and retired, and 284 fence waits with zero timeouts. The GPU recorded two hangs and two restarts with zero failed restarts.",
   "Capture 20261226-145609-db7f0ace07 recorded [gpu recovery] hangs 0 restarts 0 failed 0, faults ended 0. [gpu ibs] submissions=2367 ibs=2367. [swap stats] validated 1661 copy 1661 retires 1661. The run used cpus=1 and CPU-copy framebuffer presentation.",
+  "Iconservicesagent crash loop root cause of the mostly black Home Screen: [gpu clients] shows iconservicesagent 1/0/1 and 4/0/4, msgbuf records Autobox deny syscall-mig 115 and Corpse allowed, and BootWatchdogPolicy.c notes it dies in CI::GLContext::init. uke/sheng on 24A446 set FORCE_SOFTWARE_RENDERER=0 and CI_ENABLE_METAL_GPU=0 in its launchd service-cache job and overlay a re-signed /System/Library/xpc/launchd.plist. Blocked locally: the extracted 043-69323-664.dmg has zero-filled extents for /System/Library/xpc/launchd.plist and .sig (both libfsapfs and apfs-fuse read zeros) and the SystemCryptex dmg has no xpc directory, so the original cache bytes are unavailable."
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
@@ -540,6 +550,9 @@ procedure = [
 findings = [
   "PeridotPower provides a read-only EPSS and PMGR registration diagnostic bridge. It does not vote frequencies, change regulators or establish complete sleep and resume support.",
   "EPSS frequency domains and RPMh ownership observed in Android cannot be treated as permission for XNU to write those resources.",
+  "package/PeridotPower.cpp:101 currently enforces cpus == 1 and calls panic(\"PERIDOT_PMGR_MODE\") when cpus=1 is removed (including smp=1 and cpumask=0x81 tests). This explains why prior SMP attempts halted before sheng-log wrote any slot.",
+  "Live Android cpufreq policies on peridot report: policy0 (cpus 0-2 A520) 364.8-2016 MHz (cur 1344 MHz), policy3 (cpus 3-6 A720) 480-2803.2 MHz, policy7 (cpu 7 X4) 480-3014.4 MHz. Added opt-in peridot-cpufreq boot-arg (0=read-only log, 1=domain0 max, 2=all domains max, 100..4000=domain0 MHz cap) to package/PeridotPower.cpp writing EPSS REG_PERF_STATE (0x320) and logging REG_DOMAIN_STATE (0x20) readback.",
+  "Offline SMP enablement: package/PeridotPower.cpp accepts an absent or positive cpus= (only cpus=0 panics), board.toml drops cpus=1 and adds smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 armcpu-edge=1, and peridot-timed-test.py whitelists armcpu-edge=1. Timer builds append smp-skip-cpu=1 so CPU1 stays the peridot-timer.S watchdog and 7 CPUs (cpu0, cpu2-7) come online; a true 8-CPU build needs a non-timer entry. Artifact unmappedPanic-3s-timer-wd440-480-8-trust-ufs-root-data-gpu-smp7-edge (kernel d76d87f0..., image 2f52b2be...) has kernel_args 974 B and passed peridot-timed-test.py --archive-only; hardware verification is pending."
 ]
 completion = [
   "Declared power controls and battery readings match hardware observations, and every claimed sleep or resume transition restores dependent peripherals.",

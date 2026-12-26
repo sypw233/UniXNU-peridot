@@ -407,6 +407,24 @@ extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
 extern "C" uint64_t mach_continuous_time(void);
 extern "C" void flush_dcache64(addr64_t addr,unsigned count,int phys);
+// Single-barrier cache maintenance for a virtually contiguous read-only IOMemoryMap view.
+// Avoids XNU flush_dcache64()'s per-4K kvtophys walk + per-page dmb/dsb sy overhead (6484x/frame on RGBA16F).
+// mode: 1 = dc civac (default, semantically equivalent to FlushPoC_DcacheRegion), 2 = dc ivac (read-only A/B).
+static void fastFlushRange(const void *start,uint64_t length,unsigned mode) {
+    if(!start || !length)return;
+    uint64_t ctr=0;
+    __asm__ volatile("mrs %0, ctr_el0":"=r"(ctr));
+    const uintptr_t line=uintptr_t(4)<<((ctr>>16)&15u);
+    uintptr_t p=reinterpret_cast<uintptr_t>(start)&~(line-1);
+    const uintptr_t end=reinterpret_cast<uintptr_t>(start)+length;
+    __asm__ volatile("dmb sy":::"memory");
+    if(mode==2u) {
+        for(;p<end;p+=line)__asm__ volatile("dc ivac, %0"::"r"(p):"memory");
+    } else {
+        for(;p<end;p+=line)__asm__ volatile("dc civac, %0"::"r"(p):"memory");
+    }
+    __asm__ volatile("dsb sy":::"memory");
+}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -523,21 +541,69 @@ static uint8_t *halfTable() {
     return table;
 }
 // Rows of RGBA half floats to the scanout's BGRA rows (alpha opaque). Returns false when the table cannot be made or a row runs past either end.
+// Uses cached same-pixel reuse, optional dirty-only shadow diff, and 64-bit paired WC stores to avoid 3.3M scalar MMIO writes per frame.
 static bool convertHalfRows(volatile void *dst,uint64_t dstLength,uint64_t dstStride,const void *src,uint64_t srcLength,uint64_t srcStride,
-                            uint32_t width,uint32_t height) {
+                            uint32_t width,uint32_t height,uint32_t *shadowBuf,bool shadowOk,uint64_t *dirtyOut) {
     const uint8_t *table=halfTable();
     if(!table || dstStride<uint64_t(width)*4 || srcStride<uint64_t(width)*8 || !height ||
        dstStride*(height-1)+uint64_t(width)*4>dstLength || srcStride*(height-1)+uint64_t(width)*8>srcLength)return false;
+    uint64_t dirty=0;
+    uint64_t prevP=~0ull;
+    uint32_t prevPx=0xff000000u;
+    auto conv=[&](uint64_t p)->uint32_t {
+        if(p==prevP)return prevPx;
+        const uint32_t r=uint32_t(p)&0xffff,g=uint32_t(p>>16)&0xffff,b=uint32_t(p>>32)&0xffff;
+        const uint32_t rv=(r&0x8000)?0:table[r],gv=(g&0x8000)?0:table[g],bv=(b&0x8000)?0:table[b];
+        prevP=p;prevPx=0xff000000u|(rv<<16)|(gv<<8)|bv;
+        return prevPx;
+    };
+    const uint32_t pairs=width>>1;
+    const bool hasTail=(width&1u)!=0;
     for(uint32_t y=0;y<height;++y) {
         const uint64_t *in=reinterpret_cast<const uint64_t *>(static_cast<const uint8_t *>(src)+srcStride*y);
-        volatile uint32_t *out=reinterpret_cast<volatile uint32_t *>(static_cast<volatile uint8_t *>(dst)+dstStride*y);
-        for(uint32_t x=0;x<width;++x) {
-            const uint64_t p=in[x];
-            const uint32_t r=uint32_t(p)&0xffff,g=uint32_t(p>>16)&0xffff,b=uint32_t(p>>32)&0xffff;
-            const uint32_t rv=(r&0x8000)?0:table[r],gv=(g&0x8000)?0:table[g],bv=(b&0x8000)?0:table[b];
-            out[x]=0xff000000u|(rv<<16)|(gv<<8)|bv;
+        volatile uint8_t *outBytes=static_cast<volatile uint8_t *>(dst)+dstStride*y;
+        const bool aligned64=(reinterpret_cast<uintptr_t>(outBytes)&7u)==0;
+        uint32_t *sh=shadowBuf?(shadowBuf+uint64_t(y)*width):nullptr;
+        if(aligned64) {
+            volatile uint64_t *out64=reinterpret_cast<volatile uint64_t *>(outBytes);
+            for(uint32_t i=0;i<pairs;++i) {
+                const uint32_t x=i<<1;
+                if((i&7u)==0 && x+16<width)__builtin_prefetch(in+x+16,0,0);
+                const uint32_t p0=conv(in[x]);
+                const uint32_t p1=conv(in[x+1]);
+                if(sh) {
+                    if(!shadowOk || sh[x]!=p0 || sh[x+1]!=p1) {
+                        sh[x]=p0;sh[x+1]=p1;
+                        out64[i]=uint64_t(p0)|(uint64_t(p1)<<32);
+                        dirty+=2;
+                    }
+                } else {
+                    out64[i]=uint64_t(p0)|(uint64_t(p1)<<32);
+                    dirty+=2;
+                }
+            }
+            if(hasTail) {
+                const uint32_t x=width-1;
+                const uint32_t p0=conv(in[x]);
+                if(!sh || !shadowOk || sh[x]!=p0) {
+                    if(sh)sh[x]=p0;
+                    reinterpret_cast<volatile uint32_t *>(outBytes)[x]=p0;
+                    dirty+=1;
+                }
+            }
+        } else {
+            volatile uint32_t *out32=reinterpret_cast<volatile uint32_t *>(outBytes);
+            for(uint32_t x=0;x<width;++x) {
+                const uint32_t p0=conv(in[x]);
+                if(!sh || !shadowOk || sh[x]!=p0) {
+                    if(sh)sh[x]=p0;
+                    out32[x]=p0;
+                    dirty+=1;
+                }
+            }
         }
     }
+    if(dirtyOut)*dirtyOut=dirty;
     return true;
 }
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
@@ -3109,11 +3175,26 @@ public:
         }
         // Surfaces may be write-combined (iPadOS 27 display surfaces are): reading them uncached costs seconds per frame. Read through
         // a cacheable view, after cleaning and invalidating it so lines from the previous frame are not reused.
-        IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly|kIOMapCopybackCache);
+        static int fbFlushMode=-1;
+        if(fbFlushMode<0){unsigned v=1;PE_parse_boot_argn("fb-flush",&v,sizeof(v));fbFlushMode=(int)v;}
+        // ARMv8 requires a writable PTE for dc ivac (fb-flush=2).
+        const IOOptionBits srcOpts=kIOMapAnywhere|kIOMapCopybackCache|(fbFlushMode==2?0:kIOMapReadOnly);
+        uint64_t mapT0;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(mapT0));
+        IOMemoryMap *source=memory->map(srcOpts);
+        uint64_t mapT1;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(mapT1));
         if(!source || !source->getVirtualAddress() || source->getLength()<allocation) {
             OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNoMemory,request,0);return;
         }
-        flush_dcache64((addr64_t)source->getVirtualAddress(),(unsigned)source->getLength(),false);
+        uint64_t flushT0;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(flushT0));
+        if(fbFlushMode==0) {
+            flush_dcache64((addr64_t)source->getVirtualAddress(),(unsigned)source->getLength(),false);
+        } else if(fbFlushMode==3) {
+            __asm__ volatile("dsb sy":::"memory");
+        } else {
+            const uint64_t flushLen=allocation<source->getLength()?allocation:source->getLength();
+            fastFlushRange(reinterpret_cast<const void *>(source->getVirtualAddress()),flushLen,(unsigned)fbFlushMode);
+        }
+        uint64_t flushT1;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(flushT1));
         if(!nativeFull) {
             if(!native_legacy_prepare_scanout()) {OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
             uint64_t copyStart;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyStart));
@@ -3134,14 +3215,30 @@ public:
         }
         if(half) {
             if(!native_legacy_prepare_scanout()) {OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
+            const uint64_t need=(uint64_t)width*height*4;
+            if(!shadow && need<=(64ull<<20)){shadow=IOMallocAligned((vm_size_t)need,16384);if(shadow){shadowBytes=need;shadowValid=false;}}
+            uint32_t *shBuf=(shadow && shadowBytes>=need)?static_cast<uint32_t *>(shadow):nullptr;
+            const bool shOk=shBuf && shadowValid;
+            uint64_t dirty=0;
             uint64_t copyStart;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyStart));
             if(!convertHalfRows(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),video.v_rowBytes,
-                reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height)) {
+                reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height,shBuf,shOk,&dirty)) {
                 OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;
             }
             __asm__ volatile("dsb sy" ::: "memory");
-            {uint64_t copyEnd;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,length);}
-            shadowValid=false;OSSafeReleaseNULL(source);transferred=true;countFormat(9);
+            uint64_t copyEnd;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyEnd));
+            native_legacy_copy_timing_observed(copyEnd-copyStart,dirty*4);
+            static uint32_t halfLogCount=0;
+            if((halfLogCount++ % 60u)==0) {
+                uint64_t mNs=0,fNs=0,cNs=0;
+                absolutetime_to_nanoseconds(mapT1-mapT0,&mNs);
+                absolutetime_to_nanoseconds(flushT1-flushT0,&fNs);
+                absolutetime_to_nanoseconds(copyEnd-copyStart,&cNs);
+                printf("fb-half: m=%lluus f=%lluus c=%lluus d=%llu sh=%u fm=%d\n",
+                       (unsigned long long)(mNs/1000),(unsigned long long)(fNs/1000),
+                       (unsigned long long)(cNs/1000),(unsigned long long)dirty,shOk?1u:0u,fbFlushMode);
+            }
+            shadowValid=(shBuf!=nullptr);OSSafeReleaseNULL(source);transferred=true;countFormat(9);
             obsPath(5);
             native_legacy_transfer_observed(kIOReturnSuccess,request,length);
             finishTransfer(request,false,mach_absolute_time());
