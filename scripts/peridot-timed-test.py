@@ -298,6 +298,7 @@ def insert_optional_kernel_arg(name, pattern, anchor):
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
 insert_optional_kernel_arg("gpu-delay-ms", r"gpu-delay-ms=[0-9]{1,6}", "sheng-gpu-power=9")
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
+insert_optional_kernel_arg("launchd_unsecure_cache", r"launchd_unsecure_cache=1", "boot-ui-focus2=SpringBoard")
 if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):
     raise ValueError(
         f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"
