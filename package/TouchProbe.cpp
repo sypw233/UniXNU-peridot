@@ -17,6 +17,8 @@ extern "C" {
 }
 
 extern "C" {
+uint64_t mach_absolute_time(void);
+void absolutetime_to_nanoseconds(uint64_t, uint64_t *);
 volatile uint32_t native_touch_seq, native_touch_count, native_touch_stage_req, native_touch_stage_done,
     native_touch_frames, native_touch_valid;
 volatile int native_touch_error;
@@ -709,8 +711,9 @@ void touchThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "peridot-touch");
     unsigned stage = native_touch_stage_req;
-    unsigned hz = TB_SPI_DEFAULT_HZ, flip = 0, interval = 8;
+    unsigned hz = TB_SPI_DEFAULT_HZ, flip = 0, interval = 8, swipeAt = 230;
 
+    PE_parse_boot_argn("peridot-swipe-at", &swipeAt, sizeof swipeAt);
     PE_parse_boot_argn("peridot-touch-hz", &hz, sizeof hz);
     PE_parse_boot_argn("peridot-touch-flip", &flip, sizeof flip);
     PE_parse_boot_argn("peridot-touch-ms", &interval, sizeof interval);
@@ -759,8 +762,42 @@ void touchThread(void *, wait_result_t)
     if (stage < 4) {
         return;
     }
-    unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0;
+    unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0, swipeDone = 0;
     for (;;) {
+        if (swipeAt && !swipeDone) {
+            uint64_t uptimeNs = 0;
+            absolutetime_to_nanoseconds(mach_absolute_time(), &uptimeNs);
+            if (uptimeNs / 1000000000ull >= swipeAt) {
+                swipeDone = 1;
+                uint32_t maxX = gChip.max_x ? gChip.max_x : TB_TOUCH_MAX_X;
+                uint32_t maxY = gChip.max_y ? gChip.max_y : TB_TOUCH_MAX_Y;
+                struct goodix_berlin_contact c = {};
+                c.id = 0;
+                int x = (int)(maxX / 2);
+                int y0 = (int)maxY - 100;
+                int y1 = (int)(maxY * 30 / 100);
+                if (y0 < 1) y0 = (int)maxY - 1;
+                if (y1 < 1) y1 = 1;
+                int lastY = y0;
+                for (unsigned step = 0; step <= 30; ++step) {
+                    int y = y0 + (y1 - y0) * (int)step / 30;
+                    if (y < 0) y = 0;
+                    if (y >= (int)maxY) y = (int)maxY - 1;
+                    c.x = (uint16_t)x;
+                    c.y = (uint16_t)y;
+                    publish(1, &c);
+                    lastCount = 1;
+                    lastY = y;
+                    IOSleep(10);
+                }
+                c.y = (uint16_t)lastY;
+                publish(0, &c);
+                lastCount = 0;
+                printf("peridot-touch: synthetic swipe %d,%d -> %d,%d at %u\n", x, y0, x, lastY, (unsigned)(uptimeNs / 1000000000ull));
+                IOSleep(150);
+                continue;
+            }
+        }
         if (gController == kCtrlFocalTech && lastCount == 0) {
             bool irqLow = (rd32(tlmm, tb_tlmm_ctl(TB_GPIO_INT) + 4) & 1u) == 0;
             if (!irqLow && (++idleSkip < 8)) {

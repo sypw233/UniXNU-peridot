@@ -1,0 +1,109 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -5467,6 +5467,43 @@
+ 	return error;
+ }
+ 
++volatile uint64_t peridot_p1_open_calls;
++volatile uint64_t peridot_p1_group_opens;
++volatile uint64_t peridot_p1_open_ticks;
++volatile uint64_t peridot_p1_group_ticks;
++volatile uint32_t peridot_p1_open_last_ret;
++
++static int
++peridot_open_timed(proc_t p, user_addr_t path, int flags, int mode, int fd,
++    enum uio_seg segflg, int *retval)
++{
++	int error;
++	if (p == NULL || p->p_pid != 1) {
++		return openat_internal(vfs_context_current(), path, flags, mode, fd, segflg, retval, NULL, NULL);
++	}
++	uint64_t t0 = mach_absolute_time();
++	char pbuf[64];
++	size_t plen = 0;
++	int isgroup = 0;
++	if (copyinstr(path, pbuf, sizeof(pbuf), &plen) == 0 && plen >= 10) {
++		static const char grp[] = "/etc/group";
++		isgroup = 1;
++		for (unsigned i = 0; i < 10; ++i) {
++			if (pbuf[i] != grp[i]) { isgroup = 0; break; }
++		}
++	}
++	error = openat_internal(vfs_context_current(), path, flags, mode, fd, segflg, retval, NULL, NULL);
++	uint64_t dt = mach_absolute_time() - t0;
++	__atomic_fetch_add(&peridot_p1_open_calls, 1, __ATOMIC_RELAXED);
++	__atomic_fetch_add(&peridot_p1_open_ticks, dt, __ATOMIC_RELAXED);
++	if (isgroup) {
++		__atomic_fetch_add(&peridot_p1_group_opens, 1, __ATOMIC_RELAXED);
++		__atomic_fetch_add(&peridot_p1_group_ticks, dt, __ATOMIC_RELAXED);
++	}
++	peridot_p1_open_last_ret = (uint32_t)error;
++	return error;
++}
++
+ int
+ open(proc_t p, struct open_args *uap, int32_t *retval)
+ {
+@@ -5475,19 +5512,19 @@
+ }
+ 
+ int
+-open_nocancel(__unused proc_t p, struct open_nocancel_args *uap,
++open_nocancel(proc_t p, struct open_nocancel_args *uap,
+     int32_t *retval)
+ {
+-	return openat_internal(vfs_context_current(), uap->path, uap->flags,
+-	           uap->mode, AT_FDCWD, UIO_USERSPACE, retval, NULL, NULL);
++	return peridot_open_timed(p, uap->path, uap->flags, uap->mode,
++	           AT_FDCWD, UIO_USERSPACE, retval);
+ }
+ 
+ int
+-openat_nocancel(__unused proc_t p, struct openat_nocancel_args *uap,
++openat_nocancel(proc_t p, struct openat_nocancel_args *uap,
+     int32_t *retval)
+ {
+-	return openat_internal(vfs_context_current(), uap->path, uap->flags,
+-	           uap->mode, uap->fd, UIO_USERSPACE, retval, NULL, NULL);
++	return peridot_open_timed(p, uap->path, uap->flags, uap->mode,
++	           uap->fd, UIO_USERSPACE, retval);
+ }
+ 
+ int
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -369,11 +369,33 @@
+ 	return readv_internal(p, fd, uio, flags, retval);
+ }
+ 
++volatile uint64_t peridot_p1_read_calls;
++volatile uint64_t peridot_p1_read_req;
++volatile uint64_t peridot_p1_read_got;
++volatile uint64_t peridot_p1_read_ticks;
++volatile uint32_t peridot_p1_read_last_nbyte;
++volatile uint32_t peridot_p1_read_last_got;
++
+ int
+ read_nocancel(struct proc *p, struct read_nocancel_args *uap, user_ssize_t *retval)
+ {
+-	return read_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
++	if (p == NULL || p->p_pid != 1) {
++		return read_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
++		           retval);
++	}
++	uint64_t t0 = mach_absolute_time();
++	int error = read_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
+ 	           retval);
++	uint64_t dt = mach_absolute_time() - t0;
++	__atomic_fetch_add(&peridot_p1_read_calls, 1, __ATOMIC_RELAXED);
++	__atomic_fetch_add(&peridot_p1_read_req, (uint64_t)uap->nbyte, __ATOMIC_RELAXED);
++	if (*retval > 0) {
++		__atomic_fetch_add(&peridot_p1_read_got, (uint64_t)*retval, __ATOMIC_RELAXED);
++	}
++	__atomic_fetch_add(&peridot_p1_read_ticks, dt, __ATOMIC_RELAXED);
++	peridot_p1_read_last_nbyte = (uint32_t)uap->nbyte;
++	peridot_p1_read_last_got = *retval > 0 ? (uint32_t)*retval : 0;
++	return error;
+ }
+ 
+ /*

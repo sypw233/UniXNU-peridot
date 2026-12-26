@@ -1,0 +1,40 @@
+--- a/bsd/vfs/vfs_vnops.c
++++ b/bsd/vfs/vfs_vnops.c
+@@ -1653,7 +1653,7 @@
+ 		} else {
+ 			sb64->st_birthtimespec.tv_sec = sb64->st_birthtimespec.tv_nsec = 0;
+ 		}
+-		sb64->st_blksize = va.va_iosize;
++		sb64->st_blksize = (va.va_iosize >= 512 && va.va_iosize <= (1u << 20)) ? va.va_iosize : 4096u;
+ 		sb64->st_flags = va.va_flags;
+ 		sb64->st_blocks = roundup(va.va_total_alloc, 512) / 512;
+ 	} else {
+@@ -1666,7 +1666,7 @@
+ 		sb->st_atimespec = va.va_access_time;
+ 		sb->st_mtimespec = va.va_modify_time;
+ 		sb->st_ctimespec = va.va_change_time;
+-		sb->st_blksize = va.va_iosize;
++		sb->st_blksize = (va.va_iosize >= 512 && va.va_iosize <= (1u << 20)) ? va.va_iosize : 4096u;
+ 		sb->st_flags = va.va_flags;
+ 		sb->st_blocks = roundup(va.va_total_alloc, 512) / 512;
+ 	}
+--- a/bsd/vfs/vfs_attrlist.c
++++ b/bsd/vfs/vfs_attrlist.c
+@@ -2242,7 +2242,7 @@
+ 	}
+ 	if (alp->dirattr & ATTR_DIR_IOBLOCKSIZE) {
+ 		if (VATTR_IS_SUPPORTED(vap, va_iosize)) {
+-			ATTR_PACK4((*abp), vap->va_iosize);
++			ATTR_PACK4((*abp), (vap->va_iosize >= 512 && vap->va_iosize <= (1u << 20)) ? vap->va_iosize : 4096u);
+ 			abp->actual.dirattr |= ATTR_DIR_IOBLOCKSIZE;
+ 		} else if (!return_valid || pack_invalid) {
+ 			ATTR_PACK4((*abp), 0);
+@@ -2386,7 +2386,7 @@
+ 	}
+ 	if (alp->fileattr & ATTR_FILE_IOBLOCKSIZE) {
+ 		if (VATTR_IS_SUPPORTED(vap, va_iosize)) {
+-			ATTR_PACK4((*abp), vap->va_iosize);
++			ATTR_PACK4((*abp), (vap->va_iosize >= 512 && vap->va_iosize <= (1u << 20)) ? vap->va_iosize : 4096u);
+ 			abp->actual.fileattr |= ATTR_FILE_IOBLOCKSIZE;
+ 		} else if (!return_valid || pack_invalid) {
+ 			ATTR_PACK4((*abp), 0);

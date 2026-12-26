@@ -179,6 +179,8 @@ parser.add_argument('--sheng-diag-export', type=int, default=65, metavar='SECOND
                     help='diagnostic export time in log seconds; 0 keeps rings/traces without export (default: 65)')
 parser.add_argument('--sheng-diag-full', action='store_true',
                     help='use the full VFS/cache/process diagnostic export instead of the default ring-only snapshot')
+parser.add_argument('--no-ui-focus2', action='store_true',
+                    help='omit the SpringBoard boot-ui-focus2 arg to save kernel boot-arg budget')
 parser.add_argument('--watchdog-idle', type=int, default=WATCHDOG_IDLE_SECONDS,
                     metavar='SECONDS',
                     help=f'CPU guard idle reset limit (default: {WATCHDOG_IDLE_SECONDS})')
@@ -483,7 +485,8 @@ if args.fileset:
             board['payload']['kernel_args'].append('sheng-pmgr=2')
             if args.sheng_log:
                 board['payload']['kernel_args'].append('sheng-log=1')
-                board['payload']['kernel_args'].append(f'sheng-log-sync={int(args.sheng_log_sync)}')
+                if args.sheng_log_sync:
+                    board['payload']['kernel_args'].append(f'sheng-log-sync={int(args.sheng_log_sync)}')
                 if args.sheng_autoreset:
                     board['payload']['kernel_args'].append(
                         f'sheng-autoreset={args.sheng_autoreset}'
@@ -501,10 +504,9 @@ if args.fileset:
                     diag_args.append('trace_sysctl=1')
                 if args.legacy_display_scale:
                     diag_args.append('log-display=1')
-                diag_args.extend([
-                    'boot-ui-focus=backboardd',
-                    'boot-ui-focus2=SpringBoard',
-                ])
+                diag_args.append('boot-ui-focus=backboardd')
+                if not args.no_ui_focus2:
+                    diag_args.append('boot-ui-focus2=SpringBoard')
                 if args.trace_role3:
                     diag_args.append(f'boot-ui-focus3={args.trace_role3}')
                 if args.trace_role4:

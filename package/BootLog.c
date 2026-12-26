@@ -120,6 +120,7 @@ extern char native_staged_apps_path[96] __attribute__((weak_import));
 extern const char *boot_progress_tag(void) __attribute__((weak_import));
 extern unsigned boot_ui_trace_role_rows(unsigned, char [][120], unsigned, unsigned) __attribute__((weak_import));
 extern unsigned boot_ui_trace_hot_rows(char [][120], unsigned) __attribute__((weak_import));
+extern unsigned boot_fs_probe_rows(char [][120], unsigned, unsigned) __attribute__((weak_import));
 extern unsigned long vm_kernel_slide;
 extern volatile uint64_t native_gop_wait_stats[7] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_fence_wait[8] __attribute__((weak_import));
@@ -238,6 +239,8 @@ extern volatile uint32_t native_adreno_client_stats[5][6] __attribute__((weak_im
 extern volatile uint32_t native_adreno_client_bytes[5][2] __attribute__((weak_import));
 struct native_adreno_asker_record {char name[20]; uint32_t reads;};
 extern struct native_adreno_asker_record native_adreno_metal_askers[12] __attribute__((weak_import));
+extern volatile uint32_t native_adreno_nm_probe_count __attribute__((weak_import));
+extern char native_adreno_nm_probe[16][160] __attribute__((weak_import));
 extern char native_gpu_coherence_row[120] __attribute__((weak_import));
 extern char native_gpu_walk_row[80] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_walk_coherent[3] __attribute__((weak_import));
@@ -817,6 +820,14 @@ static size_t compose_process_probe(char *out, size_t at, size_t cap) {
   return put(out, at, cap, row, sizeof row);
 }
 
+static size_t compose_fs_probe(char *out, size_t at, size_t cap, unsigned now) {
+  if (!&boot_fs_probe_rows) return at;
+  char rows[8][120];
+  unsigned n = boot_fs_probe_rows(rows, 8, now);
+  for (unsigned i = 0; i < n; ++i) at = put(out, at, cap, rows[i], 120);
+  return at;
+}
+
 static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
                       const struct peridot_watchdog_snapshot *watchdog) {
   size_t at = 0;
@@ -826,6 +837,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
   at = compose_watchdog(out, at, cap, watchdog);
   at = compose_ufs_runtime(out, at, cap);
   at = compose_process_probe(out, at, cap);
+  at = compose_fs_probe(out, at, cap, now);
   if (&boot_progress_page_text) {
     at = put(out, at, cap, "[page]", 8);
     for (unsigned i = 0; i < 48; ++i) if (boot_progress_page_text[i][0]) at = put(out, at, cap, boot_progress_page_text[i], 120);
@@ -1330,6 +1342,15 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
     for (unsigned i = 0; i < 12 && native_adreno_metal_askers[i].name[0] && used < sizeof row; ++i)
       used += (size_t)snprintf(row + used, sizeof row - used, " %.19s:%u", native_adreno_metal_askers[i].name, native_adreno_metal_askers[i].reads);
     at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_group_enabled(LogGpu) && &native_adreno_nm_probe_count && native_adreno_nm_probe_count) {
+    char row[220];
+    snprintf(row, sizeof row, "[nm probe] n=%u", native_adreno_nm_probe_count);
+    at = put(out, at, cap, row, sizeof row);
+    for (unsigned i = 0; i < 16; ++i) if (native_adreno_nm_probe[i][0]) {
+      snprintf(row, sizeof row, "[nm probe] %u %.150s", i, native_adreno_nm_probe[i]);
+      at = put(out, at, cap, row, sizeof row);
+    }
   }
   // The IO-coherence proof (GpuPowerProbe coherenceProbe) and the maintenance passes it saved: map, unmap, submission, completion.
   if (log_group_enabled(LogGpu) && &native_gpu_coherence_row && native_gpu_coherence_row[0]) {

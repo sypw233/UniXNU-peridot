@@ -224,7 +224,7 @@ expected_kernel_args += [
 ]
 if "boot-progress=2" in actual_kernel_args:
     expected_kernel_args.append("boot-progress=2")
-expected_kernel_args.append("sheng-diag-shots=0")
+expected_kernel_args.append("sheng-diag-full=1")
 if legacy_display_scale is None:
     expected_kernel_args.append("log-display=1")
 expected_kernel_args.append("log-gpu=1")
@@ -236,10 +236,10 @@ for opt in ("smp=1", "smp-skip-cpu=1", "smp-gic=1", "smp-mask=0x81", "smp-mask=0
 addon_arg = "gpu-addon=1" if "gpu-addon=1" in actual_kernel_args else "sheng-gpu-addon=1"
 expected_kernel_args += [
     "sheng-gpu-power=9", "sheng-gpu-owned-coherent=1", "sheng-gpu-metal=2",
-    addon_arg, "sheng-gpu-preempt=2", "sheng-gpu-dcvs=1",
+    addon_arg, "sheng-gpu-dcvs=1",
     "gpu-pool=1",
 ]
-for opt in ("fb-gpu=1", "sheng-fb-bgra=1", "sheng-backlight=1"):
+for opt in ("fb-gpu=1", "fb-bgra=1", "sheng-fb-bgra=1", "sheng-backlight=1", "sheng-dpu-scanout=2", "dpu-scanout=2"):
     if opt in actual_kernel_args:
         expected_kernel_args.append(opt)
 expected_kernel_args.append("-apfs_shared_datavolume")
@@ -251,8 +251,10 @@ for opt in ("staged-apps=1", "aks=1", "aks-sls=3", "sheng-disable-watchdogd=1", 
         expected_kernel_args.append(opt)
 expected_kernel_args += [
     "native-source-storage=1", "native-ufs-root=1", "sheng-pmgr=2",
-    "sheng-log=1", f"sheng-log-sync={int(log_sync)}",
+    "sheng-log=1",
 ]
+if f"sheng-log-sync={int(log_sync)}" in actual_kernel_args:
+    expected_kernel_args.append(f"sheng-log-sync={int(log_sync)}")
 autoreset_arg = f"sheng-autoreset={autoreset} " if autoreset else ""
 expected_kernel_args += autoreset_arg.split()
 diag_tail = f"log-sys=1 sheng-diag-export={diag_export}"
@@ -263,9 +265,9 @@ if trace_sysctl:
     expected_kernel_args.append("trace_sysctl=1")
 if legacy_display_scale is not None:
     expected_kernel_args.append("log-display=1")
-expected_kernel_args += [
-    "boot-ui-focus=backboardd", "boot-ui-focus2=SpringBoard",
-]
+for opt in ("boot-ui-focus=backboardd", "boot-ui-focus2=SpringBoard"):
+    if opt in actual_kernel_args:
+        expected_kernel_args.append(opt)
 if len(trace_roles) > 3 and trace_roles[3]:
     expected_kernel_args.append(f"boot-ui-focus3={trace_roles[3]}")
 if len(trace_roles) > 4 and trace_roles[4]:
@@ -297,8 +299,10 @@ def insert_optional_kernel_arg(name, pattern, anchor):
 
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
 insert_optional_kernel_arg("gpu-delay-ms", r"gpu-delay-ms=[0-9]{1,6}", "sheng-gpu-power=9")
+insert_optional_kernel_arg("sheng-gpu-preempt", r"sheng-gpu-preempt=[0-2]", "sheng-gpu-metal=2")
+insert_optional_kernel_arg("task_wakeups_monitor_rate", r"task_wakeups_monitor_rate=[0-9]{1,3}", "boot-ui-focus=backboardd")
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
-insert_optional_kernel_arg("launchd_unsecure_cache", r"launchd_unsecure_cache=1", "boot-ui-focus2=SpringBoard")
+insert_optional_kernel_arg("launchd_unsecure_cache", r"launchd_unsecure_cache=1", "boot-ui-focus=backboardd")
 if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):
     raise ValueError(
         f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"

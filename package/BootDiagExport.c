@@ -43,6 +43,10 @@ static const char *const diag_roots[] = {
   "/private/var/root/Library/Caches/com.apple.backboardd/m2v/frames.trace",
   "/private/var/mobile/Library/Caches/com.apple.backboardd/m2v/cpu.profile",
   "/private/var/root/Library/Caches/com.apple.backboardd/m2v/cpu.profile",
+  "/private/var/mobile/Library/Caches/org.unixnu.metal/pacing.log",
+  "/private/var/root/Library/Caches/org.unixnu.metal/pacing.log",
+  "/private/var/mobile/Library/Caches/com.apple.backboardd/m2v/pacing.log",
+  "/private/var/root/Library/Caches/com.apple.backboardd/m2v/pacing.log",
   // Safari's built-in data lists (int-269: a nil built-in list URL aborted MobileSafari): what a directory read of the framework
   // returns next to what a lookup of each file finds. Small, so they go before the log.
   "/System/Library/PrivateFrameworks/SafariShared.framework/UserAgentQuirks.plist",
@@ -361,7 +365,7 @@ static void ipc_trace_tick(void) {
 // Called once per log round with the seconds of log time: takes the next scene screenshot when it is due.
 void boot_diag_shot_tick(unsigned now) {
   ipc_trace_tick();
-  unsigned shots = 1;
+  unsigned shots = 0;
   PE_parse_boot_argn("sheng-diag-shots", &shots, sizeof shots);
   if (!shots) return;
   if (shot_taken >= DiagShots || now < shot_at[shot_taken]) return;
@@ -937,4 +941,128 @@ int boot_diag_stream(boot_diag_emit_t emit, void *arg) {
   if (!rc) {memset(diag_note + diag_note_used, 0, DiagNote - diag_note_used); rc = emit(diag_note, DiagNote, arg);}
   IOFreeAligned(chunk, DiagChunk);
   return rc;
+}
+
+// Filesystem read probe plus pid 1 open/read counters: reports the raw vnode
+// iosize, the st_blksize vn_stat_noauth hands to fstat, and how many opens and
+// reads launchd performs per second (open/read syscall duration in ticks too).
+static char boot_fs_probe_cache[4][120];
+static unsigned boot_fs_probe_cached;
+static int boot_fs_probe_computed;
+static uint64_t boot_io_prev[8];
+static uint64_t boot_io_prev_ns;
+static int boot_io_have_prev;
+extern volatile uint64_t peridot_p1_open_calls __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_group_opens __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_open_ticks __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_group_ticks __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_open_last_ret __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_read_calls __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_read_req __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_read_got __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_read_ticks __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_read_last_nbyte __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_read_last_got __attribute__((weak_import));
+
+static int boot_fs_probe_file(const char *path, char rows[][120], unsigned max, unsigned *count) {
+  vfs_context_t ctx = vfs_context_kernel();
+  vnode_t vp = NULLVP;
+  int error = vnode_open(path, FREAD, 0, 0, &vp, ctx);
+  if (error) {
+    if (*count < max) snprintf(rows[(*count)++], 120, "FS %s open err=%d", path, error);
+    return 0;
+  }
+  struct vnode_attr va;
+  VATTR_INIT(&va);
+  VATTR_WANTED(&va, va_data_size);
+  VATTR_WANTED(&va, va_iosize);
+  VATTR_WANTED(&va, va_flags);
+  VATTR_WANTED(&va, va_total_alloc);
+  error = vnode_getattr(vp, &va, ctx);
+  if (error) {
+    vnode_close(vp, FREAD, ctx);
+    if (*count < max) snprintf(rows[(*count)++], 120, "FS %s getattr err=%d", path, error);
+    return 0;
+  }
+  uint8_t stbuf[256] __attribute__((aligned(16)));
+  memset(stbuf, 0, sizeof stbuf);
+  int serr = vn_stat_noauth(vp, stbuf, NULL, 1, 0, ctx, vfs_context_ucred(ctx));
+  int blk = -1;
+  if (!serr) __builtin_memcpy(&blk, stbuf + 0x70, sizeof blk);
+  char *buf = IOMallocData(4096);
+  if (!buf) { vnode_close(vp, FREAD, ctx); return 0; }
+  memset(buf, 0, 4096);
+  int resid = 4096, first_resid = 4096, e1 = 0;
+  uint64_t t0 = mach_absolute_time(), t1 = 0, ns = 0;
+  e1 = vn_rdwr(UIO_READ, vp, buf, 4096, 0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+  first_resid = resid;
+  t1 = mach_absolute_time();
+  absolutetime_to_nanoseconds(t1 - t0, &ns);
+  const int first = e1 ? -1 : 4096 - first_resid;
+  char head[40];
+  unsigned h = 0;
+  for (int i = 0; i < 32 && buf[i] && h + 1 < sizeof head; ++i) head[h++] = (buf[i] >= 32 && buf[i] < 127) ? buf[i] : '.';
+  head[h] = 0;
+  off_t at = 0;
+  unsigned reads = 0;
+  uint64_t total = 0;
+  int eloop = 0;
+  for (; reads < 64 && at < (off_t)va.va_data_size; ++reads) {
+    resid = 4096;
+    memset(buf, 0, 4096);
+    eloop = vn_rdwr(UIO_READ, vp, buf, 4096, at, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+    if (eloop) break;
+    int got = 4096 - resid;
+    if (got <= 0) break;
+    total += (uint64_t)got;
+    at += got;
+  }
+  if (*count < max)
+    snprintf(rows[(*count)++], 120, "FS %s size=%llu io=%u blk=%d serr=%d r1=%d/%d e=%d loop=%u/%llub/%dus",
+             path, (unsigned long long)va.va_data_size, va.va_iosize, blk, serr, first, first_resid, e1,
+             reads, (unsigned long long)total, (unsigned)(ns / 1000));
+  if (*count < max) snprintf(rows[(*count)++], 120, "FS %s head=%.32s", path, head);
+  IOFreeData(buf, 4096);
+  vnode_close(vp, FREAD, ctx);
+  return 1;
+}
+
+unsigned boot_fs_probe_rows(char rows[][120], unsigned max, unsigned now) {
+  if (now < 100 || max < 4) return 0;
+  if (!boot_fs_probe_computed) {
+    unsigned count = 0;
+    int ok1 = boot_fs_probe_file("/etc/group", boot_fs_probe_cache, 4, &count);
+    int ok2 = boot_fs_probe_file("/etc/passwd", boot_fs_probe_cache, 4, &count);
+    boot_fs_probe_cached = count;
+    if (ok1 && ok2) boot_fs_probe_computed = 1;
+  }
+  unsigned n = 0;
+  for (unsigned i = 0; i < boot_fs_probe_cached && n < max; ++i) memcpy(rows[n++], boot_fs_probe_cache[i], 120);
+  if (!boot_fs_probe_computed || !&peridot_p1_open_calls || !&peridot_p1_read_calls) return n;
+  uint64_t cur[8] = {
+    peridot_p1_open_calls, peridot_p1_group_opens, peridot_p1_open_ticks, peridot_p1_group_ticks,
+    peridot_p1_read_calls, peridot_p1_read_req, peridot_p1_read_got, peridot_p1_read_ticks
+  };
+  uint64_t t = mach_absolute_time(), ns = 0;
+  absolutetime_to_nanoseconds(t, &ns);
+  uint64_t dt = boot_io_have_prev && ns > boot_io_prev_ns ? ns - boot_io_prev_ns : 0;
+  uint64_t ot = 0, rt = 0, gt = 0;
+  absolutetime_to_nanoseconds(cur[2], &ot);
+  absolutetime_to_nanoseconds(cur[7], &rt);
+  absolutetime_to_nanoseconds(cur[3], &gt);
+  if (dt > 100000000ull && boot_io_have_prev && n < max) {
+    snprintf(rows[n++], 120, "IO/s open=%llu grp=%llu rd=%llu reqB=%llu gotB=%llu dtms=%llu",
+             (cur[0]-boot_io_prev[0])*1000000000ull/dt, (cur[1]-boot_io_prev[1])*1000000000ull/dt,
+             (cur[4]-boot_io_prev[4])*1000000000ull/dt, (cur[5]-boot_io_prev[5])*1000000000ull/dt,
+             (cur[6]-boot_io_prev[6])*1000000000ull/dt, dt/1000000ull);
+  }
+  if (n < max)
+    snprintf(rows[n++], 120, "IO tot open=%llu grp=%llu openus=%llu/%llu rd=%llu req=%llu got=%llu rdus=%llu last=%u/%u r=%u",
+             (unsigned long long)cur[0], (unsigned long long)cur[1], (unsigned long long)(ot / 1000), (unsigned long long)(gt / 1000),
+             (unsigned long long)cur[4], (unsigned long long)cur[5], (unsigned long long)cur[6], (unsigned long long)(rt / 1000),
+             peridot_p1_read_last_nbyte, peridot_p1_read_last_got, peridot_p1_open_last_ret);
+  for (unsigned i = 0; i < 8; ++i) boot_io_prev[i] = cur[i];
+  boot_io_prev_ns = ns;
+  boot_io_have_prev = 1;
+  return n;
 }

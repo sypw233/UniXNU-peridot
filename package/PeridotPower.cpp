@@ -61,6 +61,7 @@ static const OSMetaClass *lookup(const char *name) {
 static bool describeDomains(IORegistryEntry *description) {
     constexpr uint64_t base[] = {0x17d91000, 0x17d92000, 0x17d93000};
     constexpr unsigned mask[] = {0x07, 0x78, 0x80};
+    constexpr unsigned domainCpus[] = {3, 4, 1};
     unsigned cpufreqMode = 0;
     PE_parse_boot_argn("peridot-cpufreq", &cpufreqMode, sizeof(cpufreqMode));
     const bool allowWrite = cpufreqMode != 0;
@@ -68,6 +69,9 @@ static bool describeDomains(IORegistryEntry *description) {
     // thermal policy. At the firmware handoff publish raw LUT rows separately
     // from the decoded XO frequencies. Only write REG_PERF_STATE (0x320) when
     // explicitly requested via peridot-cpufreq=<1=d0 max, 2=all max, MHz=d0>.
+    // Like Uke CpuFreqProbe.cpp, when REG_DCVS_CTRL (0xb0) bit 0 is set each
+    // CPU in the domain has its own perf_state row at 0x320 + 4*i; writing
+    // only row 0 leaves the secondary cores at the firmware default.
     for (unsigned d = 0; d < 3; ++d) {
         OSSharedPtr<IOMemoryDescriptor> mem(IOMemoryDescriptor::withPhysicalAddress(
             base[d], 4096, allowWrite ? kIODirectionInOut : kIODirectionIn), OSNoRetain);
@@ -85,8 +89,8 @@ static bool describeDomains(IORegistryEntry *description) {
         uint32_t rows[40] = {};
         uint32_t frequencies[40] = {};
         unsigned n = 0;
-        unsigned bestIdx = 0, targetIdx = 0;
-        uint32_t bestKhz = 0, targetKhz = 0, prevKhz = 0;
+        unsigned bestIdx = 0, normalIdx = 0, targetIdx = 0;
+        uint32_t bestKhz = 0, normalKhz = 0, targetKhz = 0, prevKhz = 0;
         const uint32_t capKhz = (cpufreqMode >= 100 && cpufreqMode <= 4000) ? cpufreqMode * 1000u : 0u;
         for (unsigned i = 0; i < 40; ++i) {
             const uint32_t row = rows[i] = regs[0x100/4 + i];
@@ -96,30 +100,64 @@ static bool describeDomains(IORegistryEntry *description) {
             prevKhz = khz;
             frequencies[n++] = khz;
             if (khz > bestKhz) { bestKhz = khz; bestIdx = i; }
-            if (capKhz && khz <= capKhz && khz >= targetKhz) { targetKhz = khz; targetIdx = i; }
+            // Uke skips turbo rows ((row >> 16) & 7 == 1) for the normal
+            // domain vote; thermal-gated boost is not implemented here yet.
+            if (((row >> 16) & 7) != 1) {
+                if (khz > normalKhz) { normalKhz = khz; normalIdx = i; }
+                if (capKhz && khz <= capKhz && khz >= targetKhz) { targetKhz = khz; targetIdx = i; }
+            }
         }
         if (!n) panic("PERIDOT_EPSS_EMPTY");
+        if (!normalKhz) { normalKhz = bestKhz; normalIdx = bestIdx; }
+        if (capKhz && !targetKhz) { targetKhz = frequencies[0]; targetIdx = 0; }
         const uint32_t stBefore = regs[0x20/4];
         const uint32_t psBefore = regs[0x320/4];
+        const uint32_t dcvsCtrl = regs[0xb0/4];
         const bool voteThis = (cpufreqMode == 2) || (cpufreqMode == 1 && d == 0) || (capKhz && d == 0);
         if (voteThis) {
-            const unsigned idx = capKhz ? (targetKhz ? targetIdx : 0u) : bestIdx;
-            const uint32_t khz = capKhz ? (targetKhz ? targetKhz : frequencies[0]) : bestKhz;
+            const unsigned idx = capKhz ? targetIdx : normalIdx;
+            const uint32_t khz = capKhz ? targetKhz : normalKhz;
             regs[0x320/4] = idx;
+            if (dcvsCtrl & 1) {
+                for (unsigned c = 1; c < domainCpus[d]; ++c) regs[0x320/4 + c] = idx;
+            }
             __asm__ volatile("dsb sy" ::: "memory");
             IODelay(200);
             const uint32_t stAfter = regs[0x20/4];
             const uint32_t psAfter = regs[0x320/4];
-            printf("peridot-epss: d%u voted idx=%u (%u kHz) st=0x%x->0x%x ps=0x%x->0x%x n=%u max=%u\n",
-                   d, idx, khz, stBefore, stAfter, psBefore, psAfter, n, bestKhz);
+            printf("peridot-epss: d%u voted idx=%u (%u kHz) st=0x%x->0x%x ps=0x%x->0x%x dcvs=0x%x n=%u max=%u\n",
+                   d, idx, khz, stBefore, stAfter, psBefore, psAfter, dcvsCtrl, n, bestKhz);
         } else {
-            printf("peridot-epss: d%u ro st=0x%x ps=0x%x n=%u min=%u max=%u\n",
-                   d, stBefore, psBefore, n, frequencies[0], bestKhz);
+            printf("peridot-epss: d%u ro st=0x%x ps=0x%x dcvs=0x%x n=%u min=%u max=%u\n",
+                   d, stBefore, psBefore, dcvsCtrl, n, frequencies[0], bestKhz);
         }
         snprintf(key, sizeof(key), "qcom,epss-domain%u-lut", d);
         if (!description->setProperty(key, rows, sizeof(rows))) return false;
         snprintf(key, sizeof(key), "qcom,epss-domain%u-xo-khz", d);
         if (!description->setProperty(key, frequencies, n * sizeof(uint32_t))) return false;
+    }
+    if (cpufreqMode == 2) {
+        // SM8635 DT qcom,dcvs/l3: l3-base=0x17d90000, LUT+0x100, shared vote+0x90.
+        OSSharedPtr<IOMemoryDescriptor> mem(IOMemoryDescriptor::withPhysicalAddress(
+            0x17d90000, 4096, kIODirectionInOut), OSNoRetain);
+        OSSharedPtr<IOMemoryMap> map(mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr, OSNoRetain);
+        if (map && map->getVirtualAddress()) {
+            auto regs = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
+            unsigned idx = 0, found = 0;
+            uint32_t khzOut = 0;
+            for (unsigned i = 0; i < 40; ++i) {
+                const uint32_t row = regs[0x100/4 + i];
+                if (!(row >> 30) || !(row & 255) || row == UINT32_MAX) continue;
+                const uint32_t khz = (row & 255) * 19200u;
+                if (khz >= khzOut) { khzOut = khz; idx = i; found = 1; }
+            }
+            if (found) {
+                regs[0x90/4] = idx;
+                __asm__ volatile("dsb sy" ::: "memory");
+                IODelay(200);
+                printf("peridot-l3: voted idx=%u (%u kHz) readback=%u\n", idx, khzOut, regs[0x90/4]);
+            }
+        }
     }
     return true;
 }

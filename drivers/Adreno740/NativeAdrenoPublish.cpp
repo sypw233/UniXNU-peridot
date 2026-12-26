@@ -263,6 +263,8 @@ volatile uint32_t native_adreno_mount_fail[4];
 /* Processes that read MetalPluginName (the Metal discovery), first twelve names, with counts. */
 struct NativeAdrenoAskerRecord {char name[20]; uint32_t reads;};
 struct NativeAdrenoAskerRecord native_adreno_metal_askers[12];
+volatile uint32_t native_adreno_nm_probe_count;
+char native_adreno_nm_probe[16][160];
 }
 /* Every user connection's GPU addresses: its own address space from GpuClientVaStart (msm ADRENO_VM_START) to the aperture's end, above
  * the kernel buffers' fixed addresses and the GMEM window that each address space also maps, as msm's per-process VM
@@ -1955,6 +1957,11 @@ extern "C" IOReturn native_adreno_new_user_client(IOService *provider,task_t own
 }
 extern "C" void native_adreno_note_property_read(const char *key)
 {
+    if(key && !strncmp(key,"NMPrb.",6)) {
+        const uint32_t seq=native_adreno_nm_probe_count;
+        native_adreno_nm_probe_count=seq+1;
+        strlcpy(native_adreno_nm_probe[seq&15u],key+6,sizeof native_adreno_nm_probe[0]);
+    }
     if(key && !strcmp(key,"MetalPluginName")) {
         proc_selfname(native_adreno_metal_diag.name_reader,17);
         native_adreno_metal_diag.name_reads=native_adreno_metal_diag.name_reads+1;
