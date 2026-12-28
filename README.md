@@ -4,7 +4,7 @@
 
 `peridot` 的独立 UniXNU 设备仓库，目标设备为小米 POCO F6 / Redmi Turbo 3（高通 SM8635，代号 `peridot`）。仓库包含板级配置、SM8635/Cliffs 板级代码、设备补丁、修改后的组件快照、诊断工具和适配记录。
 
-当前配置使用 [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) 提供的共享 `sm8550` 支持，版本固定在 [feeds.toml](feeds.toml)。设备树和板级代码按 SM8635 描述。
+SM8635 芯片级支持已拆分到独立仓库 `UniXNU-sm8635-common`，通过 [feeds.toml](feeds.toml) 的本地源引用同级的 `../UniXNU-sm8635-common`。该仓库负责 `configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁和 `kits/Sm8635Platform/`；本设备仓库只保留 peridot 板级配置、设备补丁、组件快照和板级代码。
 
 目标系统为 **iOS 27.0.1（`24A446`）**，使用 D17AP arm64e 内核和 ADT ABI，硬件设备树保持 peridot。
 
@@ -43,8 +43,9 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `board.toml`、`configs/`、`dts/` | 设备身份、组件选择、内核选项和设备树 |
-| `package/` | SM8635 板级代码，在构建树中链接为 `kits/peridot/` |
+| `board.toml`、`configs/` | 设备身份、组件选择、内核选项 |
+| `dts/peridot.dts` | peridot 板级设备树（引用芯片仓库的 `soc:dts/sm8635.dtsi`） |
+| `package/` | peridot 板级代码，在构建树中链接为 `kits/peridot/` |
 | `drivers/`、`kits/XnuPrelink/` | 修改后的设备组件快照 |
 | `patches/xnu/` | 设备 XNU 补丁和诊断补丁 |
 | `scripts/`、`tests/peridot/` | 构建、诊断、证据工具和主机测试 |
@@ -64,6 +65,7 @@
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | 官方核心上游，提供构建工具、组件目录、OS profile 和移植规范。 |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | 个人核心 fork 的上游同步分支，不承载 peridot 设备定制。 |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | 承载 peridot 所需的 OS profile、共享补丁、工具链调整和构建钩子。 |
+| `UniXNU-sm8635-common`（本地独立仓库） | SM8635 芯片级支持：`configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁与 `kits/Sm8635Platform/`。 |
 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI 固件上游，提供 peridotPkg 和 DarwinBoot 固件环境。 |
 
 ## 致谢
@@ -72,7 +74,7 @@
 
 | 类别 | 项目 |
 | --- | --- |
-| UniXNU 构建组件 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common)、[ShengUfs](https://github.com/UniXNU/ShengUfs)、[ShengHidInput](https://github.com/UniXNU/ShengHidInput)、[DarwinBoot](https://github.com/UniXNU/DarwinBoot)、[XnuPrelink](https://github.com/UniXNU/XnuPrelink)、[GopFramebuffer](https://github.com/UniXNU/GopFramebuffer)、[ArmCpu](https://github.com/UniXNU/ArmCpu)、[ArmDTPlatform](https://github.com/UniXNU/ArmDTPlatform)、[SoftwareAES](https://github.com/UniXNU/SoftwareAES)、[QcomGeniSpi](https://github.com/UniXNU/QcomGeniSpi)、[AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState)、[VerifiedRoot](https://github.com/UniXNU/VerifiedRoot)、[RamBlock](https://github.com/UniXNU/RamBlock) |
+| UniXNU 构建组件 | [ShengUfs](https://github.com/UniXNU/ShengUfs)、[ShengHidInput](https://github.com/UniXNU/ShengHidInput)、[DarwinBoot](https://github.com/UniXNU/DarwinBoot)、[XnuPrelink](https://github.com/UniXNU/XnuPrelink)、[GopFramebuffer](https://github.com/UniXNU/GopFramebuffer)、[ArmCpu](https://github.com/UniXNU/ArmCpu)、[ArmDTPlatform](https://github.com/UniXNU/ArmDTPlatform)、[SoftwareAES](https://github.com/UniXNU/SoftwareAES)、[QcomGeniSpi](https://github.com/UniXNU/QcomGeniSpi)、[AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState)、[VerifiedRoot](https://github.com/UniXNU/VerifiedRoot)、[RamBlock](https://github.com/UniXNU/RamBlock) |
 | GPU 与图形栈 | [Adreno740](https://github.com/UniXNU/Adreno740)、[NativeMetal](https://github.com/UniXNU/NativeMetal)、[Allenwdk/NativeMetal](https://github.com/Allenwdk/NativeMetal)（`feat/a735-bringup`）、[Mesa](https://gitlab.freedesktop.org/mesa/mesa)（由 NativeMetal 构建固定）、[Allenwdk/Adreno735](https://github.com/Allenwdk/Adreno735)、[AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)、[AdrenoFirmware](https://github.com/UniXNU/AdrenoFirmware)、[AdrenoPM4](https://github.com/UniXNU/AdrenoPM4)、[AirNir](https://github.com/UniXNU/AirNir)、[ArmSmmu4K](https://github.com/UniXNU/ArmSmmu4K) |
 | 修改组件快照的来源 | [Allenwdk/NativeAdreno](https://github.com/Allenwdk/NativeAdreno)、[Allenwdk/GopFramebuffer](https://github.com/Allenwdk/GopFramebuffer)、[UniXNU/ShengHidInput](https://github.com/UniXNU/ShengHidInput)、[UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)、[UniXNU/XnuPrelink](https://github.com/UniXNU/XnuPrelink)、[UniXNU/DarwinBoot](https://github.com/UniXNU/DarwinBoot) |
 | 固件与分析工具 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium)、[blacktop/ipsw](https://github.com/blacktop/ipsw)、[Droid-VM/macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) |

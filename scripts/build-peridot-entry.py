@@ -220,8 +220,14 @@ board = status['board']
 device_config = tomllib.loads((repo / 'board.toml').read_text())
 if device_config.get('payload', {}).get('pmgr_arg'):
     board.setdefault('payload', {})['pmgr_arg'] = device_config['payload']['pmgr_arg']
+merge_dict(board.setdefault('payload', {}).setdefault('adt', {}),
+           device_config.get('payload', {}).get('adt', {}))
 merge_dict(board.setdefault('adt', {}),
            device_config.get('adt', {}))
+if device_config.get('device_tree'):
+    board['device_tree'] = dict(device_config['device_tree'])
+if device_config.get('board', {}).get('soc_source'):
+    board['soc_source'] = device_config['board']['soc_source']
 if status['name'] != 'peridot' or board['board']['os_profile'] != 'ios-27.0.1-24A446':
     raise SystemExit('Rebuild peridot 24A446 first')
 uefi = cache / 'fw/Mu-Silicium'
@@ -461,7 +467,7 @@ if args.fileset:
             board['payload']['kernel_args'],
             device_config['payload'].get('kernel_args', []),
         )
-    board['payload'].update(size_mib=88, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
+    board['payload'].update(size_mib=112, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
     if ufs_probe is not None:
         policies = tree / 'build/sheng-source-storage/root-policies.bin'
         headers = [(repo / 'scripts/policies/ios-27.0.1-24A446' / name / 'manifest.header.bin').read_bytes()
@@ -478,7 +484,7 @@ if args.fileset:
         if args.data_ramdisk:
             if args.pmgr_check:
                 board['payload']['kernel_args'].append('peridot-data-check=1')
-            board['payload'].update(size_mib=88 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000))
+            board['payload'].update(size_mib=112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000))
         if args.gpu_addon:
             board['payload']['size_mib'] += 4
         if args.ufs_root:
@@ -494,7 +500,6 @@ if args.fileset:
             if args.sheng_diag:
                 diag_args = [
                     'sheng-diag=1',
-                    'boot-ui-trace=1',
                     'log-sys=1',
                     f'sheng-diag-export={args.sheng_diag_export}',
                 ]
@@ -576,9 +581,8 @@ if args.timer:
     if 'smp=1' not in board['payload']['kernel_args'] and not any(a.startswith('cpus=') for a in args.kernel_arg):
         board['payload']['kernel_args'].append('cpus=1')
     elif ('smp=1' in board['payload']['kernel_args']
-          and 'smp-skip-cpu=1' not in board['payload']['kernel_args']
-          and not any(a.startswith('cpumask=') for a in board['payload']['kernel_args'])):
-        board['payload']['kernel_args'].append('smp-skip-cpu=1')
+          and not any(a.startswith(('cpumask=', 'cpus=')) for a in board['payload']['kernel_args'])):
+        parser.error('timer SMP builds require an explicit cpumask= or cpus= kernel argument')
     if not delay:
         board['payload'].update(title='peridot CPU1 timer test 60s', entry_probe_reset_delay=35)
 board['payload']['kernel_args'] = normalize_kernel_args(board['payload']['kernel_args'])
@@ -589,6 +593,20 @@ os.environ['SOURCE_DATE_EPOCH'] = str(payload.EPOCH)
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     config_path = tree / '.config'
+    feed_path = (repo / 'feeds.toml').resolve()
+    feed_sources = tomllib.loads(feed_path.read_text()).get('source', [])
+    feed_root = feed_path.parent
+    soc_roots = {
+        source['name']: (feed_root / source['local']).resolve()
+        for source in feed_sources
+        if source.get('kind') == 'soc' and source.get('local')
+    }
+    profile_roots = {'device': repo, 'arch': repo / 'profiles/arch/arm64e',
+                     'os': repo / 'profiles/os/ios-27.0.1-24A446'}
+    soc_root = soc_roots.get(device_config.get('board', {}).get('soc_source'))
+    if soc_root is None or not (soc_root / 'dts').is_dir():
+        raise SystemExit(f'SoC source missing for {device_config.get("board", {}).get("soc_source")!r}: {soc_root}')
+    profile_roots['soc'] = soc_root
     ctx = SimpleNamespace(schema_version=2, device=repo, board=board, tree=tree, work=work,
                           config=parse_config(config_path.read_text()) if config_path.is_file() else {},
                           config_path=config_path, config_name='peridot_defconfig',
@@ -596,8 +614,7 @@ with tempfile.TemporaryDirectory() as tmp:
                               data_ramdisk=str(args.data_ramdisk.resolve()) if args.data_ramdisk else None,
                               gpu_addon=str(args.gpu_addon.resolve()) if args.gpu_addon else None,
                               owner_trust_cache=str(args.owner_trust_cache.resolve()) if args.owner_trust_cache else None),
-                          profile_roots={'device': repo, 'arch': repo / 'profiles/arch/arm64e',
-                                         'os': repo / 'profiles/os/ios-27.0.1-24A446'})
+                          profile_roots=profile_roots)
     original_caches = []
     if args.ipsw_trust:
         for member in ('043-69323-664.dmg.aea.trustcache', '043-70208-711.dmg.aea.trustcache'):

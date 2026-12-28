@@ -5,8 +5,8 @@
 
 [[source]]
 kind = "soc"
-name = "sm8550"
-local = "../UniXNU-sm8550-common"
+name = "sm8635"
+local = "../UniXNU-sm8635-common"
 
 # A local component override has the same shape:
 # [[source]]

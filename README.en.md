@@ -4,7 +4,7 @@
 
 Independent UniXNU device repository for the Xiaomi POCO F6 / Redmi Turbo 3 (`peridot`, Qualcomm SM8635). It contains the board configuration, SM8635/Cliffs board code, device patches, modified component snapshots, diagnostic tools and porting records.
 
-The current configuration uses the shared `sm8550` support from [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common), pinned in [feeds.toml](feeds.toml). The device tree and board code describe SM8635.
+SM8635 chip-level support has moved to the standalone `UniXNU-sm8635-common` repository, referenced from [feeds.toml](feeds.toml) as the sibling local source `../UniXNU-sm8635-common`. That repository owns `configs/sm8635.config`, `dts/sm8635.dtsi`, the SoC XNU patches and `kits/Sm8635Platform/`; this device repository keeps peridot board configuration, device patches, component snapshots and board code.
 
 Target system: **iOS 27.0.1 (`24A446`)** with the D17AP arm64e kernel and ADT ABI. The hardware device tree remains peridot.
 
@@ -43,8 +43,9 @@ The authoritative subsystem records, evidence and limits are in [porting.toml](p
 
 | Path | Contents |
 | --- | --- |
-| `board.toml`, `configs/`, `dts/` | Device identity, component selection, kernel options and device tree |
-| `package/` | SM8635 board code, linked as `kits/peridot/` in the build tree |
+| `board.toml`, `configs/` | Device identity, component selection and kernel options |
+| `dts/peridot.dts` | peridot board device tree (includes `soc:dts/sm8635.dtsi`) |
+| `package/` | peridot board code, linked as `kits/peridot/` in the build tree |
 | `drivers/`, `kits/XnuPrelink/` | Modified device component snapshots |
 | `patches/xnu/` | Device XNU patches and diagnostic patches |
 | `scripts/`, `tests/peridot/` | Build, diagnostic and evidence tools, plus host tests |
@@ -64,6 +65,7 @@ A complete build requires this repository together with the `peridot/ios27` bran
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | Official core upstream for build tools, the component catalog, OS profiles and porting conventions. |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | Upstream-sync branch of the personal core fork. It carries no peridot device customization. |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | Carries the OS profile, shared patches, toolchain adjustments and build hooks required by peridot. |
+| `UniXNU-sm8635-common` (local standalone repository) | SM8635 chip support: `configs/sm8635.config`, `dts/sm8635.dtsi`, SoC XNU patches and `kits/Sm8635Platform/`. |
 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI firmware upstream providing the peridotPkg and DarwinBoot environment. |
 
 ## Acknowledgements
@@ -72,7 +74,7 @@ Thanks to the following projects and contributors for build components, hardware
 
 | Category | Projects |
 | --- | --- |
-| UniXNU build components | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common), [ShengUfs](https://github.com/UniXNU/ShengUfs), [ShengHidInput](https://github.com/UniXNU/ShengHidInput), [DarwinBoot](https://github.com/UniXNU/DarwinBoot), [XnuPrelink](https://github.com/UniXNU/XnuPrelink), [GopFramebuffer](https://github.com/UniXNU/GopFramebuffer), [ArmCpu](https://github.com/UniXNU/ArmCpu), [ArmDTPlatform](https://github.com/UniXNU/ArmDTPlatform), [SoftwareAES](https://github.com/UniXNU/SoftwareAES), [QcomGeniSpi](https://github.com/UniXNU/QcomGeniSpi), [AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState), [VerifiedRoot](https://github.com/UniXNU/VerifiedRoot), [RamBlock](https://github.com/UniXNU/RamBlock) |
+| UniXNU build components | [ShengUfs](https://github.com/UniXNU/ShengUfs), [ShengHidInput](https://github.com/UniXNU/ShengHidInput), [DarwinBoot](https://github.com/UniXNU/DarwinBoot), [XnuPrelink](https://github.com/UniXNU/XnuPrelink), [GopFramebuffer](https://github.com/UniXNU/GopFramebuffer), [ArmCpu](https://github.com/UniXNU/ArmCpu), [ArmDTPlatform](https://github.com/UniXNU/ArmDTPlatform), [SoftwareAES](https://github.com/UniXNU/SoftwareAES), [QcomGeniSpi](https://github.com/UniXNU/QcomGeniSpi), [AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState), [VerifiedRoot](https://github.com/UniXNU/VerifiedRoot), [RamBlock](https://github.com/UniXNU/RamBlock) |
 | GPU and graphics stack | [Adreno740](https://github.com/UniXNU/Adreno740), [NativeMetal](https://github.com/UniXNU/NativeMetal), [Allenwdk/NativeMetal](https://github.com/Allenwdk/NativeMetal) (`feat/a735-bringup`), [Mesa](https://gitlab.freedesktop.org/mesa/mesa) (pinned by the NativeMetal build), [Allenwdk/Adreno735](https://github.com/Allenwdk/Adreno735), [AdrenoMetal](https://github.com/UniXNU/AdrenoMetal), [AdrenoFirmware](https://github.com/UniXNU/AdrenoFirmware), [AdrenoPM4](https://github.com/UniXNU/AdrenoPM4), [AirNir](https://github.com/UniXNU/AirNir), [ArmSmmu4K](https://github.com/UniXNU/ArmSmmu4K) |
 | Origins of modified snapshots | [Allenwdk/NativeAdreno](https://github.com/Allenwdk/NativeAdreno), [Allenwdk/GopFramebuffer](https://github.com/Allenwdk/GopFramebuffer), [UniXNU/ShengHidInput](https://github.com/UniXNU/ShengHidInput), [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal), [UniXNU/XnuPrelink](https://github.com/UniXNU/XnuPrelink), [UniXNU/DarwinBoot](https://github.com/UniXNU/DarwinBoot) |
 | Firmware and analysis tools | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium), [blacktop/ipsw](https://github.com/blacktop/ipsw), [Droid-VM/macOS-DroidVM](https://github.com/Droid-VM/macOS-DroidVM) |

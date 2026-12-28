@@ -9,9 +9,10 @@ name = "peridot"
 soc = "SM8635"
 description = "Xiaomi Poco F6 / Redmi Turbo 3"
 kit = "peridot"
-# Shared kernel configuration and patch source. The hardware-facing platform
-# operations are provided by the board kit in package/.
-soc_source = "sm8550"
+# SM8635 chip-level configuration, DTS and XNU patches come from the standalone
+# sibling repository UniXNU-sm8635-common. Board peripherals and diagnostics
+# stay in the peridot package/.
+soc_source = "sm8635"
 os_profile = "ios-27.0.1-24A446"
 
 [arch]
@@ -90,7 +91,7 @@ archives = [
   "build-peridot-kernel-stubs.py",
   "build-fileset-release-reference.py --tree .",
 ]
-config_fragments = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ipados.config"]
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8635.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/series"]
 
 [components]
@@ -98,12 +99,12 @@ include = [
   "ArmDTPlatform", "ArmCpu", "SoftwareAES", "GopFramebuffer", "QcomGeniSpi",
   "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "AirNir",
   "ShengUfs", "RamBlock", "Adreno740", "AdrenoMetal", "AdrenoFirmware",
-  "AdrenoPM4", "ArmSmmu4K",
+  "AdrenoPM4", "ArmSmmu4K", "Sm8635Platform",
 ]
 
 [device_tree]
 source = "device:dts/peridot.dts"
-include_dirs = ["device:dts"]
+include_dirs = ["soc:dts"]
 
 [adt.chosen.u32]
 # SM8635 has no Apple CTRR. XNU requires the explicit hardware status.
@@ -174,7 +175,7 @@ native_cpu_owner = true
 # kits/peridot/PeridotPower.cpp (the board kit in package/) reads sheng-pmgr=2.
 pmgr_arg = "sheng-pmgr"
 volume = "PERIDOTES"
-size_mib = 88
+size_mib = 112
 # Signed OS and SystemOS root-policy bundle built by build-sheng-source-storage.py;
 # DarwinBoot hands it to XNU as the kernel.macho.vroot sidecar.
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
@@ -196,7 +197,7 @@ kernel_args = [
   "kt_fixed_zones=120",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
-  "offline-legacy-unit-scale=2",
+  "offline-legacy-unit-scale=3",
   "offline-legacy-pm=1",
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",
@@ -208,13 +209,11 @@ kernel_args = [
   "offline-mobile-graphics-client=1",
   "offline-mobile-graphics-load=1",
   "offline-apfs-load=1",
-  "boot-ui-trace=1",
   "sheng-log=1",
   "sheng-diag=1",
   "sheng-diag-full=1",
   "log-display=1",
   "log-gpu=1",
-  "task_wakeups_monitor_rate=0",
   # peridot-cpufreq=2 replaces log-input=1 to stay within the 1000-byte kernel
   # argument budget: vote all EPSS domains (incl. per-core DCVS rows) and L3 max.
   # SMP: all arm64 topology nodes (make-peridot-adt.py: 8 cpu nodes, E cluster
@@ -247,8 +246,6 @@ kernel_args = [
   "sheng-gpu-dcvs=1",
   "fb-bgra=1",
   "sheng-dpu-scanout=2",
-  "dpu-scanout=2",
-  "gpu-pool=1",
   "-apfs_shared_datavolume",
   "offline-key-events=1",
   "aks=1",
@@ -260,7 +257,8 @@ kernel_args = [
 [payload.adt]
 chip_id = "0x8110"
 unique_chip_id = "required"
-owned_memory_size = "0x80000000"
+owned_memory_size = "0x180000000"
+owned_memory_excluded_ranges = 64
 root_match_volume_uuid = "B08D232D-F181-419C-A87D-CE38D6352193"
 packed_data_ramdisk = true
 persistent_data = false

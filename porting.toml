@@ -13,13 +13,13 @@ components = ["SoftwareAES", "AppleKeyStoreState"]
 paths = ["board.toml", "feeds.toml", "unixnu.lock", "configs/**", "local.toml.example", ".github/**", ".gitignore", ".gitattributes", "AGENTS.md", "LICENSE", "README.md", "docs/**"]
 inputs = [
   "Xiaomi Poco F6 / Redmi Turbo 3 (peridot) with Qualcomm SM8635 and the D17AP iOS 27.0.1 24A446 arm64e kernel ABI.",
-  "Official iOS 27.0.1 24A446 IPSW inputs, the SM8550 shared support currently selected by board.soc_source, and the component names present in the official UniXNU catalog.",
+  "Official iOS 27.0.1 24A446 IPSW inputs, the standalone SM8635 chip support repository referenced by feeds.toml and board.soc_source, and the component names present in the official UniXNU catalog.",
 ]
 configuration = [
-  "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8550 and board.os_profile = ios-27.0.1-24A446.",
+  "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8635 and board.os_profile = ios-27.0.1-24A446.",
   "configs/peridot_defconfig selects source CoreCrypto 14, source libpthread, ArmDTPlatform, ArmCpu, source UFS storage diagnostics, volatile RAM Data, Peridot touch, Native Legacy Display and Native Adreno paths.",
   "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4 and ArmSmmu4K.",
-  "SM8635 board operations are board-kit code under package/, linked as kits/peridot in the assembled tree. They are compiled through [kernel].archives rather than registered as a new shared catalog component.",
+  "peridot board operations are board-kit code under package/, linked as kits/peridot in the assembled tree. SM8635 chip-level GMU, SMMU, LLCC, DTS, config and SoC XNU patches live in the standalone sibling repository UniXNU-sm8635-common; its kits/Sm8635Platform is selected by the Sm8635Platform catalog component.",
 ]
 procedure = [
   "Read https://unixnu.com/porting/device-repository and https://unixnu.com/porting/records before changing the board record.",
@@ -29,7 +29,7 @@ procedure = [
 findings = [
   "Tables merge in ARM64, SoC, OS and device order. Arrays replace inherited values, so board.toml lists the complete component, fragment, archive and patch-series selections it needs.",
   "The board keeps the iOS 27.0.1 24A446 profile explicit because it targets the D17AP arm64e ABI while the hardware device tree remains peridot SM8635.",
-  "feeds.toml pins UniXNU-sm8550-common at a9f45dc60c035084b95463781538380f4c3606c9 and ShengUfs at 99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0. unixnu.lock matches both source pins and records the resolved XNU snapshot.",
+  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at 99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
   "[adt.chosen.bytes] system-volume-auth-blob is the 208-byte payload of the official 24A446 SystemVolume root-hash input and is pinned by SHA-256 aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148.",
   "BNCH is present only as an AppleImage4 structural property. The board does not invent root-snapshot-name, boot-nonce, apfs-preboot-uuid or a static boot-manifest-hash.",
   "GitHub Actions calls the reusable official Porting record workflow. The repository carries the unixnu topic so the catalog can discover the published commit.",
@@ -127,17 +127,17 @@ result = "Peridot DarwinBoot snapshot containing the arm64e v0 MH_FILESET member
 id = "cpu"
 status = "implemented"
 components = ["ArmDTPlatform", "ArmCpu"]
-paths = ["dts/sm8635.dtsi", "scripts/peridot_cpu.py"]
+paths = ["dts/peridot.dts", "dts/sm8635.dtsi", "scripts/peridot_cpu.py"]
 inputs = [
   "SM8635 CPU topology, GIC and timer resources, PSCI method and the peridot device tree.",
   "ArmDTPlatform and ArmCpu from the official UniXNU component catalog.",
 ]
 configuration = [
   "board.toml sets [payload] native_cpu_owner = true and selects ArmDTPlatform and ArmCpu.",
-  "dts/sm8635.dtsi supplies the SM8635 SoC nodes used by the board device tree. scripts/peridot_cpu.py contains board CPU inventory helpers.",
+  "The standalone chip repository's dts/sm8635.dtsi supplies the SM8635 SoC nodes included by dts/peridot.dts through soc:dts. scripts/peridot_cpu.py contains board CPU inventory helpers.",
 ]
 procedure = [
-  "Inspect dts/sm8635.dtsi and dts/peridot.dts with the board configuration before enabling additional CPUs or interrupt features.",
+  "Inspect ../UniXNU-sm8635-common/dts/sm8635.dtsi and dts/peridot.dts with the board configuration before enabling additional CPUs or interrupt features.",
   "Use the paired core branch and the device snapshots for full kernel assembly.",
 ]
 findings = [
@@ -156,8 +156,8 @@ next_action = [
 
 [[area.evidence]]
 kind = "source"
-reference = "dts/sm8635.dtsi"
-result = "SM8635 CPU and platform resource descriptions used by peridot."
+reference = "dts/peridot.dts"
+result = "peridot board device tree including SM8635 chip DTSI from UniXNU-sm8635-common."
 
 [[area.evidence]]
 kind = "source"
@@ -174,7 +174,7 @@ inputs = [
   "ArmSmmu4K from the official catalog and the board SMMU and pool helpers in package/.",
 ]
 configuration = [
-  "dts/peridot.dts describes board reserved-memory regions and hardware resources. package/ShengGpuSmmu.c, Sm7675Llcc.h, GpuMemoryPool.cpp and KernelAdapters.cpp implement SM8635 GPU SMMU, cache and memory-pool helpers.",
+  "dts/peridot.dts describes board reserved-memory regions and hardware resources. The standalone chip repository's kits/Sm8635Platform/ShengGpuSmmu.c and Sm7675Llcc.h (linked as kits/Sm8635Platform) plus package/GpuMemoryPool.cpp and KernelAdapters.cpp implement SM8635 GPU SMMU, cache and memory-pool helpers.",
   "board.toml [payload.adt] sets owned_memory_size = 0x80000000, packed_data_ramdisk = true and persistent_data = false.",
 ]
 procedure = [
@@ -182,7 +182,7 @@ procedure = [
   "Treat GPU SMMU and pool code as experimental until a clean build and device observation identify every owned DMA range.",
 ]
 findings = [
-  "The board kit contains SM8635-specific GPU SMMU, LLCC and memory-pool helpers instead of relying on SM8550 address assumptions.",
+  "SM8635-specific GPU SMMU and LLCC helpers moved to the standalone UniXNU-sm8635-common Sm8635Platform kit instead of living in the SM8550 kit; package/ retains memory-pool and board policy helpers.",
   "The payload reserves an 80 MiB FAT volume and declares no persistent Data. RAM Data used by the diagnostics is volatile.",
   "dts/peridot.dts keeps an empty top-level reserved-memory parent so the bootimg DTB patch can append splash_region under it; this adds no reserved range of its own.",
   "Development notes discuss 43-bit user VA and 4 KiB shared-region patches in the shared iOS profile. Those shared patches are not owned by this repository and are not claimed as verified memory qualification here.",
@@ -204,7 +204,7 @@ result = "Peridot board memory and hardware resource description."
 
 [[area.evidence]]
 kind = "source"
-reference = "package/ShengGpuSmmu.c"
+reference = "package/GpuMemoryPool.cpp"
 result = "SM8635 GPU SMMU helper implementation."
 
 [[area.evidence]]
@@ -384,15 +384,15 @@ result = "Peridot touch board integration and probe."
 [[area]]
 id = "gpu"
 status = "implemented"
-components = ["Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8550Platform"]
-paths = ["drivers/Adreno740/**", "drivers/AdrenoMetal/**", "package/ShengGmu.c", "package/ShengGmu.h", "package/ShengGmuCommandDb.*", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
+components = ["Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform"]
+paths = ["drivers/Adreno740/**", "drivers/AdrenoMetal/**", "package/ShengGmu*", "package/Sm7675Llcc.h", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
 inputs = [
   "Adreno 735 / SM8635 Cliffs GPU, GMU, ZAP and SQE firmware, GPU OPP table, SMMU streams and power votes.",
-  "Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and AirNir from the official catalog. Sm8550Platform is the catalog dependency inherited through Adreno740.",
+  "Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and AirNir from the official catalog. Sm8635Platform is the SM8635 chip kit selected by board.toml and referenced by Adreno740 after the standalone chip split.",
 ]
 configuration = [
   "board.toml [gpu] records the Adreno735 model, register bases, SMMU stream IDs, UBWC parameters, power levels and pinned GMU, SQE and ZAP firmware hashes.",
-  "configs/peridot_defconfig enables XNU_NATIVE_ADRENO. Board sources under package/ implement SM8635 GMU, command database, SMMU and power diagnostics.",
+  "The chip repository's configs/sm8635.config enables XNU_NATIVE_ADRENO. UniXNU-sm8635-common kits/Sm8635Platform implements SM8635 GMU, command database, SMMU and LLCC, while package/ keeps peridot power diagnostics and GPU memory-pool glue.",
   "scripts/data/peridot-gpu-inputs.json and scripts/prepare-peridot-gmu.py prepare board firmware and generated GPU inputs. scripts/build-adreno740-kits.py and build-adreno740-accelerator.py assemble the board archives.",
 ]
 procedure = [
@@ -400,7 +400,7 @@ procedure = [
   "Build against the Adreno740 and AdrenoMetal snapshots under drivers/ and the XnuPrelink snapshot under kits/XnuPrelink.",
 ]
 findings = [
-  "The board kit targets Adreno 735 with the shared A7XX GMU path but supplies SM8635-specific SMMU, LLCC, command database and power behavior.",
+  "The Sm8635Platform chip kit supplies SM8635-specific GMU, SMMU, LLCC and command database behavior; peridot package/ supplies board GPU power, memory-pool and diagnostic glue.",
   "AdrenoMetal is still selected by this development board for legacy GPU experiments. It is a deprecated catalog path and does not establish a working Metal desktop.",
   "GPU power, GMU, SMMU and memory-pool support remains experimental.",
   "2026-12-24 NativeMetal V2 addon built from Allenwdk/NativeMetal feat/a735-bringup d3eaca6c8faf0c87b8176e7aae148ea77a66ee7d and Mesa pin 85fda3b36405bcaea8bffc64aa4f2651dc90770d (tree b72ff1eb2138026ed6aba524770899faabf7d7c8), targeting arm64e-apple-ios27.0. Plugin CDHash 41d29180e23829e05e9e51d7cff8ff174278cb6a, AIR worker CDHash a4a243706d7deff80bad4db2fbdb047143c20000. The NGPUADD2 addon has 6 entries, 2,643,032 bytes and SHA-256 6069692a27a340b5b80e765e7e4a6367793497934b2956076b7130c9b2f1ba4d; owner trust preserves both D17AP modules and appends one owner module (SHA-256 05ab3870b8f2f2d5270cddc3294f08a284608038ea36dc3e205abc1436390889).",
@@ -462,8 +462,8 @@ result = "D17AP iOS 27.0.1 (24A446) com.apple.iokit.IOGPUFamily IOAcceleratorES 
 
 [[area.evidence]]
 kind = "source"
-reference = "package/ShengGmu.c"
-result = "SM8635 GPU GMU board implementation."
+reference = "scripts/build-adreno740-kits.py"
+result = "Builds the SM8635Platform ShengGmu sources into the arm64e kernel kit archive."
 
 [[area.evidence]]
 kind = "source"
@@ -541,7 +541,7 @@ inputs = [
 ]
 configuration = [
   "configs/peridot_defconfig enables XNU_SHENG_PMGR. package/PeridotPower.cpp and scripts/build-peridot-power.py build the peridot PMGR bridge archive.",
-  "package/ShengGmuVotes.c and GpuPowerBoard.h implement board GPU vote and power probe helpers. scripts/peridot-power-resources.py inspects Android resource observations for comparison.",
+  "UniXNU-sm8635-common kits/Sm8635Platform/ShengGmuVotes.c implements the GPU vote operations, while package/GpuPowerBoard.h retains board power probe helpers. scripts/peridot-power-resources.py inspects Android resource observations for comparison.",
 ]
 procedure = [
   "Treat power resources and EPSS tables as read-only observations unless a separate reviewed change establishes ownership and writes.",
@@ -552,7 +552,8 @@ findings = [
   "EPSS frequency domains and RPMh ownership observed in Android cannot be treated as permission for XNU to write those resources.",
   "package/PeridotPower.cpp:101 currently enforces cpus == 1 and calls panic(\"PERIDOT_PMGR_MODE\") when cpus=1 is removed (including smp=1 and cpumask=0x81 tests). This explains why prior SMP attempts halted before sheng-log wrote any slot.",
   "Live Android cpufreq policies on peridot report: policy0 (cpus 0-2 A520) 364.8-2016 MHz (cur 1344 MHz), policy3 (cpus 3-6 A720) 480-2803.2 MHz, policy7 (cpu 7 X4) 480-3014.4 MHz. Added opt-in peridot-cpufreq boot-arg (0=read-only log, 1=domain0 max, 2=all domains max, 100..4000=domain0 MHz cap) to package/PeridotPower.cpp writing EPSS REG_PERF_STATE (0x320) and logging REG_DOMAIN_STATE (0x20) readback.",
-  "Offline SMP enablement: package/PeridotPower.cpp accepts an absent or positive cpus= (only cpus=0 panics), board.toml drops cpus=1 and adds smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 armcpu-edge=1, and peridot-timed-test.py whitelists armcpu-edge=1. Timer builds append smp-skip-cpu=1 so CPU1 stays the peridot-timer.S watchdog and 7 CPUs (cpu0, cpu2-7) come online; a true 8-CPU build needs a non-timer entry. Artifact unmappedPanic-3s-timer-wd440-480-8-trust-ufs-root-data-gpu-smp7-edge (kernel d76d87f0..., image 2f52b2be...) has kernel_args 974 B and passed peridot-timed-test.py --archive-only; hardware verification is pending."
+  "Offline SMP enablement: package/PeridotPower.cpp accepts an absent or positive cpus= (only cpus=0 panics), board.toml drops cpus=1 and adds smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 armcpu-edge=1, and peridot-timed-test.py whitelists armcpu-edge=1. Timer builds append smp-skip-cpu=1 so CPU1 stays the peridot-timer.S watchdog and 7 CPUs (cpu0, cpu2-7) come online; a true 8-CPU build needs a non-timer entry. Artifact unmappedPanic-3s-timer-wd440-480-8-trust-ufs-root-data-gpu-smp7-edge (kernel d76d87f0..., image 2f52b2be...) has kernel_args 974 B and passed peridot-timed-test.py --archive-only; hardware verification is pending.",
+  "The deprecated automatic smp-skip-cpu=1 fallback was removed from scripts/build-peridot-entry.py because it leaves logical CPU1 unstarted and panics later in processor_boot(); timer SMP builds now require an explicit cpumask= or cpus= argument and fail fast when it is missing."
 ]
 completion = [
   "Declared power controls and battery readings match hardware observations, and every claimed sleep or resume transition restores dependent peripherals.",

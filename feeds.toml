@@ -12,11 +12,13 @@
 #   kits/XnuPrelink         0ac4483f0ae82dda136c6fb831e43ddeb7924c30
 #                           plus the peridot D17AP 24A446 symbol fixture
 
+# SM8635 chip support lives in the standalone sibling repository
+# UniXNU-sm8635-common. The local feed keeps the split usable before that
+# repository is published; replace local with git + commit when published.
 [[source]]
-name = "sm8550"
+name = "sm8635"
 kind = "soc"
-git = "https://github.com/UniXNU/UniXNU-sm8550-common.git"
-commit = "a9f45dc60c035084b95463781538380f4c3606c9"
+local = "../UniXNU-sm8635-common"
 
 [[source]]
 name = "ShengUfs"

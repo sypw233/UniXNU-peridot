@@ -24,8 +24,8 @@ def inspect_data(path):
     if path.stat().st_size > packed_ramdisk.MAX_INPUT:
         raise ValueError('Oversized Data payload')
     size, ranges = packed_ramdisk.regions(path.read_bytes())
-    if size > packed_ramdisk.PLAIN_HASH_LIMIT or not ranges or ranges[0][0]:
-        raise ValueError('Expected a volatile Data seed of at most 2 GiB')
+    if size < packed_ramdisk.PAGE or size > packed_ramdisk.MAX_LOGICAL or not ranges or ranges[0][0]:
+        raise ValueError('Expected a volatile Data seed with a nonzero first page')
     header = ranges[0][1][:4096]
     check_block(header)
     if struct.unpack_from('<4sIQ', header, 32) != (b'NXSB', 4096, size // 4096):

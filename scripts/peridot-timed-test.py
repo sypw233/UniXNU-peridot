@@ -49,6 +49,12 @@ parser.add_argument(
     default=True,
     help="After recovery or direct autoreset return, pull and summarize the persistent BootLog evidence",
 )
+parser.add_argument(
+    "--host-deadline-seconds",
+    type=int,
+    default=None,
+    help="Override the host wait deadline for a short diagnostic boot",
+)
 args = parser.parse_args()
 serial = args.serial
 if not re.fullmatch("[a-zA-Z0-9_-]+", serial) or (
@@ -165,6 +171,8 @@ watchdog_grace = recovery["grace"]
 autoreset = recovery["autoreset"]
 adaptive = recovery["adaptive"]
 host_deadline_seconds = recovery["host_deadline_seconds"]
+if args.host_deadline_seconds is not None:
+    host_deadline_seconds = args.host_deadline_seconds
 img = p / "peridot-xnu-entry-ram-only.img"
 image = img.read_bytes()
 diag_full = j.get("sheng_diag_full")
@@ -202,9 +210,12 @@ expected_kernel_args += [
     "use_contiguous_hint=0", "debug=0x14e", "kt_fixed_zones=120",
 ]
 if legacy_display_scale is None:
+    scales = [a for a in actual_kernel_args if a.startswith("offline-legacy-unit-scale=")]
+    if len(scales) != 1 or scales[0] not in ("offline-legacy-unit-scale=2", "offline-legacy-unit-scale=3"):
+        raise ValueError("Invalid or missing legacy display unit scale")
     expected_kernel_args += [
         "offline-legacy-register=1", "offline-legacy-gop=1",
-        "offline-legacy-unit-scale=2", "offline-legacy-pm=1",
+        scales[0], "offline-legacy-pm=1",
         "offline-legacy-validate=1", "offline-legacy-transfer=1",
     ]
     if "offline-legacy-retire=1" in actual_kernel_args:
@@ -230,16 +241,15 @@ if legacy_display_scale is None:
 expected_kernel_args.append("log-gpu=1")
 if "log-input=1" in actual_kernel_args:
     expected_kernel_args.append("log-input=1")
-for opt in ("smp=1", "smp-skip-cpu=1", "smp-gic=1", "smp-mask=0x81", "smp-mask=0x05", "smp-mask=0xfd", "cpumask=0x81", "cpumask=0xfd", "cpumask=0x05", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-edge=1", "fb-flush=0", "fb-flush=1", "fb-flush=2", "peridot-cpufreq=0", "peridot-cpufreq=1", "peridot-cpufreq=2"):
+for opt in ("smp=1", "smp-gic=1", "smp-mask=0x81", "smp-mask=0x05", "smp-mask=0xfd", "cpumask=0x81", "cpumask=0xfd", "cpumask=0x05", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-edge=1", "fb-flush=0", "fb-flush=1", "fb-flush=2", "peridot-cpufreq=0", "peridot-cpufreq=1", "peridot-cpufreq=2"):
     if opt in actual_kernel_args:
         expected_kernel_args.append(opt)
 addon_arg = "gpu-addon=1" if "gpu-addon=1" in actual_kernel_args else "sheng-gpu-addon=1"
 expected_kernel_args += [
     "sheng-gpu-power=9", "sheng-gpu-owned-coherent=1", "sheng-gpu-metal=2",
     addon_arg, "sheng-gpu-dcvs=1",
-    "gpu-pool=1",
 ]
-for opt in ("fb-gpu=1", "fb-bgra=1", "sheng-fb-bgra=1", "sheng-backlight=1", "sheng-dpu-scanout=2", "dpu-scanout=2"):
+for opt in ("fb-gpu=1", "fb-bgra=1", "sheng-fb-bgra=1", "sheng-backlight=1", "sheng-dpu-scanout=2", "dpu-scanout=2", "gpu-pool=1", "ca-triple-buffer=0", "ca-free-wakeup=0"):
     if opt in actual_kernel_args:
         expected_kernel_args.append(opt)
 expected_kernel_args.append("-apfs_shared_datavolume")
@@ -258,7 +268,7 @@ if f"sheng-log-sync={int(log_sync)}" in actual_kernel_args:
 autoreset_arg = f"sheng-autoreset={autoreset} " if autoreset else ""
 expected_kernel_args += autoreset_arg.split()
 diag_tail = f"log-sys=1 sheng-diag-export={diag_export}"
-expected_kernel_args += ["sheng-diag=1", "boot-ui-trace=1", *diag_tail.split()]
+expected_kernel_args += ["sheng-diag=1", *diag_tail.split()]
 if diag_full:
     expected_kernel_args.append("sheng-diag-full=1")
 if trace_sysctl:
@@ -303,6 +313,9 @@ insert_optional_kernel_arg("sheng-gpu-preempt", r"sheng-gpu-preempt=[0-2]", "she
 insert_optional_kernel_arg("task_wakeups_monitor_rate", r"task_wakeups_monitor_rate=[0-9]{1,3}", "boot-ui-focus=backboardd")
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
 insert_optional_kernel_arg("launchd_unsecure_cache", r"launchd_unsecure_cache=1", "boot-ui-focus=backboardd")
+insert_optional_kernel_arg("log-power", r"log-power=1", "log-gpu=1")
+insert_optional_kernel_arg("boot-ui-trace", r"boot-ui-trace=1", "sheng-diag=1")
+insert_optional_kernel_arg("ca-free-wakeup", r"ca-free-wakeup=0", "log-gpu=1")
 if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):
     raise ValueError(
         f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"
@@ -325,6 +338,9 @@ if not (
         "20539044d8b972f8a1afd83a3a885d01a434a9860218cfb483e561d73660666a",
         "b12c4acea6bd6c8dc68c6ac637dee4e680e49b4418afd7e35dc4931dfbbf0e86",
         "f186c2e959012e59264bbf656623c27e5bc1733b408848a350bd61967ac92d8c",
+        "fa92aad29946dbbe51aff19160b3455789cc75caabef3eb67e374857be1cdc9d",
+        "a35d6876d6d94f83f841b79287c67455ff9d0534e0fc5e3c81f1520413b67f0a",
+        "f043fd4cc51b3a196051d592222e1251fb95bbe0a6fe904910f3f1ff6151210d",
     }
     and j["data_volume_uuid"] == "CB57576B-CA86-4AE9-960C-88E4849B7B9A"
     and (j["data_persistent"] is False)
