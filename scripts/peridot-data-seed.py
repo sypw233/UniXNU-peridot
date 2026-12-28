@@ -57,6 +57,55 @@ def contents(volume, path):
     return dict(walk(volume.get_file_entry_by_path(path), ''))
 
 
+SYSTEM_GROUP_IDS = (
+    'systemgroup.com.apple.DeviceActivity',
+    'systemgroup.com.apple.ReportMemoryException',
+    'systemgroup.com.apple.accessorysetupkit',
+    'systemgroup.com.apple.appstored',
+    'systemgroup.com.apple.cfpreferences.managed',
+    'systemgroup.com.apple.configurationprofiles',
+    'systemgroup.com.apple.coreanalytics',
+    'systemgroup.com.apple.geod',
+    'systemgroup.com.apple.icloud.findmydevice.managed',
+    'systemgroup.com.apple.icloud.ifccd',
+    'systemgroup.com.apple.icloud.searchpartyd.sharedsettings',
+    'systemgroup.com.apple.installcoordinationd',
+    'systemgroup.com.apple.lsd.iconscache',
+    'systemgroup.com.apple.managedsettings',
+    'systemgroup.com.apple.mobileactivationd',
+    'systemgroup.com.apple.mobilegestaltcache',
+    'systemgroup.com.apple.mobiletimerd',
+    'systemgroup.com.apple.nsurlstoragedresources',
+    'systemgroup.com.apple.osanalytics',
+    'systemgroup.com.apple.sharedpclogging',
+)
+
+
+def add_container_skeleton(records):
+    """Create the first-boot container parents and system-group paths.
+
+    The OS volume carries no /private/var/containers tree.  On a restored
+    device these directories come from the first-boot migration; the skip-setup
+    seed marks migration as done, so without this skeleton libsystem_secinit
+    reports "no system group container path found" and launchd lets daemons
+    start with sandbox profiles that lack their shared group paths.
+    """
+    directory = stat.S_IFDIR | 0o755
+    for name in (
+        'containers/Data/Application',
+        'containers/Bundle/Application',
+        'containers/Shared/AppGroup',
+    ):
+        records.setdefault(name, (directory, 0, 0, None))
+    for group in SYSTEM_GROUP_IDS:
+        base = f'containers/Shared/SystemGroup/{group}'
+        suffixes = ['', '/Library', '/Library/Caches', '/Library/Preferences']
+        if group == 'systemgroup.com.apple.mobileactivationd':
+            suffixes += ['/Library/ucrt', '/Library/dcrt', '/Library/internal']
+        for suffix in suffixes:
+            records.setdefault(f'{base}{suffix}', (directory, 501, 501, None))
+
+
 def add_skip_setup_preferences(records, build, no_auto_dim):
     """Add the bounded first-boot preferences used by mature ports."""
     directory = stat.S_IFDIR | 0o755
@@ -133,6 +182,7 @@ def prepare(source, archive, skip_setup=False, no_auto_dim=False, build='24A446'
         records.setdefault(name, (stat.S_IFDIR | 0o755, uid, uid, None))
         if not stat.S_ISDIR(records[name][0]):
             raise ValueError(f'expected directory: {name}')
+    add_container_skeleton(records)
     if skip_setup:
         add_skip_setup_preferences(records, build, no_auto_dim)
     with tarfile.open(archive, 'w') as tar:
