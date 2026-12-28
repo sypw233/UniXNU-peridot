@@ -22,7 +22,10 @@ import sys
 from pathlib import Path
 
 PIN_DIR = Path('/home/sypw/.cache/peridot27/helpers/pairing-pin')
+V57AP_PIN_DIR = Path('/home/sypw/.cache/peridot27/helpers/pairing-pin-v57ap')
+V57AP_KC_SHA256 = '349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3'
 HELPER_MAP = Path('/home/sypw/.cache/peridot27/helpers/aligned-kernel.map.json')
+V57AP_HELPER_MAP = Path('/home/sypw/.cache/peridot27/helpers/aligned-kernel-v57ap.map.json')
 DEFAULT_WORK_MAP = Path(
     '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json'
 )
@@ -56,14 +59,26 @@ def main() -> int:
     parser.add_argument('--work-map', type=Path, default=DEFAULT_WORK_MAP)
     parser.add_argument('--native', type=Path, default=DEFAULT_NATIVE)
     parser.add_argument('--kernelcache', type=Path, default=DEFAULT_KC)
-    parser.add_argument('--pin-dir', type=Path, default=Path(os.environ.get('PERIDOT_PIN_DIR', str(PIN_DIR))))
+    parser.add_argument('--pin-dir', type=Path,
+                        default=Path(os.environ['PERIDOT_PIN_DIR']) if os.environ.get('PERIDOT_PIN_DIR') else None)
     parser.add_argument('--helper-map', type=Path,
-                        default=Path(os.environ.get('PERIDOT_HELPER_MAP', str(HELPER_MAP))))
+                        default=Path(os.environ['PERIDOT_HELPER_MAP']) if os.environ.get('PERIDOT_HELPER_MAP') else None)
     parser.add_argument('--allow-mismatch', action='store_true',
                         help='leave the work map alone when pin inputs do not match')
     parser.add_argument('--check-only', action='store_true',
                         help='report status without writing')
     args = parser.parse_args()
+
+    if not args.native.is_file():
+        raise SystemExit(f'native kernel missing: {args.native}')
+    if not args.kernelcache.is_file():
+        raise SystemExit(f'kernelcache missing: {args.kernelcache}')
+    kc_digest = sha256(args.kernelcache)
+    is_v57ap = kc_digest == V57AP_KC_SHA256 or 'v57ap' in str(args.work_map).lower()
+    if args.pin_dir is None:
+        args.pin_dir = V57AP_PIN_DIR if is_v57ap and V57AP_PIN_DIR.is_dir() else PIN_DIR
+    if args.helper_map is None:
+        args.helper_map = V57AP_HELPER_MAP if is_v57ap else HELPER_MAP
 
     src = pin_map_path(args.pin_dir)
     payload = json.loads(src.read_text())

@@ -83,6 +83,7 @@ roots = [
   "!com.apple.driver.AppleOnboardSerial",
   "!com.apple.driver.AppleSMC",
   "!com.apple.iokit.IOAccessoryManager",
+  "!com.apple.iokit.IOPCIFamily",
   "!com.apple.iokit.IOSerialFamily",
 ]
 
