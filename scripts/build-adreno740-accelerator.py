@@ -25,6 +25,7 @@ def macho(data):
     return ordinary_macho(data)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kernel_target import ARCH, IOS_VERSION, TRIPLE
+from peridot_donor import current_donor, fixture_path
 
 
 def run(cmd, **kw):
@@ -35,10 +36,11 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-# iOS/iPadOS 27 (arm64e fileset): prefer the board-pinned D17AP 24A446 ABI plan when present so a stale J820AP cache cannot mask it.
+# iOS/iPadOS 27 (arm64e fileset): prefer the selected donor's 24A446 ABI plan when present so a stale cache cannot mask it.
 FILESET = ARCH == 'arm64e' and IOS_VERSION.split('.')[0] == '27'
+DONOR = current_donor()
 plan_path = ROOT / ('build/gpu-analysis/ioaccelerator-base-abi-24A446.json' if FILESET else 'build/gpu-analysis/ioaccelerator-base-abi.json')
-board_recorded = ROOT / 'scripts/ioaccelerator-base-abi-d17ap-24A446.json' if FILESET else None
+board_recorded = fixture_path('ioaccelerator') if FILESET else None
 recorded = ROOT / ('scripts/data/ioaccelerator-base-abi-24A446.json' if FILESET else 'scripts/data/ioaccelerator-base-abi.json')
 if board_recorded and board_recorded.exists():
     plan_path.parent.mkdir(parents=True, exist_ok=True)
@@ -49,12 +51,12 @@ elif not plan_path.exists() and recorded.exists():
 if not plan_path.exists():
     print(run(['python3', ROOT / 'scripts/audit-target-accelerator-base.py'], text=True), end='')
 plan = json.loads(plan_path.read_text())
-legacy_plan = ROOT / 'scripts/legacy-display-d17ap-24A446.json'
+legacy_plan = fixture_path('legacy_display')
 if FILESET and legacy_plan.exists():
     expected_kc = json.loads(legacy_plan.read_text()).get('kernelcache_sha256')
     if expected_kc and plan.get('kernelcache_sha256') != expected_kc:
-        sys.exit('IOAcceleratorES ABI kernelcache_sha256 (%s) does not match D17AP display plan (%s)' % (
-            plan.get('kernelcache_sha256'), expected_kc))
+        sys.exit('IOAcceleratorES ABI kernelcache_sha256 (%s) does not match %s display plan (%s)' % (
+            plan.get('kernelcache_sha256'), DONOR, expected_kc))
 if plan['operational_overrides'] or plan['instance_bytes'] != 136 or plan['virtual_entries'] != 168:
     sys.exit('The audited original base is not the expected 136-byte, 168-entry class without operational overrides')
 

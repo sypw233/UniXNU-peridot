@@ -4,10 +4,12 @@ import hashlib
 import json
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 import peridot_fastboot
 from peridot_evidence import finish_evidence, persistent_report
@@ -346,9 +348,39 @@ if not (
     and (j["data_persistent"] is False)
 ):
     raise ValueError("Check failed for j['data_ramdisk_sha256']")
-official_trust_sha256 = (
-    "b8f336d49e5f355c0e5ba6f7e8cfe06da5f0f5d566fb05fc93970db5d03907b1"
+expected_board = tomllib.loads(pathlib.Path("board.toml").read_text())
+expected_profile = expected_board.get("board", {}).get("os_profile", "")
+expected_override = expected_board.get("os_overrides", {}).get(expected_profile, {})
+expected_donor = "v57ap" if expected_profile.endswith("-v57ap") else "d17ap"
+expected_policy_dir = (
+    "ios-27.0.1-24A446-v57ap" if expected_donor == "v57ap" else "ios-27.0.1-24A446"
 )
+expected_root_uuid = (
+    expected_override.get("payload", {}).get("adt", {}).get("root_match_volume_uuid")
+    or expected_board.get("payload", {}).get("adt", {}).get("root_match_volume_uuid")
+)
+if not expected_root_uuid:
+    raise ValueError("board.toml does not pin the active profile root_match_volume_uuid")
+policy_dir_candidates = (
+    pathlib.Path("scripts/policies") / expected_policy_dir,
+    pathlib.Path("../UniXNU/scripts/policies") / expected_policy_dir,
+    pathlib.Path("out/peridot") / expected_profile / "peridot/tree/scripts/policies" / expected_policy_dir,
+)
+policy_dir = next((path for path in policy_dir_candidates
+                   if (path / "OS/manifest.header.bin").is_file()), None)
+if policy_dir is None:
+    raise ValueError(f"policy headers not found for {expected_profile}")
+expected_policy_headers = b"".join(
+    (policy_dir / name / "manifest.header.bin").read_bytes()
+    for name in ("OS", "SystemOS")
+)
+expected_policies_sha256 = hashlib.sha256(
+    struct.pack("<8s7Q", b"VROOTB01", 1, 2, 1152, 64, 544, 608, 544) + expected_policy_headers
+).hexdigest()
+official_trust_sha256 = {
+    "d17ap": "b8f336d49e5f355c0e5ba6f7e8cfe06da5f0f5d566fb05fc93970db5d03907b1",
+    "v57ap": "1a987e8ac16ba31c017b0a0b9fdf26cf355a27c7b8780471b7dd94fb79b6e96b",
+}[expected_donor]
 owner_trust = j.get("owner_trust_cache_sha256")
 owner_trust_valid = (
     j["trust_cache_sha256"] == owner_trust
@@ -359,7 +391,7 @@ owner_trust_valid = (
     and j["owner_trust_modules"] >= 3
 )
 if not (
-    j["root_match_volume_uuid"] == "B08D232D-F181-419C-A87D-CE38D6352193"
+    j["root_match_volume_uuid"] == expected_root_uuid
     and (
         j["trust_cache_sha256"] == official_trust_sha256
         or owner_trust_valid
@@ -389,8 +421,7 @@ if not (
     and j.get("sheng_diag_export_seconds") == diag_export
     and j.get("sheng_diag_mode") == diag_mode
     and (
-        j["root_policies_sha256"]
-        == "96858efe51e3a50ba934cb35b195bdd85a84079a290013bd59f0cdd8f500e03c"
+        j["root_policies_sha256"] == expected_policies_sha256
     )
 ):
     raise ValueError("Check failed for j['progress_grid'] and j['device']")

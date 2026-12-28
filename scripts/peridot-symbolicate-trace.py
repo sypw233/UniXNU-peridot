@@ -70,6 +70,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="explicit .symbols file path",
     )
     parser.add_argument(
+        "--kernel-address-min",
+        type=lambda value: int(value, 0),
+        help=(
+            "lowest address treated as kernel (default: 0xfffffff000000000; "
+            "pass 0xfffffe0000000000 for V57AP traces, or set PERIDOT_KERNEL_ADDRESS_MIN)"
+        ),
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="print the symbolicated report as JSON",
@@ -101,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             arch=args.arch,
             cache_file=args.cache_file,
             symbols_file=args.symbols_file,
+            kernel_address_min=args.kernel_address_min,
         ) as resolver:
             report = shared_cache.annotate_report(report, resolver)
     except (OSError, shared_cache.SharedCacheError) as error:
