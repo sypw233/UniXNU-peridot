@@ -133,8 +133,8 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
  ipc_space_t space=task->itk_space;if(space)is_reference(space);
  uint64_t images=task_get_all_image_info_addr(task);
  unsigned count=0,visited=0;thread_t thread;
- uint64_t sample_p19[BT_MAX_THREADS],sample_p20[BT_MAX_THREADS];char sample_tag[BT_MAX_THREADS][40];
- memset(sample_p19,0,sizeof(sample_p19));memset(sample_p20,0,sizeof(sample_p20));memset(sample_tag,0,sizeof(sample_tag));
+ uint64_t sample_p19[BT_MAX_THREADS],sample_p20[BT_MAX_THREADS],sample_sp[BT_MAX_THREADS];char sample_tag[BT_MAX_THREADS][40];
+ memset(sample_p19,0,sizeof(sample_p19));memset(sample_p20,0,sizeof(sample_p20));memset(sample_sp,0,sizeof(sample_sp));memset(sample_tag,0,sizeof(sample_tag));
  queue_iterate(&task->threads,thread,thread_t,task_threads) {
   if(visited++>=BT_MAX_THREADS){draft_omitted+=(unsigned)task->thread_count-BT_MAX_THREADS;break;}
   bool irq=ml_set_interrupts_enabled(false);
@@ -154,6 +154,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
     uint64_t p19=(uint64_t)get_saved_state_reg(state,23),p20=(uint64_t)get_saved_state_reg(state,20);
     if(bt_user(p19,4))sample_p19[count-1]=p19;
     if(bt_user(p20,4))sample_p20[count-1]=p20;
+    sample_sp[count-1]=(uint64_t)get_saved_state_sp(state);
    }
   }
   thread_unlock(thread);ml_set_interrupts_enabled(irq);
@@ -165,6 +166,23 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
      bt_user(info[1],sizeof(image)) && !read_user(map,info[1],image,sizeof(image)) && bt_user(image[0],32))base=image[0];
   for(unsigned i=0;i<count;++i) {
    if(lookup_service_from_stack(map,samples[i].fp,base,sample_tag[i],sizeof(sample_tag[i])))continue;
+   // Threads stuck in libc (getpwnam/getgrouplist) have no usable FP chain; scan upward from the
+   // saved SP for the nearest return address back into launchd's image to identify the caller.
+   if(base && sample_sp[i] && !(sample_sp[i]&7) && bt_user(sample_sp[i],8)) {
+    uint64_t found[2]={0,0};unsigned nf=0;
+    for(unsigned off=0;off<2048 && nf<2;off+=256) {
+     uint64_t w[32];
+     if(!bt_user(sample_sp[i]+off,sizeof(w)) || read_user(map,sample_sp[i]+off,w,sizeof(w)))break;
+     for(unsigned k=0;k<32 && nf<2;++k) {
+      const uint64_t v=w[k];
+      if(v>=base && v<base+0x100000) {
+       bool dup=false;for(unsigned d=0;d<nf;++d)if(found[d]==v)dup=true;
+       if(!dup)found[nf++]=v;
+      }
+     }
+    }
+    if(nf) {snprintf(sample_tag[i],sizeof(sample_tag[i]),"R=%llx,%llx",found[0],found[1]);continue;}
+   }
    char a[24]={0},b[24]={0};bool ok_a=false,ok_b=false;
    if(sample_p19[i] && !read_user(map,sample_p19[i],a,sizeof(a)-1)) {
     unsigned k=0;for(;k<sizeof(a)-1 && a[k];++k)if((unsigned char)a[k]<0x20||(unsigned char)a[k]>0x7e)break;
