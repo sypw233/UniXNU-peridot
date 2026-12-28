@@ -203,13 +203,14 @@ int NativeAdrenoGpuService::gpu_write32(void *cookie,uint32_t reg,uint32_t value
     return 0;
 }
 /* GMU_AHB_FENCE_STATUS (0x23b13) and GMU_AHB_FENCE_STATUS_CLR (0x23b14) in the GMU core window, whose byte offset is the GPU word
- * offset times 4 minus SHENG_GMU_CORE_GPU_DELTA (0x6a000). */
+ * offset times 4 minus the board's GMU-to-GPU delta (SM8635/SM7675 0x68000, set before the ring attaches). */
 int NativeAdrenoGpuService::gmu_fence_status(void *cookie,int clear,uint32_t *status)
 {
     const ShengGmuIo *io=static_cast<const ShengGmuIo *>(cookie);
     if(!io || !io->read32 || !status)return 1;
-    if(clear)return io->write32(io->cookie,ShengGmuCore,0x23b14u*4u-0x6a000u,0x7u);
-    return io->read32(io->cookie,ShengGmuCore,0x23b13u*4u-0x6a000u,status);
+    const uint32_t delta=NativeAdrenoTimer::gmuBaseDelta();
+    if(clear)return io->write32(io->cookie,ShengGmuCore,0x23b14u*4u-delta,0x7u);
+    return io->read32(io->cookie,ShengGmuCore,0x23b13u*4u-delta,status);
 }
 int NativeAdrenoGpuService::gpu_barrier(void *cookie)
 {
@@ -566,11 +567,15 @@ bool NativeAdrenoGpuService::start(IOService *provider)
                                             }
                                             if(ring_status)
                                                 IOLog("NativeAdreno: ring attach stopped at 0x%x\n",ring_status);
-                                            else
-                                                IOLog("NativeAdreno: ring attached ring_iova=0x%llx fence_iova=0x%llx sqe_iova=0x%llx\n",
+                                            else {
+                                                uint32_t fence_status=0;
+                                                const int fence_rc=gmu_io_bound_?gmu_fence_status(&gmu_io_,0,&fence_status):1;
+                                                IOLog("NativeAdreno: ring attached ring_iova=0x%llx fence_iova=0x%llx sqe_iova=0x%llx fence_status=%x rc=%d delta=0x%x\n",
                                                     static_cast<unsigned long long>(ring_iova),
                                                     static_cast<unsigned long long>(fence_iova),
-                                                    static_cast<unsigned long long>(sqe_iova));
+                                                    static_cast<unsigned long long>(sqe_iova),
+                                                    fence_status,fence_rc,NativeAdrenoTimer::gmuBaseDelta());
+                                            }
                                             }
                                             if(!ring_status) {
                                                 NativeAdrenoGpuWindow cp_window={
