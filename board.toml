@@ -13,7 +13,7 @@ kit = "peridot"
 # sibling repository UniXNU-sm8635-common. Board peripherals and diagnostics
 # stay in the peridot package/.
 soc_source = "sm8635"
-os_profile = "ios-27.0.1-24A446"
+os_profile = "ios-27.0.1-24A446-v57ap"
 
 [arch]
 # D17AP uses 4 KiB CPU pages. The build tree keeps the device package and
@@ -285,6 +285,7 @@ unixnu = "../UniXNU"
 
 [package.defconfig]
 "ios-27.0.1-24A446" = "peridot_defconfig"
+"ios-27.0.1-24A446-v57ap" = "peridot_defconfig"
 
 [bootimg.image]
 base = 0x80000000
@@ -313,3 +314,83 @@ props = [
   { name = "label", type = "s", value = "cont_splash_region" },
   { name = "reg", type = "x", value = ["0x0", "0xe3940000", "0x0", "0x2b00000"] },
 ]
+
+# ---- V57AP (iPhone 17) migration overrides; top-level board remains D17AP-compatible ----
+[os_overrides."ios-27.0.1-24A446-v57ap".kernel]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "build-libpthread-kernel.py",
+  "build-arm-driver.py ArmDTPlatform",
+  "build-arm-driver.py ArmCpu",
+  "build-arm-driver.py SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-adreno740-kits.py",
+  "build-adreno740-accelerator.py",
+  "build-gop-legacy-display.py",
+  "build-sheng-source-storage.py --peridot-firmware-ufs --policy-dir scripts/policies/ios-27.0.1-24A446-v57ap",
+  "build-peridot-touch.py",
+  "build-peridot-power.py",
+  "build-peridot-kernel-stubs.py",
+  "build-fileset-release-reference.py --tree .",
+]
+
+[os_overrides."ios-27.0.1-24A446-v57ap".adt.chosen.bytes]
+# 208-byte IM4P payload of V57AP Firmware/043-70219-666.dmg.aea.root_hash
+system-volume-auth-blob = "020000000000000001000000200000008715aeb9bf3a1d798b94e17f01f782bc301e2308d1eee7f1373d0173646eec3a000000000000000000000000000000000000000000000000000000000000000077004b1b9d63b039bd1d09fc94e6d8e39c42cea7ea53cdebb985af1af50b90b40000000000000000000000000000000000000000000000000000000000000000140c0f41c9b1a54aca4ef3f41e41e8ba3d0df40775cc82d1ddca13e66bca002a0000000000000000000000000000000000000000000000000000000000000000"
+
+[os_overrides."ios-27.0.1-24A446-v57ap".payload]
+# top-level kernel_args minus D17AP-only offline-mobile-graphics-client=1
+kernel_args = [
+  "use_contiguous_hint=0",
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "offline-legacy-register=1",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=3",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "vsync=60",
+  "peridot-touch=4",
+  "touch-hid=1",
+  "offline-legacy-phase=4",
+  "offline-mobile-graphics-load=1",
+  "offline-apfs-load=1",
+  "sheng-log=1",
+  "sheng-diag=1",
+  "sheng-diag-full=1",
+  "log-display=1",
+  "log-gpu=1",
+  "smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+  "armcpu-edge=1",
+  "peridot-cpufreq=2",
+  "sheng-autoreset=415",
+  "native-source-storage=1",
+  "native-ufs-root=1",
+  "sheng-pmgr=2",
+  "sheng-gpu-power=9",
+  "gpu-delay-ms=9000",
+  "sheng-gpu-owned-coherent=1",
+  "sheng-gpu-metal=2",
+  "gpu-addon=1",
+  "sheng-gpu-preempt=0",
+  "sheng-gpu-dcvs=1",
+  "fb-bgra=1",
+  "sheng-dpu-scanout=2",
+  "-apfs_shared_datavolume",
+  "offline-key-events=1",
+  "aks=1",
+  "aks-sls=3",
+  "sheng-disable-watchdogd=1",
+  "sheng-lite=1",
+]
+system_volume_auth_sha256 = "7e382d9ae6a4ceb4cf20826ec33e1a2ec3863ef30df2c7c9d25792de6cf2a2d4"
+system_volume_auth_source = "Firmware/043-70219-666.dmg.aea.root_hash -> IM4P payload"
+
+[os_overrides."ios-27.0.1-24A446-v57ap".payload.adt]
+chip_id = "8150"
+root_match_volume_uuid = "A2237493-68A2-454A-BC51-E8F295BE13DF"

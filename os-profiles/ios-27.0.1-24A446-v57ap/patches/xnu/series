@@ -1,0 +1,18 @@
+# OS patch paths for xnu-12377.121.6, one per line in application order.
+# No Darwin 26 XNU source is published yet; 24A446 runs on xnu-12377 with the Darwin 26 system calls and KPIs added.
+arch:../../../patches/xnu-12377/zzz-boot-progress.patch
+arch:../../../patches/xnu-12377/peridot-init-signal-log.patch
+arch:../../../patches/xnu-12377/peridot-ui-exit-log.patch
+arch:../../../patches/xnu-12377/darwin26-lockdown-mode-public.patch
+arch:../../../patches/xnu-12377/darwin26-spawn-attributes.patch
+arch:../../../patches/xnu-12377/darwin26-kernel-stack-shift.patch
+arch:../../../patches/xnu-12377/peridot-trace-missing-sysctl.patch
+arch:../../../patches/xnu-12377/darwin26-syscalls.patch
+arch:../../../patches/xnu-12377/darwin26-kpi.patch
+arch:../../../patches/xnu-12377/darwin26-launch-constraint-kpi.patch
+arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+arch:../../../patches/xnu-12377/peridot-pmap-user-mappings.patch
+arch:../../../patches/xnu-12377/peridot-outside-dram-wc.patch
+arch:../../../patches/xnu-12377/peridot-kext-registration-lock-order.patch
+arch:../../../patches/xnu-12377/peridot-fileset-assert-text.patch
+arch:../../../patches/xnu-12377/window-memory-excluded-ranges.patch
