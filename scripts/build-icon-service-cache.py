@@ -3,7 +3,7 @@
 
 Ported from Allenwdk/UniXNU-uke ``scripts/build-icon-service-cache.py`` (the
 sheng/uke iOS 27 icon fix): the OS launchd cache (``/System/Library/xpc/launchd.plist``)
-gets ``FORCE_SOFTWARE_RENDERER=0`` and ``CI_ENABLE_METAL_GPU=0`` on the
+gets ``FORCE_SOFTWARE_RENDERER=1`` and ``CI_ENABLE_METAL_GPU=0`` on the
 ``com.apple.iconservices.iconservicesagent`` job and is re-signed with the
 original detached signature's CodeDirectory layout as an owner-valid adhoc data
 signature.  The kernel mounts the result read-only over ``/System/Library/xpc``
@@ -19,13 +19,14 @@ import hashlib
 import importlib.util
 import json
 import plistlib
+import shutil
 import struct
 import tempfile
 import tomllib
 from pathlib import Path
 
 LABEL = 'com.apple.iconservices.iconservicesagent'
-POLICY = {LABEL: {'FORCE_SOFTWARE_RENDERER': '0', 'CI_ENABLE_METAL_GPU': '0'}}
+POLICY = {LABEL: {'FORCE_SOFTWARE_RENDERER': '1', 'CI_ENABLE_METAL_GPU': '0'}}
 SIGN_IDENTIFIER = 'org.unixnu.iconservices.launchd-cache'
 
 
@@ -128,7 +129,7 @@ def expected_policy(device):
     return POLICY
 
 
-def build(core, device, source, signature, destination):
+def build(core, device, source, signature, destination, worker_plist=None):
     policy = expected_policy(device)
     original_data = source.read_bytes()
     template = signature.read_bytes()
@@ -147,7 +148,12 @@ def build(core, device, source, signature, destination):
     destination.mkdir(parents=True, exist_ok=False)
     output = destination / 'launchd.plist'
     with tempfile.TemporaryDirectory() as td:
-        runtime.merge_launchd_cache(source, Path(td), output, policy)
+        daemons = Path(td)
+        if worker_plist is not None:
+            daemons = Path(td) / 'daemons'
+            daemons.mkdir()
+            shutil.copy2(worker_plist, daemons / worker_plist.name)
+        runtime.merge_launchd_cache(source, daemons, output, policy)
 
     merged = plistlib.loads(output.read_bytes())
     base_job = original['LaunchDaemons'][keys[0]]
@@ -156,13 +162,24 @@ def build(core, device, source, signature, destination):
     expected_env.update(policy[LABEL])
     if merged_job.get('EnvironmentVariables') != expected_env:
         raise ValueError('merged icon service environment differs from the policy')
+    added_keys = [key for key in merged['LaunchDaemons'] if key not in original['LaunchDaemons']]
+    expected_added = []
+    if worker_plist is not None:
+        expected_key = '/System/Library/LaunchDaemons/' + worker_plist.name
+        expected_added = [expected_key]
+        if merged['LaunchDaemons'][expected_key] != plistlib.loads(worker_plist.read_bytes()):
+            raise ValueError('merged shader-cache worker job differs from its plist')
+    if added_keys != expected_added:
+        raise ValueError('merged cache added unexpected owner jobs: ' + repr(added_keys))
     reverted = plistlib.loads(output.read_bytes())
     if 'EnvironmentVariables' in base_job:
         reverted['LaunchDaemons'][keys[0]]['EnvironmentVariables'] = dict(base_job['EnvironmentVariables'])
     else:
         reverted['LaunchDaemons'][keys[0]].pop('EnvironmentVariables', None)
+    for key in added_keys:
+        del reverted['LaunchDaemons'][key]
     if reverted != original:
-        raise ValueError('cache changed outside the two selected environment variables')
+        raise ValueError('cache changed outside the icon service environment and shader-cache worker job')
 
     signed = sign_data(output.read_bytes(), template, SIGN_IDENTIFIER)
     (destination / 'launchd.plist.sig').write_bytes(signed)
@@ -176,6 +193,9 @@ def build(core, device, source, signature, destination):
         environment=policy[LABEL],
         original_jobs=len(original['LaunchDaemons']),
         new_jobs=len(merged['LaunchDaemons']),
+        added_jobs=added_keys,
+        air_worker=worker_plist is not None,
+        worker_plist=worker_plist.name if worker_plist is not None else None,
         other_entries_unchanged=True,
         detached_signature_sha256=hashlib.sha256(signed).hexdigest(),
         serializer='host plutil shim; Apple libxpc consumer validation pending',
@@ -192,6 +212,8 @@ if __name__ == '__main__':
     parser.add_argument('--source', type=Path, required=True, help='original OS /System/Library/xpc/launchd.plist')
     parser.add_argument('--signature', type=Path, required=True, help='original launchd.plist.sig')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--worker-plist', type=Path,
+                        help='owner launchd plist for org.unixnu.shader-cache.worker')
     args = parser.parse_args()
     print(json.dumps(build(args.core.resolve(), args.device.resolve(), args.source, args.signature,
-                           args.output.resolve()), indent=2))
+                           args.output.resolve(), args.worker_plist.resolve() if args.worker_plist else None), indent=2))

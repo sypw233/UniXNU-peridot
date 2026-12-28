@@ -1,0 +1,142 @@
+--- a/bsd/vfs/vfs_vnops.c
++++ b/bsd/vfs/vfs_vnops.c
+@@ -263,9 +263,8 @@
+ 		}
+ 	}
+ 
+-	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class) &&
+-	    dvp != NULLVP && dvp->v_mount != NULL &&
+-	    !(vfs_flags(dvp->v_mount) & MNT_CPROTECT)) {
++	/* peridot: Data is unencrypted; always drop protection class on create */
++	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class)) {
+ 		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
+ 	}
+ 	error = vn_create(dvp, &ndp->ni_vp, ndp, vap, VN_CREATE_DOOPEN, fmode, &status, ctx);
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -8026,6 +8026,10 @@
+ 
+ 	KAUTH_DEBUG("%p    CREATE - '%s'", dvp, cnp->cn_nameptr);
+ 
++	/* peridot: never pass a data-protection class to APFS (class D emulation) */
++	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class)) {
++		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
++	}
+ 	if (flags & VN_CREATE_NOINHERIT) {
+ 		vap->va_vaflags |= VA_NOINHERIT;
+ 	}
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -3218,6 +3218,14 @@
+ 		vap->va_flags &= (SF_SUPPORTED | UF_SETTABLE);
+ 	}
+ 
++	/* peridot: ignore data-protection class updates (class D emulation) */
++	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class)) {
++		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
++	}
++	if (vap->va_active == 0) {
++		return 0;
++	}
++
+ #if CONFIG_FSE
+ 	/*
+ 	 * Remember all of the active attributes that we're
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -4515,26 +4515,9 @@
+ 			goto outdrop;
+ 		}
+ 
+-		struct vnode_attr va;
+-
+-		VATTR_INIT(&va);
+-		VATTR_WANTED(&va, va_dataprotect_class);
+-		error = VNOP_GETATTR(vp, &va, &context);
+-		if (!error && VATTR_IS_SUPPORTED(&va, va_dataprotect_class) &&
+-		    va.va_dataprotect_class != 0) {
+-			*retval = va.va_dataprotect_class;
+-		} else if ((error == 0 || error == ENOTSUP || error == EINVAL) &&
+-		    vp->v_mount != NULL && !(vfs_flags(vp->v_mount) & MNT_CPROTECT)) {
+-			error = 0;
+-			*retval = 4; /* PROTECTION_CLASS_D */
+-		} else if (!error) {
+-			if (VATTR_IS_SUPPORTED(&va, va_dataprotect_class)) {
+-				*retval = va.va_dataprotect_class;
+-			} else {
+-				error = ENOTSUP;
+-			}
+-		}
+-
++		/* peridot: emulate class D for every file on the unencrypted Data volume */
++		error = 0;
++		*retval = 4; /* PROTECTION_CLASS_D */
+ 		vnode_put(vp);
+ 		break;
+ 	}
+@@ -4564,8 +4547,6 @@
+ 			goto outdrop;
+ 		}
+ 
+-		struct vnode_attr va;
+-
+ #if CONFIG_MACF
+ 		// tmp has already explicitly downcast to uint32_t above.
+ 		uint32_t dataprotect_class = (uint32_t)tmp;
+@@ -4576,14 +4557,9 @@
+ 		tmp = (int)dataprotect_class;
+ #endif
+ 
+-		VATTR_INIT(&va);
+-		VATTR_SET(&va, va_dataprotect_class, tmp);
+-
+-		error = VNOP_SETATTR(vp, &va, ctx);
+-		if ((error == EINVAL || error == ENOTSUP) &&
+-		    vp->v_mount != NULL && !(vfs_flags(vp->v_mount) & MNT_CPROTECT)) {
+-			error = 0;
+-		}
++		/* peridot: Data is unencrypted; accept the class update without storing it */
++		error = 0;
++		(void)tmp;
+ 
+ 		vnode_put(vp);
+ 		break;
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -5380,14 +5380,8 @@
+ 	 * 2. set a flag to mark it as requiring open-raw-encrypted semantics.
+ 	 */
+ 	if (flags & O_CREAT) {
+-		/* lower level kernel code validates that the class is valid before applying it. */
+-		if (class != PROTECTION_CLASS_DEFAULT) {
+-			/*
+-			 * PROTECTION_CLASS_DEFAULT implies that we make the class for this
+-			 * file behave the same as open (2)
+-			 */
+-			VATTR_SET(&va, va_dataprotect_class, class);
+-		}
++		/* peridot: Data is unencrypted; emulate class D by ignoring the requested class */
++		(void)class;
+ 	}
+ 
+ 	if (dpflags & (O_DP_GETRAWENCRYPTED | O_DP_GETRAWUNENCRYPTED | O_DP_AUTHENTICATE)) {
+--- a/bsd/vfs/vfs_attrlist.c
++++ b/bsd/vfs/vfs_attrlist.c
+@@ -4970,13 +4970,11 @@
+ 	 * Write the attributes if we have any.
+ 	 */
+ 	if (va.va_active != 0LL) {
+-		error = vnode_setattr(vp, &va, ctx);
+-		if ((error == EINVAL || error == ENOTSUP) &&
+-		    VATTR_IS_ACTIVE(&va, va_dataprotect_class) &&
+-		    vp->v_mount != NULL && !(vfs_flags(vp->v_mount) & MNT_CPROTECT)) {
++		/* peridot: ignore the data-protection class component of setattrlist */
++		if (VATTR_IS_ACTIVE(&va, va_dataprotect_class)) {
+ 			VATTR_CLEAR_ACTIVE(&va, va_dataprotect_class);
+-			error = (va.va_active != 0LL) ? vnode_setattr(vp, &va, ctx) : 0;
+-		}
++		}
++		error = (va.va_active != 0LL) ? vnode_setattr(vp, &va, ctx) : 0;
+ 		if (error != 0) {
+ 			VFS_DEBUG(ctx, vp, "ATTRLIST - ERROR: filesystem returned %d", error);
+ 			goto out_unbusy;

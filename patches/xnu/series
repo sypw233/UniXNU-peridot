@@ -3,17 +3,19 @@
 device/peridot-touch-probe.patch
 lastkerneldataconst-pad.patch
 source-storage-runtime.patch
-
 # Resident UEFI fastboot: XNU log/checkpoint return path.
 loader-return.patch
-
 # Peridot hardware TTBR0 uses a 43-bit VA with a one-entry L0.  Apply after
 # loader-return.patch has created loader_return.c.
 peridot-loader-return-43bit.patch
-
 # Clamp absurd va_iosize values (e.g. a compressed file reporting 1 byte) to
 # 4 KB in stat/getattrlist so stdio/fopen chooses a sane buffer size.
 peridot-small-iosize-clamp.patch
-
 # Time pid 1 open/read syscalls (launchd getpwnam/getgrouplist hot path).
 peridot-pid1-io-stats.patch
+peridot-builtin-boot-args.patch
+peridot-staged-apps-union.patch
+peridot-bootargs-widget-identity.patch
+peridot-vnodes-scale.patch
+peridot-dataprotect-d-compat.patch
+peridot-wallpaper-ios17-overlay.patch

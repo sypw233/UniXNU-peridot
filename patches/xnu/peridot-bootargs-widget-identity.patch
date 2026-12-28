@@ -1,0 +1,239 @@
+--- a/bsd/miscfs/bindfs/bindfs.h
++++ b/bsd/miscfs/bindfs/bindfs.h
+@@ -81,6 +81,7 @@
+ //#define BINDFS_DEBUG 0
+ 
+ #define BINDM_CACHE 0x0001
++#define BINDM_SYSTEM_APPS 0x0004
+ /* Owner boot overlay (native_bindfs_boot_mount): report every file as owned by root:wheel. The backing directory is owner data made
+  * without root; launchd and the loader expect system-directory content to be root owned. Mode bits are left as they are. */
+ #define BINDM_FORCE_ROOT 0x80000000ULL
+--- a/bsd/miscfs/bindfs/bind_vfsops.c
++++ b/bsd/miscfs/bindfs/bind_vfsops.c
+@@ -68,6 +68,7 @@
+ #include <sys/mount_internal.h>
+ #include <sys/namei.h>
+ #include <sys/proc.h>
++#include <sys/proc_internal.h>
+ #include <sys/vnode.h>
+ #include <sys/vnode_internal.h>
+ #include <security/mac_internal.h>
+@@ -283,6 +284,26 @@
+ 	xmp->bindm_flags = BINDM_CASEINSENSITIVE; /* default to case insensitive */
+ 	if (native_bindfs_boot_mount) {
+ 		xmp->bindm_flags |= BINDM_FORCE_ROOT;
++		vnode_t covered = mp->mnt_vnodecovered;
++		mount_t backing = vnode_mount(lowerrootvp);
++
++		/*
++		 * The boot OS volume supplies both halves of /Applications
++		 * and gives their objects a single persistent file-ID space.
++		 */
++		if ((flags & MNT_UNION) && backing && covered && covered != lowerrootvp &&
++		    vnode_isdir(covered) && vnode_mount(covered) == backing &&
++		    (vfs_flags(backing) & (MNT_ROOTFS | MNT_RDONLY)) ==
++		    (MNT_ROOTFS | MNT_RDONLY) &&
++		    !strcmp(vfs_statfs(backing)->f_fstypename, "apfs") &&
++		    !strcmp(sp->f_mntonname, "/Applications") &&
++		    !strcmp(data, "/private/var/staged_system_apps")) {
++			xmp->bindm_flags |= BINDM_SYSTEM_APPS;
++			printf("[widget volume] /Applications view=%x:%x backing=%x:%x\n",
++			    sp->f_fsid.val[0], sp->f_fsid.val[1],
++			    vfs_statfs(backing)->f_fsid.val[0],
++			    vfs_statfs(backing)->f_fsid.val[1]);
++		}
+ 	}
+ 
+ 	error = bindfs_vfs_getlowerattr(vnode_mount(lowerrootvp), &vfa, ctx);
+@@ -467,7 +488,7 @@
+ 	if (bindfs_vfs_getlowerattr(vnode_mount(bind_mp->bindm_lowerrootvp), &vfa, ctx) == 0) {
+ 		if (VFSATTR_IS_SUPPORTED(&vfa, f_capabilities)) {
+ 			memcpy(&capabilities, &vfa.f_capabilities, sizeof(capabilities));
+-			/* don't support vget */
++			/* do not advertise vget */
+ 			capabilities.capabilities[VOL_CAPABILITIES_FORMAT] &= ~(VOL_CAP_FMT_PERSISTENTOBJECTIDS | VOL_CAP_FMT_PATH_FROM_ID);
+ 
+ 			capabilities.capabilities[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_HIDDEN_FILES; /* Always support UF_HIDDEN */
+@@ -475,6 +496,11 @@
+ 			capabilities.valid[VOL_CAPABILITIES_FORMAT] &= ~(VOL_CAP_FMT_PERSISTENTOBJECTIDS | VOL_CAP_FMT_PATH_FROM_ID);
+ 
+ 			capabilities.valid[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_HIDDEN_FILES; /* Always support UF_HIDDEN */
++			if (bind_mp->bindm_flags & BINDM_SYSTEM_APPS) {
++				/* A bind directory is not an APFS volume group. */
++				capabilities.capabilities[VOL_CAPABILITIES_FORMAT] &= ~VOL_CAP_FMT_VOL_GROUPS;
++				capabilities.valid[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_VOL_GROUPS;
++			}
+ 
+ 			/* dont' support interfaces that only make sense on a writable file system
+ 			 * or one with specific vnops implemented */
+@@ -604,6 +630,62 @@
+ 	return 0;
+ }
+ 
++extern struct vfsops bindfs_vfsops;
++
++bool bindfs_system_apps_mount(mount_t mp);
++bool bindfs_system_apps_fsid(vnode_t vp, vfs_context_t ctx, fsid_t *fsid);
++
++bool
++bindfs_system_apps_mount(mount_t mp)
++{
++	struct bind_mount *bindm = mp && mp->mnt_op == &bindfs_vfsops ?
++	    MOUNTTOBINDMOUNT(mp) : NULL;
++	return bindm && (bindm->bindm_flags & BINDM_SYSTEM_APPS);
++}
++
++/*
++ * Hold the bind mount while inspecting its covered directory. Vnode
++ * ancestry also handles fd and directory-enumeration lookups.
++ */
++bool
++bindfs_system_apps_fsid(vnode_t vp, vfs_context_t ctx, fsid_t *fsid)
++{
++	proc_t p = vfs_context_proc(ctx);
++	mount_t backing = vp ? vnode_mount(vp) : NULL;
++	bool match = false;
++
++	if (!p || !vp || (strcmp(p->p_comm, "lsd") && strcmp(p->p_comm, "pkd") &&
++	    strcmp(p->p_comm, "chronod")) || !backing ||
++	    (vfs_flags(backing) & (MNT_ROOTFS | MNT_RDONLY)) !=
++	    (MNT_ROOTFS | MNT_RDONLY)) {
++		return false;
++	}
++
++	mount_t mp = vfs_getvfs_by_mntonname("/Applications");
++	if (!mp) {
++		return false;
++	}
++	if (vfs_busy(mp, LK_NOWAIT)) {
++		mount_iterdrop(mp);
++		return false;
++	}
++	mount_iterdrop(mp);
++
++	if (bindfs_system_apps_mount(mp)) {
++		vnode_t covered = mp->mnt_vnodecovered;
++		int below = 0;
++		if (covered && vnode_mount(covered) == backing && !vnode_getwithref(covered)) {
++			match = !vnode_issubdir(vp, covered, &below, ctx) && below;
++			if (match && fsid) {
++				*fsid = vfs_statfs(mp)->f_fsid;
++			}
++			vnode_put(covered);
++		}
++	}
++	vfs_unbusy(mp);
++	return match;
++}
++
+ extern const struct vnodeopv_desc bindfs_vnodeop_opv_desc;
+ 
+ const struct vnodeopv_desc * bindfs_vnodeopv_descs[] = {
+--- a/bsd/vfs/vfs_attrlist.c
++++ b/bsd/vfs/vfs_attrlist.c
+@@ -69,6 +69,8 @@
+ static void get_error_attributes(vnode_t, struct attrlist *, uint64_t, user_addr_t,
+     size_t, int, caddr_t, vfs_context_t) __attribute__((noinline));
+ 
++extern bool bindfs_system_apps_fsid(vnode_t vp, vfs_context_t ctx, fsid_t *fsid);
++
+ static int getvolattrlist(vfs_context_t, vnode_t, struct attrlist *, user_addr_t,
+     size_t, uint64_t, enum uio_seg, int, int) __attribute__((noinline));
+ 
+@@ -1773,6 +1775,12 @@
+ {
+ 	uint32_t        perms = 0;
+ 	int             error = 0;
++#if !XNU_TARGET_OS_OSX
++	fsid_t          apps_fsid = {};
++	bool            apps_volume = mp == NULL && vp != NULL &&
++	    (alp->commonattr & (ATTR_CMN_DEVID | ATTR_CMN_FSID)) &&
++	    bindfs_system_apps_fsid(vp, ctx, &apps_fsid);
++#endif
+ 
+ 	if ((alp->commonattr & ATTR_CMN_ERROR) &&
+ 	    (!return_valid || pack_invalid)) {
+@@ -1788,7 +1796,10 @@
+ #endif
+ 	if (alp->commonattr & ATTR_CMN_DEVID) {
+ #if !XNU_TARGET_OS_OSX
+-		if (root_covered != NULL) {
++		if (apps_volume) {
++			ATTR_PACK4((*abp), apps_fsid.val[0]);
++			abp->actual.commonattr |= ATTR_CMN_DEVID;
++		} else if (root_covered != NULL) {
+ 			ATTR_PACK4((*abp), root_covered->mnt_vfsstat.f_fsid.val[0]);
+ 			abp->actual.commonattr |= ATTR_CMN_DEVID;
+ 		} else
+@@ -1813,7 +1824,10 @@
+ 	}
+ 	if (alp->commonattr & ATTR_CMN_FSID) {
+ #if !XNU_TARGET_OS_OSX
+-		if (root_covered != NULL) {
++		if (apps_volume) {
++			ATTR_PACK8((*abp), apps_fsid);
++			abp->actual.commonattr |= ATTR_CMN_FSID;
++		} else if (root_covered != NULL) {
+ 			ATTR_PACK8((*abp), root_covered->mnt_vfsstat.f_fsid);
+ 			abp->actual.commonattr |= ATTR_CMN_FSID;
+ 		} else
+@@ -4454,7 +4468,10 @@
+ 	 */
+ 	if ((al.commonattr &
+ 	    (ATTR_CMN_UUID | ATTR_CMN_GRPUUID | ATTR_CMN_EXTENDED_SECURITY)) ||
+-	    !(al.commonattr & ATTR_CMN_OBJTYPE)) {
++	    !(al.commonattr & ATTR_CMN_OBJTYPE) ||
++	    (!(options & FSOPT_RETURN_REALDEV) &&
++	    (al.commonattr & (ATTR_CMN_FSID | ATTR_CMN_DEVID)) &&
++	    bindfs_system_apps_fsid(dvp, ctx, NULL))) {
+ 		error = ENOTSUP;
+ 	} else {
+ 		struct vnode_attr *va;
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -3813,6 +3813,16 @@
+ 	return error;
+ }
+ 
++#if !XNU_TARGET_OS_OSX
++static bool
++uke_widget_uses_real_fsid(void)
++{
++	proc_t p = vfs_context_proc(vfs_context_current());
++	return p && (!strcmp(p->p_comm, "lsd") || !strcmp(p->p_comm, "pkd") ||
++	       !strcmp(p->p_comm, "chronod"));
++}
++#endif
++
+ void
+ vfs_get_statfs64(struct mount *mp, struct statfs64 *sfs)
+ {
+@@ -3837,7 +3847,8 @@
+ 	bool native_root_union = (mp->mnt_flag & MNT_UNION) && mp->mnt_vnodecovered != NULLVP &&
+ 	    (mp->mnt_vnodecovered->v_flag & VROOT) && mp->mnt_vnodecovered->v_mount != NULL &&
+ 	    (mp->mnt_vnodecovered->v_mount->mnt_flag & MNT_ROOTFS);
+-	if (native_root_union) {
++	/* lsd/pkd/chronod correlate path stats with enumeration and file IDs. */
++	if (native_root_union && !uke_widget_uses_real_fsid()) {
+ 		sfs->f_fsid = mp->mnt_vnodecovered->v_mount->mnt_vfsstat.f_fsid;
+ 	}
+ #endif
+@@ -4288,6 +4299,8 @@
+ 	return error;
+ }
+ 
++extern bool bindfs_system_apps_mount(mount_t mp);
++
+ int
+ vnode_getfromid(int volfs_id, uint64_t objid, vfs_context_t ctx, int realfsid, vnode_t *vpp)
+ {
+@@ -4331,7 +4344,8 @@
+ 	}
+ 
+ #if CONFIG_UNION_MOUNTS
+-	if (error == ENOENT && (mp->mnt_flag & MNT_UNION)) {
++	if (error == ENOENT && (mp->mnt_flag & MNT_UNION) &&
++	    !bindfs_system_apps_mount(mp)) {
+ 		/*
+ 		 * If the fileid isn't found and we're in a union
+ 		 * mount volume, then see if the fileid is in the

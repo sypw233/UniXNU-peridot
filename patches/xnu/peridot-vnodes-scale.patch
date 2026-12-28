@@ -1,0 +1,35 @@
+diff --git a/bsd/dev/unix_startup.c b/bsd/dev/unix_startup.c
+index ec19ee7..5cf2f91 100644
+--- a/bsd/dev/unix_startup.c
++++ b/bsd/dev/unix_startup.c
+@@ -179,12 +179,26 @@ bsd_startupearly(void)
+ 			 * CONFIG_VNODES is set to 263168 for "medium" configurations (the default)
+ 			 * but can be smaller or larger.
+ 			 */
+-			desiredvnodes  = (int)(sane_size / 65536) + 1024;
++			{
++				uint64_t vnode_mem = sane_size;
++				if (vnode_mem < (uint64_t)4 * 1024 * 1024 * 1024) {
++					vnode_mem = mem_actual;
++				}
++				desiredvnodes = (int)(vnode_mem / 65536) + 1024;
+ #ifdef CONFIG_VNODES
+-			if (desiredvnodes > CONFIG_VNODES) {
+-				desiredvnodes = CONFIG_VNODES;
+-			}
++				/* Peridot has no kern.maxvnodes device-tree property. The
++				 * iPhoneOS xsmall CONFIG_VNODES=1024 cap collapses the pool,
++				 * exhausting vnodes and triggering continuous vnode jetsam.
++				 * Scale with RAM and keep a safe floor/ceiling instead.
++				 */
++				if (desiredvnodes < 16384) {
++					desiredvnodes = 16384;
++				}
++				if (desiredvnodes > 263168) {
++					desiredvnodes = 263168;
++				}
+ #endif
++			}
+ 		}
+ 		vnodes_sized = 1;
+ 	}
