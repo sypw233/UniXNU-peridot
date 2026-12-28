@@ -395,8 +395,8 @@ result = "Peridot touch board integration and probe."
 [[area]]
 id = "gpu"
 status = "implemented"
-components = ["Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform"]
-paths = ["drivers/Adreno740/**", "drivers/AdrenoMetal/**", "package/ShengGmu*", "package/Sm7675Llcc.h", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
+components = ["Adreno735", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform"]
+paths = ["drivers/Adreno735/**", "drivers/AdrenoMetal/**", "package/ShengGmu*", "package/Sm7675Llcc.h", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
 inputs = [
   "Adreno 735 / SM8635 Cliffs GPU, GMU, ZAP and SQE firmware, GPU OPP table, SMMU streams and power votes.",
   "Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and AirNir from the official catalog. Sm8635Platform is the SM8635 chip kit selected by board.toml and referenced by Adreno740 after the standalone chip split.",
