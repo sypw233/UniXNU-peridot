@@ -43,12 +43,12 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def pin_map_path() -> Path:
+def pin_map_path(pin_dir: Path) -> Path:
     for name in ('aligned-kernel.map.json', 'artifact-peridot-ios27-kernel.map.json'):
-        candidate = PIN_DIR / name
+        candidate = pin_dir / name
         if candidate.is_file():
             return candidate
-    raise SystemExit(f'pin map missing under {PIN_DIR}')
+    raise SystemExit(f'pin map missing under {pin_dir}')
 
 
 def main() -> int:
@@ -56,13 +56,16 @@ def main() -> int:
     parser.add_argument('--work-map', type=Path, default=DEFAULT_WORK_MAP)
     parser.add_argument('--native', type=Path, default=DEFAULT_NATIVE)
     parser.add_argument('--kernelcache', type=Path, default=DEFAULT_KC)
+    parser.add_argument('--pin-dir', type=Path, default=Path(os.environ.get('PERIDOT_PIN_DIR', str(PIN_DIR))))
+    parser.add_argument('--helper-map', type=Path,
+                        default=Path(os.environ.get('PERIDOT_HELPER_MAP', str(HELPER_MAP))))
     parser.add_argument('--allow-mismatch', action='store_true',
                         help='leave the work map alone when pin inputs do not match')
     parser.add_argument('--check-only', action='store_true',
                         help='report status without writing')
     args = parser.parse_args()
 
-    src = pin_map_path()
+    src = pin_map_path(args.pin_dir)
     payload = json.loads(src.read_text())
     inputs = payload.get('inputs') or {}
     if not args.native.is_file():
@@ -145,7 +148,7 @@ def main() -> int:
 
     args.work_map.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, args.work_map)
-    shutil.copy2(src, HELPER_MAP)
+    shutil.copy2(src, args.helper_map)
     for art in (DEVICE_ART, PORT_ART):
         art.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, art)

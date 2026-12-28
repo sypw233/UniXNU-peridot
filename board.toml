@@ -94,6 +94,12 @@ archives = [
 ]
 config_fragments = ["arch:configs/common.config", "soc:configs/sm8635.config", "os:configs/ipados.config"]
 patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+# Linux host-only XNU patches (kept opt-in so the generic CLI has no board-specific branches).
+linux_patches = ["scripts/linux/peridot-signed-null.patch", "scripts/linux/peridot-iig.patch"]
+
+[kernel.prelink]
+pairing_pin_script = "device:scripts/ensure-pairing-pin.py"
+pairing_pin_allow_mismatch = true
 
 [components]
 include = [
@@ -186,6 +192,8 @@ title = "peridot D17AP kernel diagnostics"
 dram_size = "0x80000000"
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = false
+# Entry-probe timer profile; board probe_env maps debug env vars to probe flags.
+timer_profile = "peridot"
 # Host-pinned identity of the real 208-byte payload configured below. The
 # payload is checked against this digest before the ADT is packaged.
 system_volume_auth_sha256 = "aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148"
@@ -254,6 +262,12 @@ kernel_args = [
   "sheng-disable-watchdogd=1",
   "sheng-lite=1",
 ]
+
+[payload.probe_env]
+PERIDOT_MAC_NOTIFY_GRID = ["--mac-notify-grid"]
+PERIDOT_MAC_NOTIFY_GRID_HOLD = ["--mac-notify-grid", "--mac-notify-grid-hold"]
+PERIDOT_AMFI_VTABLE_GRID_HOLD = ["--amfi-vtable-grid-hold"]
+PERIDOT_AMFI_GETTER_GRID_HOLD = ["--amfi-getter-grid-hold"]
 
 [payload.adt]
 chip_id = "0x8110"
