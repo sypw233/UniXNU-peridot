@@ -35,6 +35,8 @@ F:\other_project\
 | `drivers/GopFramebuffer` | `sypw233/GopFramebuffer` `peridot/ios27` | `02af01e` |
 | `drivers/RamBlock` | `sypw233/RamBlock` `main` | `d35966b` |
 
+GitHub Actions 的 Porting record 校验不调用官方可复用工作流：官方工作流固定检出 `UniXNU/UniXNU@main`，其 `components.toml` 尚未包含 `Sm8635Platform`，会报 `unknown component Sm8635Platform`。`.github/workflows/porting-record.yml` 改为检出固定提交 `68def626cf189ad04a605302a2a6e4e2bd6ccbc2` 的 `sypw233/UniXNU` 作为校验脚本与组件目录来源；更新核心固定提交时同步修改该 `ref`。上游合并 `Sm8635Platform` 后可改回官方可复用工作流。
+
 ## 同步官方上游
 
 在个人核心检出目录执行：

@@ -18,21 +18,21 @@ inputs = [
 configuration = [
   "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8635 and board.os_profile = ios-27.0.1-24A446.",
   "configs/peridot_defconfig selects source CoreCrypto 14, source libpthread, ArmDTPlatform, ArmCpu, source UFS storage diagnostics, volatile RAM Data, Peridot touch, Native Legacy Display and Native Adreno paths.",
-  "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4 and ArmSmmu4K.",
+  "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and Sm8635Platform.",
   "peridot board operations are board-kit code under package/, linked as kits/peridot in the assembled tree. SM8635 chip-level GMU, SMMU, LLCC, DTS, config and SoC XNU patches live in the standalone sibling repository UniXNU-sm8635-common; its kits/Sm8635Platform is selected by the Sm8635Platform catalog component.",
 ]
 procedure = [
   "Read https://unixnu.com/porting/device-repository and https://unixnu.com/porting/records before changing the board record.",
   "Run python3 scripts/porting-record.py check --device ../UniXNU-peridot from the paired UniXNU checkout.",
-  "Use the sypw233/UniXNU peridot/ios27 branch at commit a566132ec52d5c586dd4ef219c3746178a6ed4ee for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
+  "Use the sypw233/UniXNU peridot/ios27 branch at commit 68def626cf189ad04a605302a2a6e4e2bd6ccbc2 for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
 ]
 findings = [
   "Tables merge in ARM64, SoC, OS and device order. Arrays replace inherited values, so board.toml lists the complete component, fragment, archive and patch-series selections it needs.",
   "The board keeps the iOS 27.0.1 24A446 profile explicit because it targets the D17AP arm64e ABI while the hardware device tree remains peridot SM8635.",
-  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at 99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
+  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at 99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0. The chip repository is published at https://github.com/sypw233/UniXNU-sm8635-common with main pinned at 54435c971e47e7cd53ca4511a7c4a03cae93d5be; the local feed is kept for offline builds. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
   "[adt.chosen.bytes] system-volume-auth-blob is the 208-byte payload of the official 24A446 SystemVolume root-hash input and is pinned by SHA-256 aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148.",
   "BNCH is present only as an AppleImage4 structural property. The board does not invent root-snapshot-name, boot-nonce, apfs-preboot-uuid or a static boot-manifest-hash.",
-  "GitHub Actions calls the reusable official Porting record workflow. The repository carries the unixnu topic so the catalog can discover the published commit.",
+  "GitHub Actions runs the Porting record validation from the pinned sypw233/UniXNU core fork commit 68def626cf189ad04a605302a2a6e4e2bd6ccbc2 because Sm8635Platform is defined only in the fork components.toml, not yet in official UniXNU/UniXNU main. The repository carries the unixnu topic so the catalog can discover the published commit.",
   "Component snapshots under drivers/ and kits/XnuPrelink/ override the base submodules. XnuPrelink is synced from UniXNU/XnuPrelink 0ac4483f0ae82dda136c6fb831e43ddeb7924c30 with the peridot D17AP 24A446 fixture retained.",
   "board.toml [payload] pmgr_arg = sheng-pmgr tells payload.py which PMGR boot argument the board bridge in package/PeridotPower.cpp reads.",
   "scripts/build-peridot-entry.py now merges the full board ADT, including adt.defaults.u32, into kernel.macho.adt. Extracted ADTs for cb03916513, 137a998af2 and 7646316351 each contain vmm-present=1 and sleep-disabled=1 as 32-bit values.",
@@ -42,8 +42,8 @@ completion = [
   "The pinned core branch and device component snapshots reproduce the image, and shared changes are upstreamed before claiming a build from unmodified official main.",
 ]
 limits = [
-  "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at a566132ec52d5c586dd4ef219c3746178a6ed4ee, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
-  "The December 26 results apply to the recorded temporary images. Reproduction from a clean checkout requires the matching core and component revisions.",
+  "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at 68def626cf189ad04a605302a2a6e4e2bd6ccbc2, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
+  "The December 26 results apply to the recorded temporary images. Reproduction from a clean checkout requires the matching core and component revisions. The porting record workflow is pinned to core commit 68def62 so the validator catalog knows Sm8635Platform; bump it together with the documented core pin.",
 ]
 next_action = [
   "Pair this repository with the pinned core branch commit, run defconfig, fetch, status, tree and the porting record check, then record the resulting build output and hashes.",
@@ -63,6 +63,11 @@ result = "Recorded source revisions from the development build snapshot."
 kind = "source"
 reference = "configs/peridot_defconfig"
 result = "Board kernel options for source storage, volatile RAM Data, touch, display, GPU and diagnostics."
+
+[[area.evidence]]
+kind = "source"
+reference = ".github/workflows/porting-record.yml"
+result = "Porting record validation against the pinned sypw233/UniXNU core fork revision that defines Sm8635Platform."
 
 [[area]]
 id = "firmware"
