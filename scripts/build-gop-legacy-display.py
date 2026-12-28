@@ -322,6 +322,7 @@ adreno_includes = [
     '-I', str(ROOT / 'drivers/Adreno740'),
     '-I', str(ROOT / 'build/sheng-gmu'),
     '-I', str(ROOT / 'build/sheng-gpu-smmu'),
+    '-I', str(ROOT / 'kits/Sm8635Platform'),
     '-I', str(ROOT / 'kits/peridot'),
     '-I', str(ROOT / 'kits/AdrenoFirmware'),
     '-I', str(ROOT / 'kits/AdrenoPM4'),

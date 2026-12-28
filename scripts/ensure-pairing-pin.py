@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -83,13 +84,54 @@ def main() -> int:
     print('pin_inputs', inputs)
 
     if inputs != expected:
-        message = ('pairing pin inputs do not match current native/kernelcache; '
-                   'refusing to install a stale map that emit_prelink would reject')
-        if args.allow_mismatch:
-            print('MISMATCH allow_mismatch=1; work map unchanged')
-            print(message)
-            return 0
-        raise SystemExit(message)
+        print('pin inputs changed; rebasing pin from current fresh work map')
+        repair = Path('/mnt/f/other_project/UniXNU-peridot/scripts/repair-pairing-map.py')
+        tree = args.native.parents[4]
+        reference = tree / 'build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf'
+        matcher = tree / 'kits/XnuPrelink/fileset_match.py'
+        if not args.check_only and repair.is_file() and reference.is_file() and matcher.is_file():
+            fresh = args.work_map
+            fresh_inputs = None
+            if fresh.is_file():
+                fresh_inputs = (json.loads(fresh.read_text()).get('inputs') or {})
+            temporary = None
+            if fresh_inputs != expected:
+                temporary = args.work_map.with_suffix('.fresh.json')
+                fresh = temporary
+                subprocess.run([
+                    sys.executable, str(matcher),
+                    '--entry', 'com.apple.kernel',
+                    '--reference-kernel', str(reference),
+                    '--out', str(fresh),
+                    str(args.kernelcache), str(args.native),
+                ], check=True)
+            try:
+                subprocess.run([
+                    sys.executable, str(repair),
+                    '--pin', str(src),
+                    '--fresh', str(fresh),
+                    '--native', str(args.native),
+                    '--kernelcache', str(args.kernelcache),
+                    '--reference', str(reference),
+                    '--apply',
+                ], check=True)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            payload = json.loads(src.read_text())
+            inputs = payload.get('inputs') or {}
+            if inputs != expected:
+                raise SystemExit('pairing pin auto-repair did not produce matching inputs')
+            print('auto-repaired pin', sha256(src),
+                  len(payload.get('functions', {})), len(payload.get('data', {})))
+        else:
+            message = ('pairing pin inputs do not match current native/kernelcache; '
+                       'refusing to install a stale map that emit_prelink would reject')
+            if args.allow_mismatch:
+                print('MISMATCH allow_mismatch=1; work map unchanged')
+                print(message)
+                return 0
+            raise SystemExit(message)
 
     before = None
     if args.work_map.is_file():

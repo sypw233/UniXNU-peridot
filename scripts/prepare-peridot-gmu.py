@@ -7,7 +7,7 @@ Two modes, both CPU-only and without device I/O:
             scripts/data/peridot-gpu-inputs.json (the recorded board facts).
   default   read that JSON and board.toml, validate the firmware pins if the
             files are present, and write the generated headers consumed by
-            kits/peridot/ShengGmu.c:
+            kits/Sm8635Platform/ShengGmu.c:
 
               build/sheng-gmu/ShengGmuSource.h
               build/sheng-gmu/ShengGmuVotesSource.h

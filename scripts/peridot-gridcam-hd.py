@@ -142,7 +142,7 @@ def capture(folder):
         )
         transform = cv2.getPerspectiveTransform(source, destination)
         start = time.monotonic()
-        count = int(metadata.get("watchdog_max_seconds", 60)) + 16
+        count = int(os.environ.get("PERIDOT_CAMERA_SECONDS") or metadata.get("watchdog_max_seconds", 540)) + 16
         for index in range(count * fps):
             if (folder / "android-returned").exists() or (folder / 'stop-camera').exists():
                 break
