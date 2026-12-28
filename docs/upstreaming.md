@@ -1,13 +1,13 @@
 # 上游边界、配套核心分支与组件快照
 
-本仓库只发布 peridot 设备层. 官方 `UniXNU/UniXNU` 始终作为只读上游, 不修改也不推送. peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支, 当前固定提交为 `d97693c523f00fc9527e485fe6c5694ae23b4df3`, 已合并官方 `main` 的 `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a` 并将 `ios-27.0.1-24A446` prelink 内核恢复为 `DEVELOPMENT`.
+本仓库只发布 peridot 设备层. 官方 `UniXNU/UniXNU` 始终作为只读上游, 不修改也不推送. peridot 必需的共享改动保存在个人核心 fork `sypw233/UniXNU` 的 `peridot/ios27` 分支, 当前固定提交为 `68def626cf189ad04a605302a2a6e4e2bd6ccbc2`, 已合并官方 `main` 的 `4a9aab78c1f42c1819ad8e994da7743e4ad1e14a` 并将 `ios-27.0.1-24A446` prelink 内核恢复为 `DEVELOPMENT`.
 
 本地工作区保持三个仓库并列：
 
 ```text
 F:\other_project\
   UniXNU\                 # sypw233/UniXNU，个人 fork
-  UniXNU-sm8635-common\   # 独立 SM8635 芯片仓库（本地，待发布）
+  UniXNU-sm8635-common\   # 独立 SM8635 芯片仓库，sypw233/UniXNU-sm8635-common
   UniXNU-peridot\         # sypw233/UniXNU-peridot，唯一设备仓库
 ```
 
@@ -26,6 +26,14 @@ F:\other_project\
 - `docs/zh/porting/peridot-*.md` 等 peridot 适配文档。
 
 这些改动可以直接使用个人分支，也可以在后续整理后分别回流官方 UniXNU 或对应组件仓库。在回流之前，干净构建必须固定到上述核心提交。
+
+核心 fork 的 `.gitmodules` 将 peridot 修改过的三个子模块指向个人 fork，使 `peridot/ios27` 的子模块固定提交可被检出：
+
+| 子模块 | Fork 与分支 | 固定提交 |
+| --- | --- | --- |
+| `drivers/ArmCpu` | `sypw233/ArmCpu` `peridot/ios27` | `026a955` |
+| `drivers/GopFramebuffer` | `sypw233/GopFramebuffer` `peridot/ios27` | `02af01e` |
+| `drivers/RamBlock` | `sypw233/RamBlock` `main` | `d35966b` |
 
 ## 同步官方上游
 
@@ -57,14 +65,14 @@ git merge main
 | `drivers/DarwinBoot/` | peridot 源码快照，包含 arm64e v0 MH_FILESET 成员解析修正 |
 | `kits/XnuPrelink/` | UniXNU/XnuPrelink `0ac4483f0ae82dda136c6fb831e43ddeb7924c30`，另保留 D17AP 24A446 fixture |
 
-SM8635 芯片级支持已拆分到独立仓库 `UniXNU-sm8635-common`，不再复用或覆盖 SM8550 的共享目录。该仓库拥有：
+SM8635 芯片级支持已拆分到独立仓库 [`sypw233/UniXNU-sm8635-common`](https://github.com/sypw233/UniXNU-sm8635-common)（`main` 固定提交 `54435c971e47e7cd53ca4511a7c4a03cae93d5be`），不再复用或覆盖 SM8550 的共享目录。该仓库拥有：
 
 - `configs/sm8635.config`：SM8635 内核配置片段。
 - `dts/sm8635.dtsi`：SM8635 CPU、GIC、timer、UFS、GPU、GMU 与 SMMU 硬件描述；peridot 设备树通过 `soc:dts` 引用。
 - `patches/xnu/series` 与 `patches/xnu-12377/series`：SM8635 的 8 核 SMP 与 PMGR 电源补丁。
 - `kits/Sm8635Platform/`：SM8635 的 `ShengGmu*`、`ShengGpuSmmu*` 和 `Sm7675Llcc.h`，在构建树中链接为 `kits/Sm8635Platform/`，由核心目录的 `Sm8635Platform` 组件选择。
 
-`feeds.toml` 通过相邻本地源 `../UniXNU-sm8635-common` 引用该仓库；发布后把 `local` 换成 `git` URL 与固定 commit 即可。`board.toml` 使用 `soc_source = "sm8635"`，`components.toml` 注册 `Sm8635Platform`，peridot `package/` 只保留设备板级代码与诊断工具。
+`feeds.toml` 当前通过相邻本地源 `../UniXNU-sm8635-common` 引用该仓库以便离线构建；改为远程源时把 `local` 换成 `git = "https://github.com/sypw233/UniXNU-sm8635-common.git"` 与 `commit = "54435c971e47e7cd53ca4511a7c4a03cae93d5be"`（核心仓库 `components.toml` 的 `Sm8635Platform` 组件已固定到该提交）。`board.toml` 使用 `soc_source = "sm8635"`，`components.toml` 注册 `Sm8635Platform`，peridot `package/` 只保留设备板级代码与诊断工具。
 
 ## 不进入公开仓库的输入
 

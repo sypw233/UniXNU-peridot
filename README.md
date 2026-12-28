@@ -4,7 +4,7 @@
 
 `peridot` 的独立 UniXNU 设备仓库，目标设备为小米 POCO F6 / Redmi Turbo 3（高通 SM8635，代号 `peridot`）。仓库包含板级配置、SM8635/Cliffs 板级代码、设备补丁、修改后的组件快照、诊断工具和适配记录。
 
-SM8635 芯片级支持已拆分到独立仓库 `UniXNU-sm8635-common`，通过 [feeds.toml](feeds.toml) 的本地源引用同级的 `../UniXNU-sm8635-common`。该仓库负责 `configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁和 `kits/Sm8635Platform/`；本设备仓库只保留 peridot 板级配置、设备补丁、组件快照和板级代码。
+SM8635 芯片级支持已拆分到独立仓库 [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common)（`main` 固定提交 `54435c971e47e7cd53ca4511a7c4a03cae93d5be`），当前通过 [feeds.toml](feeds.toml) 的本地源引用同级的 `../UniXNU-sm8635-common`。该仓库负责 `configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁和 `kits/Sm8635Platform/`；本设备仓库只保留 peridot 板级配置、设备补丁、组件快照和板级代码。
 
 目标系统为 **iOS 27.0.1（`24A446`）**，使用 D17AP arm64e 内核和 ADT ABI，硬件设备树保持 peridot。
 
@@ -53,7 +53,7 @@ SM8635 芯片级支持已拆分到独立仓库 `UniXNU-sm8635-common`，通过 [
 
 ## 构建
 
-完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，当前固定提交为 `d97693c523f00fc9527e485fe6c5694ae23b4df3`。
+完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，当前固定提交为 `68def626cf189ad04a605302a2a6e4e2bd6ccbc2`。
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) 仅作为只读上游，未修改的官方 `main` 无法单独构建完整镜像。构建入口、共享改动边界和组件来源见 [docs/upstreaming.md](docs/upstreaming.md)。
 
@@ -65,7 +65,7 @@ SM8635 芯片级支持已拆分到独立仓库 `UniXNU-sm8635-common`，通过 [
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | 官方核心上游，提供构建工具、组件目录、OS profile 和移植规范。 |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | 个人核心 fork 的上游同步分支，不承载 peridot 设备定制。 |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | 承载 peridot 所需的 OS profile、共享补丁、工具链调整和构建钩子。 |
-| `UniXNU-sm8635-common`（本地独立仓库） | SM8635 芯片级支持：`configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁与 `kits/Sm8635Platform/`。 |
+| [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common) | SM8635 芯片级支持：`configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁与 `kits/Sm8635Platform/`（`main` 固定提交 `54435c9`）。 |
 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI 固件上游，提供 peridotPkg 和 DarwinBoot 固件环境。 |
 
 ## 致谢

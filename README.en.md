@@ -4,7 +4,7 @@
 
 Independent UniXNU device repository for the Xiaomi POCO F6 / Redmi Turbo 3 (`peridot`, Qualcomm SM8635). It contains the board configuration, SM8635/Cliffs board code, device patches, modified component snapshots, diagnostic tools and porting records.
 
-SM8635 chip-level support has moved to the standalone `UniXNU-sm8635-common` repository, referenced from [feeds.toml](feeds.toml) as the sibling local source `../UniXNU-sm8635-common`. That repository owns `configs/sm8635.config`, `dts/sm8635.dtsi`, the SoC XNU patches and `kits/Sm8635Platform/`; this device repository keeps peridot board configuration, device patches, component snapshots and board code.
+SM8635 chip-level support has moved to the standalone [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common) repository (`main` pinned at `54435c971e47e7cd53ca4511a7c4a03cae93d5be`), currently referenced from [feeds.toml](feeds.toml) as the sibling local source `../UniXNU-sm8635-common`. That repository owns `configs/sm8635.config`, `dts/sm8635.dtsi`, the SoC XNU patches and `kits/Sm8635Platform/`; this device repository keeps peridot board configuration, device patches, component snapshots and board code.
 
 Target system: **iOS 27.0.1 (`24A446`)** with the D17AP arm64e kernel and ADT ABI. The hardware device tree remains peridot.
 
@@ -53,7 +53,7 @@ The authoritative subsystem records, evidence and limits are in [porting.toml](p
 
 ## Build
 
-A complete build requires this repository together with the `peridot/ios27` branch of the companion core repository [sypw233/UniXNU](https://github.com/sypw233/UniXNU), currently pinned at `d97693c523f00fc9527e485fe6c5694ae23b4df3`.
+A complete build requires this repository together with the `peridot/ios27` branch of the companion core repository [sypw233/UniXNU](https://github.com/sypw233/UniXNU), currently pinned at `68def626cf189ad04a605302a2a6e4e2bd6ccbc2`.
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) is the read-only upstream. Unmodified official `main` cannot build the complete image on its own. Build entry points, shared-change boundaries and component origins are documented in [docs/upstreaming.md](docs/upstreaming.md).
 
@@ -65,7 +65,7 @@ A complete build requires this repository together with the `peridot/ios27` bran
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | Official core upstream for build tools, the component catalog, OS profiles and porting conventions. |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | Upstream-sync branch of the personal core fork. It carries no peridot device customization. |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | Carries the OS profile, shared patches, toolchain adjustments and build hooks required by peridot. |
-| `UniXNU-sm8635-common` (local standalone repository) | SM8635 chip support: `configs/sm8635.config`, `dts/sm8635.dtsi`, SoC XNU patches and `kits/Sm8635Platform/`. |
+| [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common) | SM8635 chip support: `configs/sm8635.config`, `dts/sm8635.dtsi`, SoC XNU patches and `kits/Sm8635Platform/` (`main` pinned at `54435c9`). |
 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI firmware upstream providing the peridotPkg and DarwinBoot environment. |
 
 ## Acknowledgements
