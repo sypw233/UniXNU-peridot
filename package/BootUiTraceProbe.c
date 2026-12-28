@@ -40,7 +40,7 @@ struct bt_prev {uint64_t tid,at,cpu;uint32_t cs;};
 #define BT_HOT_MIN_RATE 50
 #define BT_HOT_FRAMES 18
 #define BT_CPU 4
-struct bt_hotrow {unsigned rate,cpu;char role;int peer;uint64_t tid,pc,lr,frames[BT_HOT_FRAMES],kernel[BT_KFRAMES];unsigned state,hint;int pri;uint64_t event,trap,args[3];};
+struct bt_hotrow {unsigned rate,cpu;char role;int peer;uint64_t tid,pc,lr,frames[BT_HOT_FRAMES],kernel[BT_KFRAMES];unsigned state,hint;int pri;uint64_t event,trap,args[3];char tag[40];};
 static uint64_t sample_k[BT_MAX_THREADS][BT_KFRAMES],sample_event[BT_MAX_THREADS];
 static unsigned sample_state[BT_MAX_THREADS],sample_hint[BT_MAX_THREADS];static int sample_pri[BT_MAX_THREADS];
 // Where a blocked thread sits in the kernel: the link register and frame chain its context switch saved (the thread is not running while
@@ -108,6 +108,8 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
  ipc_space_t space=task->itk_space;if(space)is_reference(space);
  uint64_t images=task_get_all_image_info_addr(task);
  unsigned count=0,visited=0;thread_t thread;
+ uint64_t sample_name_ptr[BT_MAX_THREADS];char sample_tag[BT_MAX_THREADS][40];
+ memset(sample_name_ptr,0,sizeof(sample_name_ptr));memset(sample_tag,0,sizeof(sample_tag));
  queue_iterate(&task->threads,thread,thread_t,task_threads) {
   if(visited++>=BT_MAX_THREADS){draft_omitted+=(unsigned)task->thread_count-BT_MAX_THREADS;break;}
   bool irq=ml_set_interrupts_enabled(false);
@@ -121,10 +123,23 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
    e->trap=(uint64_t)get_saved_state_reg(state,16);
    for(unsigned reg=0;reg<8;++reg)e->regs[reg]=(uint64_t)get_saved_state_reg(state,reg);
    if((e->pc && !bt_user(e->pc,4)) || (e->lr && !bt_user(e->lr,4)))e->error=2;
+   // For launchd, x23 is callee-saved across its XPC endpoint lookup handler and libc getgrouplist path.
+   // Only remember the pointer here: reading user memory faults/blocks and must not run with IRQs off or sched_lock held.
+   if(role==0) {
+    uint64_t sptr=(uint64_t)get_saved_state_reg(state,23);
+    if(bt_user(sptr,4))sample_name_ptr[count-1]=sptr;
+   }
   }
   thread_unlock(thread);ml_set_interrupts_enabled(irq);
  }
  task_unlock(task);
+ if(role==0)for(unsigned i=0;i<count;++i)if(sample_name_ptr[i]) {
+  char s[40]={0};
+  if(!read_user(map,sample_name_ptr[i],s,sizeof(s)-1)) {
+   unsigned k=0;for(;k<sizeof(s)-1 && s[k];++k)if((unsigned char)s[k]<0x20||(unsigned char)s[k]>0x7e)break;
+   if(k>=2 && k<sizeof(s)-1)memcpy(sample_tag[i],s,sizeof(sample_tag[0]));
+  }
+ }
  // No thread pointers or suspended threads survive collection. The copied FP
  // can race with a running task, so malformed/changed chains are reported.
  for(unsigned i=0;i<count;++i) {
@@ -172,6 +187,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
      struct bt_hotrow *row=&cpu_draft[role][at];memset(row,0,sizeof(*row));
      row->rate=rate;row->cpu=cpu;row->role=samples[i].role;row->peer=samples[i].peer;row->tid=sample_tid[i];
      row->pc=samples[i].pc;row->lr=samples[i].lr;
+     memcpy(row->tag,sample_tag[i],sizeof(row->tag));
      memcpy(row->kernel,sample_k[i],sizeof(row->kernel));row->event=sample_event[i];row->state=sample_state[i];row->hint=sample_hint[i];row->pri=sample_pri[i];
      {struct bt_entry deep=samples[i];deep.error=0;bt_walk_n(&deep,read_user,map,row->frames,BT_HOT_FRAMES);}
     }
@@ -182,6 +198,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
      struct bt_hotrow *row=&trap_draft[role][t];if(row->tid)continue;
      row->rate=rate?rate:1;row->role=samples[i].role;row->peer=samples[i].peer;row->tid=sample_tid[i];
      row->pc=samples[i].pc;row->lr=samples[i].lr;
+     memcpy(row->tag,sample_tag[i],sizeof(row->tag));
      memcpy(row->kernel,sample_k[i],sizeof(row->kernel));row->event=sample_event[i];row->state=sample_state[i];row->hint=sample_hint[i];row->pri=sample_pri[i];
      row->trap=samples[i].trap;for(unsigned a=0;a<3;++a)row->args[a]=samples[i].regs[a];
      {struct bt_entry deep=samples[i];deep.error=0;bt_walk_n(&deep,read_user,map,row->frames,BT_HOT_FRAMES);}
@@ -197,6 +214,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
       struct bt_hotrow *row=&hot_draft[role][at];memset(row,0,sizeof(*row));
       row->rate=rate;row->role=samples[i].role;row->peer=samples[i].peer;row->tid=sample_tid[i];
       row->pc=samples[i].pc;row->lr=samples[i].lr;
+      memcpy(row->tag,sample_tag[i],sizeof(row->tag));
       memcpy(row->kernel,sample_k[i],sizeof(row->kernel));row->event=sample_event[i];row->state=sample_state[i];row->hint=sample_hint[i];row->pri=sample_pri[i];
       {struct bt_entry deep=samples[i];deep.error=0;bt_walk_n(&deep,read_user,map,row->frames,BT_HOT_FRAMES);}   /* deeper than the grouped 8 frames: names the thread */
      }
@@ -292,6 +310,7 @@ static unsigned hot_row(const struct bt_hotrow *r,unsigned pid,char rows[][120],
   r->role?r->role:'?',pid,r->tid,r->rate,r->peer,r->pc,r->lr);
  for(unsigned i=0;i<4 && at>0 && at<119;++i)at+=snprintf(rows[n]+at,120-at," %llx",r->frames[i]);
  ++n;
+ if(r->tag[0] && n<max)snprintf(rows[n++],120,"HOTX %llx x23=%.32s",r->tid,r->tag);
  if(n<max) {
   int more=snprintf(rows[n],120,"HOT+ %llx",r->tid);
   for(unsigned i=4;i<BT_HOT_FRAMES && more>0 && more<110;++i)more+=snprintf(rows[n]+more,120-more," %llx",r->frames[i]);
