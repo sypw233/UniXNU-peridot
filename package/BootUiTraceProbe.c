@@ -151,7 +151,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
    // In launchd lookup (0x10003692c) name is kept in x23; the callee 0x100037028 moves name to x19
    // and keeps domain in x20. Only remember pointers here: reading user memory faults/blocks and must not run with IRQs off or sched_lock held.
    if(role==0) {
-    uint64_t p19=(uint64_t)get_saved_state_reg(state,19),p20=(uint64_t)get_saved_state_reg(state,20);
+    uint64_t p19=(uint64_t)get_saved_state_reg(state,23),p20=(uint64_t)get_saved_state_reg(state,20);
     if(bt_user(p19,4))sample_p19[count-1]=p19;
     if(bt_user(p20,4))sample_p20[count-1]=p20;
    }
@@ -174,7 +174,7 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
     unsigned k=0;for(;k<sizeof(b)-1 && b[k];++k)if((unsigned char)b[k]<0x20||(unsigned char)b[k]>0x7e)break;
     ok_b=k>=2 && k<sizeof(b)-1;b[k]=0;
    }
-   if(ok_a || ok_b)snprintf(sample_tag[i],sizeof(sample_tag[i]),"x19=%.16s x20=%.10s",ok_a?a:"",ok_b?b:"");
+   if(ok_a || ok_b)snprintf(sample_tag[i],sizeof(sample_tag[i]),"x23=%.16s x20=%.10s",ok_a?a:"",ok_b?b:"");
   }
  }
  // No thread pointers or suspended threads survive collection. The copied FP
