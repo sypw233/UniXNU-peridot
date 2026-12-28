@@ -34,7 +34,7 @@ kernel = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.u
 slide = "-0x1000000"
 kernelcache_sha256 = "349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3"
 extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--allow-missing"]
-regression_policy = "scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json"
+regression_policy = "device:scripts/policies/ios-27.0.1-24A446-v57ap/prelink-regression.json"
 # Initial V57AP roots candidate: KERFAND 46-entry list with ! exclusions.
 # Keep this set until the first V57AP prelink log reports missing/unused roots.
 roots = [
