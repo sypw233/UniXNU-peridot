@@ -2358,6 +2358,25 @@ static void writer(void *arg, wait_result_t result) {
     if (h.gpt_last != h.gpt_open) {
       boot_log_state = 4;
       boot_log_phase_set(LogPhaseStopped, boot_log_rounds, now, boot_log_errors);
+      // Stopping log writes must not disarm sheng-autoreset: a diag export can change the GPT
+      // generation before the reset deadline, and returning here used to strand the device.
+      while (autoreset && !reset_tried) {
+        const unsigned rnow = (unsigned)((log_ticks() - start) / f);
+        snprintf(boot_log_autoreset_text, sizeof boot_log_autoreset_text,
+                 "armed=%us probe_ok=%d tried=%d tried_at=%us held_by_write_errors=%u diag_export_at=%us diag_full=%u log_sync=%u now=%us (logging stopped: gpt changed)",
+                 autoreset, reset_ok, reset_tried, reset_tried_at, reset_held, diag_at, diag_full, log_sync, rnow);
+        if (rnow >= autoreset) {
+          reset_tried = 1; reset_tried_at = rnow;
+          if (!reset_ok) strlcpy(boot_log_reset_result, "autoreset skipped: the probe found no writable cell", sizeof boot_log_reset_result);
+          else {
+            int rc = boot_reset_bootloader(boot_log_reset_result, sizeof boot_log_reset_result);
+            char tail[24]; snprintf(tail, sizeof tail, " (returned %d)", rc);
+            strlcat(boot_log_reset_result, tail, sizeof boot_log_reset_result);
+          }
+        }
+        IOSleep(LogPeriodMs);
+        boot_log_heartbeat_sleep(next_round, rnow, 0, LogHeartbeatStageSleepDone);
+      }
       return;
     }
     snprintf(boot_log_autoreset_text, sizeof boot_log_autoreset_text,

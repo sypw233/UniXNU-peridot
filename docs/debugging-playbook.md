@@ -72,3 +72,67 @@
 3. **按 D17AP ABI 生成 HID 声明。** 对照 `scripts/hid-device-24A446-d17ap.json`，核对虚表槽 181 的 `IOHIDDevice::handleReport(IOMemoryDescriptor *, IOHIDReportType, IOOptionBits)`。保留枚举类型 `IOHIDReportType`，核对 PAC diversity `0xd548`。
 4. **验证内核驱动匹配。** `HidInputProbe.cpp` 通过 `IOCatalogue::addDrivers` 注册内核 `IOHIDEventDriver` 的 SPI personality，匹配 `IOHIDInterface`、usage page 13、usage 4，绕过 DriverKit。用 `peridot-hid: IOHIDEventDriver matched touch service` 确认绑定。另查 `tp:c` 和 `hid:tx`，其中 `r=0` 表示提交成功，`e=3` 表示边沿钩子安装成功。该钩子也支持 `AppleUserHIDEventService`，需单独核对匹配日志。
 5. **核对实际打包入口。** 先查 `payload.__file__`，避免旧 FAT16 helper 遮蔽核心脚本。确认 `--no-display-grid` 传到 `patch-xnu-entry-probe.py`，并在 `peridot-caller.S` 启用 `NO_DISPLAY_GRID`。检查 `show_grid` 保存状态后跳到 `park`，再以实机帧检查绿条和方格。
+
+## 8. Pairing-Pin 自动重映射错绑地址：原因、修复与校验
+
+### 原因
+
+`helpers/pairing-pin/rebase-pairing-pin.py` 在把旧 pin rebase 到新 native 内核时，对 pin 独有 key（pin-only key）只做了一次“符号名 -> 地址”解析：
+
+1. 用 `llvm-nm --defined-only`（实际调用 `llvm-nm -n`）按**符号名**查唯一地址；
+2. 只把旧条目的 `entry.addend` 加到这个符号地址上；
+3. 没有把旧 key 原本相对符号起点的**文件内偏移**带入新地址。
+
+这对函数 key 通常成立，因为函数 key 基本等于符号起点；但 `restored-content` / `restored-refs` 条目记录的是字符串池、常量表、跳转表、对象/表项\*\*内部\*\*的精确地址。链接器只给这些表暴露一个符号起始地址，同一符号下的多个 key 在旧 pin 中各自指向 `符号起点 + 不同偏移`。脚本按符号名解析后，把这些 key 全部折叠到符号起点再加各自 addend，于是同一符号下的多个 key 被错绑到同一个（或偏移错误的）native 地址。
+
+已经确认的 21 个错绑条目分布：
+
+| 符号 | 错绑条目数 |
+| --- | --- |
+| `___doprnt.digits` | 5 |
+| `_sysctl_bootobjectspath.kAsciiHexChars` | 4 |
+| `__ZL21__CFPLDataEncodeTable` | 4 |
+| `_kmem_ranges` | 3 |
+| `_shot_at` | 3 |
+| `_topology_info` | 1 |
+| `__ZTV18IONVRAMCHRPHandler` | 1 |
+
+示例：`__ZL21__CFPLDataEncodeTable` 的旧 key `0x70b0ed3/0x70b0f13/0x70b0f18` 被折叠到旧符号起点 `0x70b0e18 + addend`；修正后新 native 应分别为 `0x7170a62/0x7170aa2/0x7170aa7`。
+
+### 正确处理办法
+
+对 restored data 类 pin-only key，用“相对符号起点偏移”重建 native 地址：
+
+```text
+new_native = new_nm_symbol + (old_pin_native - old_nm_symbol)
+```
+
+其中 `old_nm_symbol` 必须来自**旧 native**（与旧 pin 同一次链接），`new_nm_symbol` 来自新 native，不能用新 native 直接加旧 addend。`out/_make_corrected_pin.py` 即按该公式修正了全部 21 项 restored data 条目，结果 pin 为 9543 functions / 794 data，SHA-256 `aeea16a6...`。
+
+同时对 common key 保留 fresh matcher 结果，但增加完整性与碰撞校验：
+
+- 校验符号名与映射地址匹配，不静默用 `addend` 折叠；
+- 若多个不同 key 指向同一个 native 地址，且它们来自 restored 集合或位于同一数据符号内部，必须拒绝或走内容验证（在旧/新 native 中比对字节，而不是仅按符号名猜测）；
+- 重跑 `ensure-pairing-pin.py` 与 `emit_prelink.py` 前，核对 `inputs.native_sha256` 和 `reference_sha256` 都同步更新，避免缓存旧 map 后回退到数百个 stub。
+
+### 已排除的错误结论
+
+修正 21 项错绑后重新 prelink 47f 内核，得到的 SHA-256 仍是 `47f49558...`，与修正前完全一致（0 unresolved、86 stubbed）。这说明这些 restored data 的 pin 折叠不是当时 47f 卡在 UEFI 菜单的根因；47f 的早期挂死应继续从补丁/内核入口差异定位。后续处理 pin 错绑仍需保留上述公式与碰撞校验，避免在其它构建中静默带入错误地址。
+
+## 9. 内置 `PE_builtin_boot_args` 未生效：根因、修复与真机验证
+
+- **现象**：`owner-staged-apps=1`、`owner-dataprotect=1`、`sheng-disable-jobs=com.apple.cameracaptured` 等常驻参数写在 `package/BootWatchdogPolicy.c` 的 `PE_builtin_boot_args[]` 中，但 iOS 27 XNU 的 `PE_parse_boot_argn()` / `PE_parse_boot_arg_str()` 只查询 `PE_boot_args()` 命令行，从不查询内建串；因此 staged system apps 不挂载、应用缺失，相关开关实际失效。
+- **修复**：在 `pexpert/gen/bootargs.c` 增加弱定义 `PE_builtin_boot_args[] = ""`，并在 `PE_parse_boot_argn()` 与 `PE_parse_boot_arg_str()` 的命令行未命中时回退解析 `PE_builtin_boot_args`（补丁 `patches/xnu/peridot-builtin-boot-args.patch`）。链接时由 `BootWatchdogPolicy.c` 的强定义覆盖，命令行参数仍优先。
+- **验证（2026-12-27，capture `20261227-151934-ea3d11fc36`，kernel native `53464a3b...` → prelinked `8c9577bd...`）**：
+  - 使用 `--timer --watchdog-idle 240 --watchdog-max 270 --watchdog-grace 15 --sheng-autoreset 220 --kernel-arg cpumask=0xfd` 打包（镜像 `ea3d11fc...`，内核参数 996 字节）；
+  - 持久 BootLog 新鲜写入：`[widget volume] /Applications view=2f000001:17 backing=1000008:18` 在 26.98s 出现，`/Applications` union 已带 `BINDM_SYSTEM_APPS`；`/Applications/MobileNotes.app/PlugIns/...`、`com.apple.mobileslideshow` 等 staged 应用被启动，SpringBoard pid=29 与 backboardd pid=49 在 81s 左右存活；
+  - 设备在 `elapsed=245.31s` 自动返回 fastboot 并成功拉回 BootLog， 已验证 CPU1 看门狗与内核 sheng-autoreset 自动恢复链路有效，无需人工重启。
+- **注意**：同一天的旧失败入口 `3cbccf1a...`（kernel native `a33d3b2c...`）在 UEFI 阶段挂死且从未写 BootLog；重建为 `8c9577bd...` 后早期启动正常。失败轮与成功轮的入口段布局/ADT/参数仅差 `task_wakeups_monitor_rate=0` 与 `log-power=1`，不是早期挂死的合理解释；更可能是旧轮 pairing-pin 修复前/修复过程中的映射或 prelink 产物缺陷。今后重建内核务必走 `ensure-pairing-pin.py` 并检查 `kernel.json` 的 `inputs.native_sha256`、`candidate_sha256` 与 `stubbed_modules`（基线 17）。
+
+## 10. 无人值守轮次参数建议（含自动复位）
+
+- **短诊断轮**（验证是否越过早期挂死）：`--timer --watchdog-idle 240 --watchdog-max 270 --watchdog-grace 15 --sheng-autoreset 220 --sheng-diag-export 180 --kernel-arg cpumask=0xfd`，约 4–5 分钟自动回到 fastboot/Android 并拉持久日志。
+- **长桌面轮**（验证桌面/图标/壁纸）：`--timer --watchdog-idle 430 --watchdog-max 460 --watchdog-grace 15 --sheng-autoreset 415 --sheng-diag-export 350 --kernel-arg cpumask=0xfd`，约 7–8 分钟自动复位；即使内核在任意早期位置挂死，CPU1 计时器在 kernel entry 已启动，460s 绝对看门狗会兜底拉回。
+- **8 核无看门狗轮**：仅在上面的 7 核 timer 轮已证明内核到达 SpringBoard 后再使用（`--panic-only`、无 `cpumask`，args 983 字节）；该轮若中途卡死无自动复位，需人工重启。
+- **不要缩短 autoreset/export 间隔**：2026-12-28 探针轮把参数改成 `--sheng-diag-export 200 --sheng-autoreset 260` 后，200s 的 full-vfs 诊断导出改写 GPT 计数，`BootLog.c` 的 `h.gpt_last != h.gpt_open` 分支直接 `return`，跳过了 260s 的 autoreset，设备停在 Settings 无法自动回到 fastboot。已修复为“日志停止后仍等待并执行 sheng-autoreset”；在真机复验前，无人值守轮仍沿用已验证的 `415/350`（至少预留 60s 导出收尾），不要使用 260/200 这类紧缩组合。
+- 所有 timer 轮必须在 `board.toml`/`--kernel-arg` 显式带 `cpumask=0xfd`；已删除废弃的自动 `smp-skip-cpu=1` 兜底，缺少 `cpumask=`/`cpus=` 时 builder 直接报错，避免生成从未启动逻辑 CPU 的无效镜像。
