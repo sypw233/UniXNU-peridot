@@ -529,7 +529,7 @@ if args.fileset:
                     'offline-legacy-transfer=1',
                     'offline-legacy-retire=1',
                     'offline-legacy-cpu-present=1',
-                    'vsync=120',
+                    'vsync=60',
                     'vsync-fixed=1',
                 ])
             profile = repo / 'profiles/os/ios-27.0.1-24A446/profile.toml'
