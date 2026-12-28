@@ -12,19 +12,19 @@ Target system: **iOS 27.0.1 (`24A446`)** with the D17AP arm64e kernel and ADT AB
 
 | Area | Status | Details |
 | --- | --- | --- |
-| Firmware and boot | Working (temp boot) | Temporary boot images reach the live iOS 27.0.1 (`24A446`) UI (`launchd`, `backboardd`, `SpringBoard`, `Setup` running without the green debug grid). |
-| CPU and interrupts | In development | Single-core (`cpus=1`) boots reliably to the live UI. Full multi-core SMP qualification is not yet complete. |
-| Memory and SMMU | In development | Adreno 735 GPU/GMU SMMU and touch SPI `apps_smmu` stream `0xa3` VA64 bypass are verified on device. RAM Data remains volatile. |
-| Storage and root | In development | A read-only source root with volatile RAM Data reaches the live UI. Apple root authentication, personalized Image4 validation, persistent Data and a writable root are not yet verified. |
-| Display | Working (basic) | The D17AP 24A446 legacy display path with `CAWindowServer` / Metal composition presents the grid-free iOS 27.0.1 UI on hardware. Presentation still uses CPU framebuffer copies; direct DPU scanout is pending. |
-| Input | Working (basic) | FocalTech FT3683G SPI (`0x5672`, GENI SE_DMA) and the in-kernel `IOHIDEventDriver` path deliver direct touch to `backboardd` on device (with Goodix Berlin-D fallback). Response is slow under `cpus=1` and multi-touch is pending verification. |
-| GPU | Working (basic) | Adreno 735 GMU, ZAP and NativeMetal V2 render the live iOS 27.0.1 UI on hardware with zero hangs and zero page faults. |
-| Power | Diagnostic only | Read-only EPSS and PMGR registration probes are present. Regulators, DVFS and sleep are not implemented. |
+| Firmware and boot | Working (temp boot) | Temporary boot images reach the grid-free iOS 27.0.1 (`24A446`) Lock Screen and operable Home Screen (supports Setup skip; with the debug-path CPU-only icon-service cache, wallpaper, clock, Home icons and Settings open on device). |
+| CPU and interrupts | Working (basic) | Both 7-core timer builds (`cpumask=0xfd`, reserving CPU1 for the watchdog) and 8-core `--panic-only` builds bring all enabled cores online on hardware (`armcpu-spi-ipi=1`, `armcpu-self-ipi=1`, `armcpu-edge=1`) with a verified 600s 8-core run; full multi-core performance and power qualification remain in progress. |
+| Memory and SMMU | In development | Adreno 735 GPU/GMU SMMU and touch SPI `apps_smmu` stream `0xa3` VA64 bypass are verified on device; `owned_memory_size` is raised to 6 GiB (`0x180000000`), while RAM Data remains volatile. |
+| Storage and root | In development | A read-only source root with volatile RAM Data (including Setup-skip Data seeds and 32 GiB Data layout support) reaches the live desktop. Apple root authentication, personalized Image4 validation, persistent Data and a writable root are not yet verified. |
+| Display | Working (basic) | The D17AP 24A446 legacy display path with `CAWindowServer` / Metal composition supports 60 Hz refresh, `fb-bgra=1`, direct DPU scanout (`sheng-dpu-scanout=2`, verified on hardware with `copy=0` flips) and wallpaper overlay; sustained UI animation smoothness and backlight control remain open. |
+| Input | Working (basic) | FocalTech FT3683G SPI (`0x5672`, GENI SE_DMA) and the in-kernel `IOHIDEventDriver` path deliver direct touch to `backboardd` (with Goodix Berlin-D fallback). Raising `kEdgeY` to 200 px verified Lock Screen swipe-up unlock and sliding on hardware (`tp:c1 -> hid:tx 1` ~`0.37 ms`); multi-touch and smooth gesture pacing remain pending. |
+| GPU | Working (basic) | Adreno 735 GMU, ZAP, DCVS (13 levels `500–1114 MHz`) and NativeMetal V2 (unstripped build with constant-literal PAC fix) render stably on hardware; single-ring mode (`sheng-gpu-preempt=0`) avoids the dual-ring preemption hang with zero hangs and zero page faults. |
+| Power | In development (diagnostic) | Includes the EPSS/PMGR registration bridge and an opt-in `peridot-cpufreq` EPSS frequency switch (`board.toml` defaults to `2`, voting all enabled domains to max); regulators, dynamic DVFS, battery and sleep/resume are not implemented. |
 | Network and cellular | Planned | Wi-Fi, Bluetooth and modem support are not selected. |
 | Audio | Planned | Audio DSP, codec and routing support are not selected. |
-| Diagnostics | Implemented | Includes a Fastboot session probe, persistent BootLog collection, camera fallback and host tests. |
+| Diagnostics | Implemented | Includes a Fastboot session probe, persistent BootLog collection, camera fallback, in-place boot-args patching, PID1 `fcntl`/spawn/I/O tracing, synthetic touch stress and host tests. |
 
-As of 2026-12-26 (tag `ios27-bootable`, verified image `db7f0ace07`), temporary boots reach the live iOS 27.0.1 (`24A446`) UI without the green debug grid, with Adreno 735 Metal rendering and FT3683G touch working on hardware. Interaction remains slow under `cpus=1` and CPU framebuffer copies; multi-core SMP and direct DPU scanout are the next optimization steps.
+As of 2026-12-28 (baseline tag `peridot-device-baseline-20261228`, building on `ios27-bootable`), hardware runs have verified 7-core/8-core SMP bring-up and stability, Setup skip to the Lock Screen with swipe-up unlock, an operable Home Screen with icons, direct DPU scanout (`copy=0`), single-ring Adreno 735 Metal rendering (zero hangs), and opt-in EPSS frequency voting. Next steps focus on interactive smoothness and frame pacing (`launchd` `/etc/group` hot path and dual-ring preemption recovery), properly signed icon-service caches, persistent Data and remaining peripherals.
 
 The authoritative subsystem records, evidence and limits are in [porting.toml](porting.toml).
 

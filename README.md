@@ -12,19 +12,19 @@ SM8635 芯片级支持已拆分到独立仓库 [sypw233/UniXNU-sm8635-common](ht
 
 | 部分 | 状态 | 说明 |
 | --- | --- | --- |
-| 固件与启动 | 已可用（临时启动） | 临时启动镜像可稳定进入 iOS 27.0.1（`24A446`）系统界面（`launchd`、`backboardd`、`SpringBoard`、`Setup` 正常运行，已关闭绿色调试格子）。 |
-| CPU 与中断 | 开发中 | 单核（`cpus=1`）已可稳定进入系统界面；完整多核 SMP 验证尚未完成。 |
-| 内存与 SMMU | 开发中 | Adreno 735 GPU/GMU SMMU 与触摸 SPI `apps_smmu` stream `0xa3` VA64 bypass 已真机验证；RAM Data 仍为易失性。 |
-| 存储与根卷 | 开发中 | 只读源根卷与易失性 RAM Data 可进入系统界面；Apple 根认证、个性化 Image4 验证、持久 Data 和可写根卷尚未验证。 |
-| 显示 | 已可用（基础） | D17AP 24A446 旧显示路径与 `CAWindowServer` / Metal 合成已真机呈现无绿色调试格子的 iOS 27.0.1 界面；当前仍使用 CPU 拷贝帧缓冲，后续待切换 DPU 直出。 |
-| 输入 | 已可用（基础） | FocalTech FT3683G SPI（`0x5672`，GENI SE_DMA）与内核 `IOHIDEventDriver` 链路已打通，`backboardd` 直触真机可用（保留 Goodix Berlin-D 回退）；单核下响应偏慢，多指触控待验证。 |
-| GPU | 已可用（基础） | Adreno 735 GMU、ZAP 与 NativeMetal V2 已在真机持续稳定渲染（零挂死、零 page fault），驱动 iOS 27.0.1 系统界面。 |
-| 电源 | 仅诊断 | 包含只读 EPSS 和 PMGR 注册探针，尚未实现稳压器、DVFS 或休眠。 |
+| 固件与启动 | 已可用（临时启动） | 临时启动镜像可稳定进入无绿色调试格子的 iOS 27.0.1（`24A446`）锁屏与可操作主屏（支持跳过 Setup 向导；配合未签名调试路径的 CPU-only 图标服务缓存后，壁纸、时钟、主屏图标可见且设置应用可打开）。 |
+| CPU 与中断 | 已可用（基础） | 7 核 timer 构建（`cpumask=0xfd`，CPU1 留作看门狗）与 8 核 `--panic-only` 构建均已真机验证全核上线（`armcpu-spi-ipi=1`、`armcpu-self-ipi=1`、`armcpu-edge=1`）并通过 600s 长跑；完整多核性能与功耗验证仍在进行。 |
+| 内存与 SMMU | 开发中 | Adreno 735 GPU/GMU SMMU 与触摸 SPI `apps_smmu` stream `0xa3` VA64 bypass 已真机验证；板级 `owned_memory_size` 已扩至 6 GiB（`0x180000000`），RAM Data 仍为易失性。 |
+| 存储与根卷 | 开发中 | 只读源根卷与易失性 RAM Data（支持跳过 Setup 种子与 32 GiB Data 布局）可进入系统桌面；Apple 根认证、个性化 Image4 验证、持久 Data 和可写根卷尚未验证。 |
+| 显示 | 已可用（基础） | D17AP 24A446 旧显示路径与 `CAWindowServer` / Metal 合成已支持 60 Hz 刷新、`fb-bgra=1`、DPU 直出（`sheng-dpu-scanout=2`，真机已验证 `copy=0` 翻页）与壁纸叠加；持续动画流畅度与背光控制仍待完善。 |
+| 输入 | 已可用（基础） | FocalTech FT3683G SPI（`0x5672`，GENI SE_DMA）与内核 `IOHIDEventDriver` 链路已打通（保留 Goodix Berlin-D 回退），`kEdgeY=200` 已真机验证锁屏上滑解锁与滑动交互（`tp:c1 -> hid:tx 1` 约 `0.37 ms`）；多指触控与响应流畅度待进一步验证。 |
+| GPU | 已可用（基础） | Adreno 735 GMU、ZAP、DCVS（13 档 `500–1114 MHz`）与 NativeMetal V2（未 strip + 无常量字面量 PAC 修复）已在真机稳定渲染；当前默认单环（`sheng-gpu-preempt=0`）规避双环抢占挂死，零挂死、零 page fault。 |
+| 电源 | 开发中（诊断） | 包含 EPSS/PMGR 注册桥接与可选 `peridot-cpufreq` EPSS 升频开关（`board.toml` 默认 `2`，对所有启用域投最高档）；稳压器、完整动态 DVFS、电池与休眠尚未实现。 |
 | 网络与蜂窝 | 计划中 | 未选择 Wi-Fi、蓝牙或 modem 支持。 |
 | 音频 | 计划中 | 未选择音频 DSP、codec 或路由支持。 |
-| 诊断 | 已实现 | 包含 Fastboot 会话探针、持久 BootLog 回收、摄像头回退和主机测试。 |
+| 诊断 | 已实现 | 包含 Fastboot 活性探针、持久 BootLog 回收、摄像头回退、就地 boot-args 修改、PID1 `fcntl`/spawn/I/O 追踪、合成触控压测与主机测试。 |
 
-截至 2026-12-26（标签 `ios27-bootable`，验证镜像 `db7f0ace07`），临时启动已可稳定进入无绿色调试格子的 iOS 27.0.1（`24A446`）系统界面，Adreno 735 Metal 渲染与 FT3683G 触摸真机可用。受当前单核（`cpus=1`）与 CPU 拷贝帧缓冲限制，系统交互仍偏卡顿，后续将推进多核 SMP 与 DPU 直出优化。
+截至 2026-12-28（基线标签 `peridot-device-baseline-20261228`，延续 `ios27-bootable` 里程碑），项目已在真机完成 7 核/8 核 SMP 上线与长跑、跳过 Setup 进入锁屏并上滑解锁、可操作主屏与图标渲染、DPU 直出（`copy=0`）、单环 Adreno 735 Metal 渲染（零挂死）以及 `peridot-cpufreq` EPSS 升频支持。后续重点为交互流畅度与帧率优化（`launchd` `/etc/group` 热路径与双环抢占恢复）、正式签名图标服务缓存、持久 Data 与剩余外设补齐。
 
 各部分的权威记录、证据和限制以 [porting.toml](porting.toml) 为准。
 
