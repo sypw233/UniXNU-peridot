@@ -36,7 +36,7 @@ static char focus_name[32],focus2_name[32],focus3_name[32],focus4_name[32];
 // userspace bring-up launchd is often the process that stalls while starting
 // a later boot task, so leaving slot 0 disabled hid the most useful stack.
 static unsigned trace_slot[10]={1,1,1};
-static const char *targets[]={"launchd","backboardd","SpringBoard","PreBoard","runningboardd","lsd","keybagd","cfprefsd","containermanagerd","kernel_task"};
+static const char *targets[]={"launchd","backboardd","SpringBoard","PreBoard","runningboardd","lsd","iconservicesagent","Preferences","containermanagerd","kernel_task"};
 // boot-ui-follow=1: follow a wait chain by pid. follow_pid[0] is the process the SpringBoard slot sends to (traced in slot 4, role U),
 // follow_pid[1] the one that process sends to (traced in slot 1, role B); 0 = nothing to follow.
 static unsigned follow_enabled;

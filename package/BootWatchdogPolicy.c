@@ -42,7 +42,7 @@ static const char lite_jobs[]=
  "com.apple.routined,com.apple.healthd,com.apple.cloudd,com.apple.nsurlsessiond,com.apple.apsd,com.apple.replicatord,"
  "com.apple.callservicesd,com.apple.triald,com.apple.contactsd,com.apple.linkd,com.apple.mobileassetd,"
  "com.apple.appplaceholdersyncd,com.apple.parsec-fbf,com.apple.carkitd,com.apple.audioanalyticsd,com.apple.calaccessd,"
- "com.apple.mediaremoted,com.apple.audioaccessoryd,com.apple.chronod,com.apple.dasd,com.apple.sharingd,"
+ "com.apple.mediaremoted,com.apple.audioaccessoryd,com.apple.dasd,com.apple.sharingd,"
  "com.apple.imagent,com.apple.rapportd,com.apple.nfcd,com.apple.remoted,com.apple.remotepairingdeviced,"
  "com.apple.biomed,com.apple.dmd,com.apple.donotdisturbd,com.apple.usernotificationsd,com.apple.audiomxd";
 // The board's always-on switches (pexpert/gen/bootargs.c reads them after the command line, which wins), so the boot loader's line,
@@ -51,7 +51,7 @@ static const char lite_jobs[]=
 // it held a GPU client and wrote denied trace files every 5 s). The scheduler hygiene checks of a development kernel trace instead
 // of panicking, as a shipping (release) kernel has none: an interrupts-off window of 786 us in a work queue thread's priority change
 // panicked the board (untagged-203fd45bf).
-char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1";
+char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default";
 static char policy[4096],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
 

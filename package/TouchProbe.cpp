@@ -711,7 +711,7 @@ void touchThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "peridot-touch");
     unsigned stage = native_touch_stage_req;
-    unsigned hz = TB_SPI_DEFAULT_HZ, flip = 0, interval = 8, swipeAt = 230;
+    unsigned hz = TB_SPI_DEFAULT_HZ, flip = 0, interval = 8, swipeAt = 270;
 
     PE_parse_boot_argn("peridot-swipe-at", &swipeAt, sizeof swipeAt);
     PE_parse_boot_argn("peridot-touch-hz", &hz, sizeof hz);
@@ -762,39 +762,90 @@ void touchThread(void *, wait_result_t)
     if (stage < 4) {
         return;
     }
-    unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0, swipeDone = 0;
+    unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0, swipes = 0, tapped = 0;
+    uint64_t nextSwipeNs = 0, tapAtNs = 0;
     for (;;) {
-        if (swipeAt && !swipeDone) {
+        if (swipeAt) {
             uint64_t uptimeNs = 0;
             absolutetime_to_nanoseconds(mach_absolute_time(), &uptimeNs);
-            if (uptimeNs / 1000000000ull >= swipeAt) {
-                swipeDone = 1;
-                uint32_t maxX = gChip.max_x ? gChip.max_x : TB_TOUCH_MAX_X;
-                uint32_t maxY = gChip.max_y ? gChip.max_y : TB_TOUCH_MAX_Y;
+            uint32_t maxX = gChip.max_x ? gChip.max_x : TB_TOUCH_MAX_X;
+            uint32_t maxY = gChip.max_y ? gChip.max_y : TB_TOUCH_MAX_Y;
+            if (tapAtNs && uptimeNs >= tapAtNs) {
                 struct goodix_berlin_contact c = {};
                 c.id = 0;
-                int x = (int)(maxX / 2);
-                int y0 = (int)maxY - 100;
-                int y1 = (int)(maxY * 30 / 100);
-                if (y0 < 1) y0 = (int)maxY - 1;
-                if (y1 < 1) y1 = 1;
-                int lastY = y0;
-                for (unsigned step = 0; step <= 30; ++step) {
-                    int y = y0 + (y1 - y0) * (int)step / 30;
-                    if (y < 0) y = 0;
-                    if (y >= (int)maxY) y = (int)maxY - 1;
+                int tx = (int)(maxX * 41 / 100);
+                int ty = (int)(maxY * 69 / 100);
+                c.x = (uint16_t)tx;
+                c.y = (uint16_t)ty;
+                publish(1, &c);
+                lastCount = 1;
+                IOSleep(90);
+                publish(0, &c);
+                lastCount = 0;
+                tapped = 1;
+                tapAtNs = 0;
+                printf("peridot-touch: synthetic tap %d,%d at %u\n", tx, ty,
+                    (unsigned)(uptimeNs / 1000000000ull));
+                continue;
+            }
+            if (!tapped && uptimeNs / 1000000000ull >= swipeAt && (!nextSwipeNs || uptimeNs >= nextSwipeNs)) {
+                struct goodix_berlin_contact c = {};
+                c.id = 0;
+                if (swipes == 0) {
+                    int x = (int)(maxX / 2);
+                    int y0 = (int)maxY - 90;
+                    int y1 = (int)(maxY * 25 / 100);
+                    if (y0 < 1) y0 = (int)maxY - 1;
+                    if (y1 < 1) y1 = 1;
+                    int lastY = y0;
+                    for (unsigned step = 0; step <= 30; ++step) {
+                        int yy = y0 + (y1 - y0) * (int)step / 30;
+                        if (yy < 0) yy = 0;
+                        if (yy >= (int)maxY) yy = (int)maxY - 1;
+                        c.x = (uint16_t)x;
+                        c.y = (uint16_t)yy;
+                        publish(1, &c);
+                        lastCount = 1;
+                        lastY = yy;
+                        IOSleep(10);
+                    }
+                    c.y = (uint16_t)lastY;
+                    publish(0, &c);
+                    lastCount = 0;
+                    swipes++;
+                    printf("peridot-touch: synthetic unlock swipe %d,%d -> %d,%d at %u\n", x, y0, x, lastY,
+                        (unsigned)(uptimeNs / 1000000000ull));
+                    nextSwipeNs = uptimeNs + 3000000000ull;
+                    continue;
+                }
+                int y = (int)(maxY / 2);
+                bool forward = (swipes & 1u) == 0;
+                int x0 = (int)(forward ? maxX * 82 / 100 : maxX * 18 / 100);
+                int x1 = (int)(forward ? maxX * 18 / 100 : maxX * 82 / 100);
+                int lastX = x0;
+                for (unsigned step = 0; step <= 29; ++step) {
+                    int x = x0 + (x1 - x0) * (int)step / 29;
+                    if (x < 0) x = 0;
+                    if (x >= (int)maxX) x = (int)maxX - 1;
                     c.x = (uint16_t)x;
                     c.y = (uint16_t)y;
                     publish(1, &c);
                     lastCount = 1;
-                    lastY = y;
-                    IOSleep(10);
+                    lastX = x;
+                    IOSleep(8);
                 }
-                c.y = (uint16_t)lastY;
+                c.x = (uint16_t)lastX;
                 publish(0, &c);
                 lastCount = 0;
-                printf("peridot-touch: synthetic swipe %d,%d -> %d,%d at %u\n", x, y0, x, lastY, (unsigned)(uptimeNs / 1000000000ull));
-                IOSleep(150);
+                swipes++;
+                printf("peridot-touch: synthetic swipe #%u %d,%d -> %d at %u\n", swipes, x0, y, lastX,
+                    (unsigned)(uptimeNs / 1000000000ull));
+                if (swipes >= 15) {
+                    nextSwipeNs = ~0ull;
+                    tapAtNs = uptimeNs + 1500000000ull;
+                } else {
+                    nextSwipeNs = uptimeNs + 1500000000ull;
+                }
                 continue;
             }
         }
