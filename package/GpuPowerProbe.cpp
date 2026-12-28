@@ -784,6 +784,7 @@ extern "C" {
 uint32_t native_gpu_irq[6];
 IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context, uint32_t *readback,
                            uint64_t *router) __attribute__((weak));
+void armcpu_spi_diag(uint32_t intid, uint32_t *out) __attribute__((weak));
 extern volatile uint64_t armcpu_spi_unhandled __attribute__((weak));
 }
 volatile uint32_t gIrqLast, gIrqSeen, gIrqEmpty;
@@ -856,7 +857,9 @@ void irqAndTimer() {
     if (&native_adreno_preempt_irq && !gPreemptCall)
         gPreemptCall = thread_call_allocate_with_options(finishPreemption, nullptr,
             THREAD_CALL_PRIORITY_HIGH, THREAD_CALL_OPTIONS_ONCE);
-    unsigned useIrq = 0;
+    // SPI 332 is the GPU's level line on SM8635/SM7675; uke, braveark and yyx all attach it unconditionally.
+    // Keep `sheng-gpu-irq=0` as the fallback to the old polled spin.
+    unsigned useIrq = 1;
     PE_parse_boot_argn("sheng-gpu-irq", &useIrq, sizeof useIrq);
     if (useIrq) {
         const uint32_t pending = gpuRd(A740_RBBM_INT_0_STATUS);
@@ -865,6 +868,12 @@ void irqAndTimer() {
         q[0] = armcpu_spi_attach ? uint32_t(armcpu_spi_attach(332, false, gpuIrq, nullptr, &readback, &router)) : 0xdead;
         gIrqAttached = q[0] == 0;
         IOLog("UKE GPU I2 attach=%x readback=%x router=%llx\n", q[0], readback, (unsigned long long)router);
+        if (&armcpu_spi_diag) {
+            uint32_t diag[8] = {};
+            armcpu_spi_diag(332, diag);
+            IOLog("UKE GPU I2b grp=%x en=%x pend=%x act=%x cfg=%x grpmod=%x router=%x/%x\n",
+                  diag[0], diag[1], diag[2], diag[3], diag[4], diag[5], diag[6], diag[7]);
+        }
         IOSleep(20);
         IOLog("UKE GPU I2a irq=%u status=%x\n", gIrqCount, gpuRd(A740_RBBM_INT_0_STATUS));
     } else {
