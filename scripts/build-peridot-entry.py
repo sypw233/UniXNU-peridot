@@ -43,16 +43,29 @@ def clear_free_clusters(path):
     # mformat can leave host-dependent bytes in the last free sector.
     volume = bytearray(path.read_bytes())
     sector, spc, reserved, fats, entries = struct.unpack_from('<HBHBH', volume, 11)
-    fat_size = struct.unpack_from('<H', volume, 22)[0] * sector
-    first = reserved * sector + fats * fat_size + ((entries * 32 + sector - 1) // sector) * sector
+    fat16_sectors = struct.unpack_from('<H', volume, 22)[0]
     cluster = spc * sector
-    count = (len(volume) - first) // cluster
-    if not 4085 <= count < 65525 or (count + 2) * 2 > fat_size:
-        raise ValueError('Expected a FAT16 volume')
-    for index in range(count):
-        if not struct.unpack_from('<H', volume, reserved * sector + 2 * (index + 2))[0]:
-            offset = first + index * cluster
-            volume[offset:offset + cluster] = bytes(cluster)
+    if fat16_sectors:
+        fat_size = fat16_sectors * sector
+        first = reserved * sector + fats * fat_size + ((entries * 32 + sector - 1) // sector) * sector
+        count = (len(volume) - first) // cluster
+        if not 4085 <= count < 65525 or (count + 2) * 2 > fat_size:
+            raise ValueError('Expected a FAT16 volume')
+        for index in range(count):
+            if not struct.unpack_from('<H', volume, reserved * sector + 2 * (index + 2))[0]:
+                offset = first + index * cluster
+                volume[offset:offset + cluster] = bytes(cluster)
+    else:
+        fat32_sectors = struct.unpack_from('<I', volume, 36)[0]
+        fat_size = fat32_sectors * sector
+        first = reserved * sector + fats * fat_size
+        count = (len(volume) - first) // cluster
+        if fat32_sectors == 0 or count < 65525 or (count + 2) * 4 > fat_size:
+            raise ValueError('Expected a FAT16 or FAT32 volume')
+        for index in range(count):
+            if not (struct.unpack_from('<I', volume, reserved * sector + 4 * (index + 2))[0] & 0x0FFFFFFF):
+                offset = first + index * cluster
+                volume[offset:offset + cluster] = bytes(cluster)
     path.write_bytes(volume)
 
 
@@ -610,7 +623,7 @@ if args.kernel_arg:
     board['payload']['kernel_args'].extend(args.kernel_arg)
 if args.timer:
     board['payload'].update(
-        peridot_timer=True,
+        timer_profile='peridot',
         timeout=3,
         watchdog_idle_seconds=args.watchdog_idle,
         watchdog_max_seconds=args.watchdog_max,
@@ -639,8 +652,13 @@ with tempfile.TemporaryDirectory() as tmp:
         for source in feed_sources
         if source.get('kind') == 'soc' and source.get('local')
     }
-    profile_roots = {'device': repo, 'arch': repo / 'profiles/arch/arm64e',
-                     'os': PROFILE_DIRS[donor]}
+    arch_root = next(
+        (p for p in (repo / 'profiles/arch/arm64e', tree / 'profiles/arch/arm64e',
+                     repo.parent / 'UniXNU/profiles/arch/arm64e')
+         if (p / 'profile.toml').is_file()),
+        repo / 'profiles/arch/arm64e',
+    )
+    profile_roots = {'device': repo, 'arch': arch_root, 'os': PROFILE_DIRS[donor]}
     soc_root = soc_roots.get(device_config.get('board', {}).get('soc_source'))
     if soc_root is None or not (soc_root / 'dts').is_dir():
         raise SystemExit(f'SoC source missing for {device_config.get("board", {}).get("soc_source")!r}: {soc_root}')
