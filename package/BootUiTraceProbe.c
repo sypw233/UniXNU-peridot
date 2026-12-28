@@ -95,6 +95,31 @@ static void lookup_peer(struct bt_entry *e,ipc_space_t space) {
  if(ipc_port_translate_send(space,(unsigned)e->regs[3],&port)!=KERN_SUCCESS)return;
  e->peer=ipc_port_get_receiver_task_locked(port,NULL);e->peer_code=(e->regs[1]&1)?0:5;ip_mq_unlock(port);
 }
+static int read_ascii_user(void *map,uint64_t ptr,char *out,unsigned cap) {
+ char s[32]={0};
+ if(!ptr || cap<2 || cap>sizeof(s) || !bt_user(ptr,4) || read_user(map,ptr,s,cap-1))return 0;
+ unsigned k=0;for(;k<cap-1 && s[k];++k)if((unsigned char)s[k]<0x20||(unsigned char)s[k]>0x7e)break;
+ if(k<2 || s[k])return 0;
+ memcpy(out,s,k);out[k]=0;return 1;
+}
+// launchd 0x100037028 keeps the XPC service name in x19 and spills it at [sp] (=fp-0xd0) before
+// calling sandbox_check_by_audit_token / the endpoint table. Walk the captured FP chain to that
+// caller frame and recover the spilled service name without touching registers inside sched_lock.
+static int lookup_service_from_stack(void *map,uint64_t fp,uint64_t base,char *out,unsigned cap) {
+ if(!map || !base || base<UINT64_C(0x100000000) || fp<0x10000 || !bt_user(fp,16))return 0;
+ const uint64_t slide=base-UINT64_C(0x100000000);
+ for(unsigned i=0;i<28 && fp;++i) {
+  uint64_t f[2]={0,0};
+  if((fp&7) || !bt_user(fp,16) || read_user(map,fp,f,16))break;
+  const uint64_t next=f[0],lr=f[1];
+  if(lr>=slide+UINT64_C(0x100037028) && lr<slide+UINT64_C(0x1000376dc) && next>0xd0) {
+   uint64_t ptr=0;const uint64_t slot=next-0xd0;
+   if(bt_user(slot,8) && !read_user(map,slot,&ptr,8) && bt_user(ptr,4) && read_ascii_user(map,ptr,out,cap))return 1;
+  }
+  fp=next;
+ }
+ return 0;
+}
 void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsigned slide) {
  if(!ml_get_interrupts_enabled()){++draft_busy;return;}
  if(index>=BT_ROLES)return;
@@ -108,8 +133,8 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
  ipc_space_t space=task->itk_space;if(space)is_reference(space);
  uint64_t images=task_get_all_image_info_addr(task);
  unsigned count=0,visited=0;thread_t thread;
- uint64_t sample_name_ptr[BT_MAX_THREADS];char sample_tag[BT_MAX_THREADS][40];
- memset(sample_name_ptr,0,sizeof(sample_name_ptr));memset(sample_tag,0,sizeof(sample_tag));
+ uint64_t sample_p19[BT_MAX_THREADS],sample_p20[BT_MAX_THREADS];char sample_tag[BT_MAX_THREADS][40];
+ memset(sample_p19,0,sizeof(sample_p19));memset(sample_p20,0,sizeof(sample_p20));memset(sample_tag,0,sizeof(sample_tag));
  queue_iterate(&task->threads,thread,thread_t,task_threads) {
   if(visited++>=BT_MAX_THREADS){draft_omitted+=(unsigned)task->thread_count-BT_MAX_THREADS;break;}
   bool irq=ml_set_interrupts_enabled(false);
@@ -123,21 +148,33 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
    e->trap=(uint64_t)get_saved_state_reg(state,16);
    for(unsigned reg=0;reg<8;++reg)e->regs[reg]=(uint64_t)get_saved_state_reg(state,reg);
    if((e->pc && !bt_user(e->pc,4)) || (e->lr && !bt_user(e->lr,4)))e->error=2;
-   // For launchd, x23 is callee-saved across its XPC endpoint lookup handler and libc getgrouplist path.
-   // Only remember the pointer here: reading user memory faults/blocks and must not run with IRQs off or sched_lock held.
+   // In launchd lookup (0x10003692c) name is kept in x23; the callee 0x100037028 moves name to x19
+   // and keeps domain in x20. Only remember pointers here: reading user memory faults/blocks and must not run with IRQs off or sched_lock held.
    if(role==0) {
-    uint64_t sptr=(uint64_t)get_saved_state_reg(state,23);
-    if(bt_user(sptr,4))sample_name_ptr[count-1]=sptr;
+    uint64_t p19=(uint64_t)get_saved_state_reg(state,19),p20=(uint64_t)get_saved_state_reg(state,20);
+    if(bt_user(p19,4))sample_p19[count-1]=p19;
+    if(bt_user(p20,4))sample_p20[count-1]=p20;
    }
   }
   thread_unlock(thread);ml_set_interrupts_enabled(irq);
  }
  task_unlock(task);
- if(role==0)for(unsigned i=0;i<count;++i)if(sample_name_ptr[i]) {
-  char s[40]={0};
-  if(!read_user(map,sample_name_ptr[i],s,sizeof(s)-1)) {
-   unsigned k=0;for(;k<sizeof(s)-1 && s[k];++k)if((unsigned char)s[k]<0x20||(unsigned char)s[k]>0x7e)break;
-   if(k>=2 && k<sizeof(s)-1)memcpy(sample_tag[i],s,sizeof(sample_tag[0]));
+ if(role==0) {
+  uint64_t info[2]={0},image[3]={0},base=0;
+  if(bt_user(images,sizeof(info)) && !read_user(map,images,info,sizeof(info)) && (unsigned)(info[0]>>32) &&
+     bt_user(info[1],sizeof(image)) && !read_user(map,info[1],image,sizeof(image)) && bt_user(image[0],32))base=image[0];
+  for(unsigned i=0;i<count;++i) {
+   if(lookup_service_from_stack(map,samples[i].fp,base,sample_tag[i],sizeof(sample_tag[i])))continue;
+   char a[24]={0},b[24]={0};bool ok_a=false,ok_b=false;
+   if(sample_p19[i] && !read_user(map,sample_p19[i],a,sizeof(a)-1)) {
+    unsigned k=0;for(;k<sizeof(a)-1 && a[k];++k)if((unsigned char)a[k]<0x20||(unsigned char)a[k]>0x7e)break;
+    ok_a=k>=2 && k<sizeof(a)-1;a[k]=0;
+   }
+   if(sample_p20[i] && !read_user(map,sample_p20[i],b,sizeof(b)-1)) {
+    unsigned k=0;for(;k<sizeof(b)-1 && b[k];++k)if((unsigned char)b[k]<0x20||(unsigned char)b[k]>0x7e)break;
+    ok_b=k>=2 && k<sizeof(b)-1;b[k]=0;
+   }
+   if(ok_a || ok_b)snprintf(sample_tag[i],sizeof(sample_tag[i]),"x19=%.16s x20=%.10s",ok_a?a:"",ok_b?b:"");
   }
  }
  // No thread pointers or suspended threads survive collection. The copied FP
@@ -310,7 +347,7 @@ static unsigned hot_row(const struct bt_hotrow *r,unsigned pid,char rows[][120],
   r->role?r->role:'?',pid,r->tid,r->rate,r->peer,r->pc,r->lr);
  for(unsigned i=0;i<4 && at>0 && at<119;++i)at+=snprintf(rows[n]+at,120-at," %llx",r->frames[i]);
  ++n;
- if(r->tag[0] && n<max)snprintf(rows[n++],120,"HOTX %llx x23=%.32s",r->tid,r->tag);
+ if(r->tag[0] && n<max)snprintf(rows[n++],120,"HOTX %llx %s",r->tid,r->tag);
  if(n<max) {
   int more=snprintf(rows[n],120,"HOT+ %llx",r->tid);
   for(unsigned i=4;i<BT_HOT_FRAMES && more>0 && more<110;++i)more+=snprintf(rows[n]+more,120-more," %llx",r->frames[i]);
