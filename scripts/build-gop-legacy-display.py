@@ -287,6 +287,18 @@ for name, va in sorted(bindings.items()):
             offset = va - CANONICAL_KERNEL_BASE
             require(0 <= offset < 2**32, f'Unexpected kext target for {name}')
             text += f'.globl {name}\n{name}:\n bti c\n brk #1\n .long {offset:#x}\n'
+# Optional planar-surface weak imports are part of the D17AP export fixture
+# but absent from the V57AP fixture; supply harmless absent-hook stubs so the
+# arm64e auth-pointer bind resolves without an external definition.
+for optional_hook in (
+        '_native_legacy_surface_plane_offset',
+        '_native_legacy_surface_plane_stride',
+        '_native_legacy_surface_plane_width',
+        '_native_legacy_surface_plane_height',
+        '_native_legacy_surface_plane_element',
+        '_native_legacy_surface_plane_size'):
+    if optional_hook not in bindings:
+        text += f'.globl {optional_hook}\n{optional_hook}:\n bti c\n mov x0, #0\n ret\n'
 asm.write_text(text)
 (OUT / 'original-addresses.S').write_text(addresses)
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
@@ -333,7 +345,7 @@ compile_cpp(ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', OUT / 'LegacyDisplayPr
 compile_cpp(ROOT / 'kits/peridot/LegacyDisplaySupport27.cpp', OUT / 'LegacyDisplaySupport27.o',
             (['-Os', '-DPERIDOT_HAS_ADRENO=1'] if os.environ.get('XNU_NATIVE_ADRENO') == '1' else ['-Os']))
 adreno_includes = [
-    '-I', str(ROOT / 'drivers/Adreno740'),
+    '-I', str(ROOT / ('drivers/Adreno735' if (ROOT / 'drivers/Adreno735').is_dir() else 'drivers/Adreno740')),
     '-I', str(ROOT / 'build/sheng-gmu'),
     '-I', str(ROOT / 'build/sheng-gpu-smmu'),
     '-I', str(ROOT / 'kits/Sm8635Platform'),

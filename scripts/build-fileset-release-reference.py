@@ -41,8 +41,15 @@ if fcntl is not None:
     lock_handle = lock_path.open('a+')
     fcntl.flock(lock_handle, fcntl.LOCK_EX)
 
+def _adreno_reference_archive(base):
+    for candidate in ('build/adreno735/libAdreno735.a', 'build/adreno740/libAdreno740.a'):
+        if (base / candidate).is_file():
+            return candidate
+    return 'build/adreno735/libAdreno735.a'
+
+
 REFERENCE_ARCHIVE_PATHS = (
-    'build/adreno740/libAdreno740.a',
+    _adreno_reference_archive(root),
     'build/native-legacy-display/libNativeLegacyDisplay.late.a',
     'build/peridot-touch/libPeridotTouch.a',
     'build/peridot-kernel-stubs/libPeridotKernelStubs.a',

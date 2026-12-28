@@ -105,7 +105,7 @@ pairing_pin_allow_mismatch = true
 include = [
   "ArmDTPlatform", "ArmCpu", "SoftwareAES", "GopFramebuffer", "QcomGeniSpi",
   "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "AirNir",
-  "ShengUfs", "RamBlock", "Adreno740", "AdrenoMetal", "AdrenoFirmware",
+  "ShengUfs", "RamBlock", "Adreno735", "AdrenoMetal", "AdrenoFirmware",
   "AdrenoPM4", "ArmSmmu4K", "Sm8635Platform",
 ]
 
@@ -392,5 +392,5 @@ system_volume_auth_sha256 = "7e382d9ae6a4ceb4cf20826ec33e1a2ec3863ef30df2c7c9d25
 system_volume_auth_source = "Firmware/043-70219-666.dmg.aea.root_hash -> IM4P payload"
 
 [os_overrides."ios-27.0.1-24A446-v57ap".payload.adt]
-chip_id = "8150"
+chip_id = "0x8150"
 root_match_volume_uuid = "A2237493-68A2-454A-BC51-E8F295BE13DF"

@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'build/adreno740-accelerator'
+OUT = ROOT / 'build/adreno735-accelerator'
 OUT.mkdir(exist_ok=True)
 sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
 from native_prelink import macho as ordinary_macho
@@ -61,7 +61,7 @@ if plan['operational_overrides'] or plan['instance_bytes'] != 136 or plan['virtu
     sys.exit('The audited original base is not the expected 136-byte, 168-entry class without operational overrides')
 
 record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
-source = ROOT / 'drivers/Adreno740/NativeAdrenoAccelerator.cpp'
+source = ROOT / 'drivers/Adreno735/NativeAdrenoAccelerator.cpp'
 obj = OUT / 'NativeAdrenoAccelerator.o'
 cmd, i, args = [], 0, record['arguments']
 while i < len(args):
@@ -142,16 +142,16 @@ def code(p):
 
 if code(obj) != code(late):
     sys.exit('Only the owned initializer registration may change')
-archive = OUT / 'libAdreno740Accelerator.late.a'
+archive = OUT / 'libAdreno735Accelerator.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, *binding_objects])
-# The kernel links libAdreno740.a; the staged class rides in it (its initializer is not in __mod_init_func).
-native = ROOT / 'build/adreno740/libAdreno740.a'
+# The kernel links libAdreno735.a; the staged class rides in it (its initializer is not in __mod_init_func).
+native = ROOT / 'build/adreno735/libAdreno735.a'
 if native.exists():
     # Strip any previously merged accelerator objects so rerunning this script stays idempotent.
     subprocess.run(['xcrun', 'ar', 'd', str(native), late.name, *(b.name for b in binding_objects)],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    combined = OUT / 'libAdreno740.with-accelerator.a'
+    combined = OUT / 'libAdreno735.with-accelerator.a'
     combined.unlink(missing_ok=True)
     run(['xcrun', 'libtool', '-static', '-o', combined,
          native, late, *binding_objects])
