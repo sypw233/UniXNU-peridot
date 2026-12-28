@@ -397,10 +397,17 @@ extern "C" {volatile uint64_t native_legacy_swap_timeouts;}
 // work-loop timer stands in for it while at least one client has vsync notifications enabled. Events: 0 armed, 1 sent, 2 idle (no client),
 // 3 late (deadline passed, cadence restarted), 4 started, 5 refresh properties reported at that rate.
 extern "C" void native_legacy_vsync_notify(void *display,uint64_t timestamp,uint64_t continuousTime,uint64_t interval);
+// Read a boot argument by its canonical name, falling back to the legacy sheng- alias.
+static bool nativeLegacyBootArg(const char *canonical,const char *alias,void *value,size_t size) {
+    if(PE_parse_boot_argn(canonical,value,size))return true;
+    return alias && PE_parse_boot_argn(alias,value,size);
+}
 // The panel's refresh rate in Hz for the tick and the refresh properties below (0: none, the render server's own 1/60 s). By default
-// boot-arg vsync; a platform may answer otherwise (its display device's mode).
+// boot-arg vsync (sheng-vsync accepted as an alias); a platform may answer otherwise (its display device's mode).
 extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
-    unsigned hz=120;PE_parse_boot_argn("vsync",&hz,sizeof(hz));return hz;
+    unsigned hz=120;nativeLegacyBootArg("vsync","sheng-vsync",&hz,sizeof(hz));
+    if(hz<5 || hz>240)hz=60;
+    return hz;
 }
 // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
 extern "C" bool native_legacy_set_refresh_properties(void *display);
@@ -1245,7 +1252,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     uint32_t desiredDirectLayers(const NativeDpuBackendOps **outOps=nullptr) const {
         if(outOps)*outOps=nullptr;
-        unsigned mode=2;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));
+        unsigned mode=2;nativeLegacyBootArg("dpu-scanout","sheng-dpu-scanout",&mode,sizeof(mode));
         if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return 1u;
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
         if(!ops || !(ops->capabilities & native_dpu::kCapMultiLayer))return 1u;
@@ -1283,7 +1290,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
     }
     void startDirect() {
-        unsigned mode=2;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));
+        unsigned mode=2;nativeLegacyBootArg("dpu-scanout","sheng-dpu-scanout",&mode,sizeof(mode));
         if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
@@ -3893,7 +3900,7 @@ public:
     // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
-        unsigned hz=120;PE_parse_boot_argn("vsync",&hz,sizeof(hz));if(!hz || hz>240)hz=120;
+        unsigned hz=native_legacy_refresh_hz();
         uint8_t timingData[80]={};
         uint32_t hTotal=width+160,vTotal=height+23;
         auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
@@ -3991,7 +3998,7 @@ public:
         memcpy(edid+25,srgb,10);
         for(unsigned i=38;i<54;++i)edid[i]=0x01;   // no standard timings
         // Detailed timing: the derived reduced-blanking timing of publishDisplayAttributes (blanking 160 x 23, sync 32 x 6, front 48 x 3).
-        unsigned hz=120;PE_parse_boot_argn("vsync",&hz,sizeof(hz));if(!hz || hz>240)hz=120;
+        unsigned hz=native_legacy_refresh_hz();
         const uint32_t hBlank=160,vBlank=23,hFront=48,hSync=32,vFront=3,vSync=6;
         uint64_t clock=(uint64_t)(width+hBlank)*(height+vBlank)*hz/10000;if(clock>0xffff)clock=0xffff;
         uint8_t *d=edid+54;
