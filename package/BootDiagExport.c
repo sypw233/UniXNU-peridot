@@ -963,6 +963,21 @@ extern volatile uint64_t peridot_p1_read_got __attribute__((weak_import));
 extern volatile uint64_t peridot_p1_read_ticks __attribute__((weak_import));
 extern volatile uint32_t peridot_p1_read_last_nbyte __attribute__((weak_import));
 extern volatile uint32_t peridot_p1_read_last_got __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_calls __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_cached __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_errs __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_slow __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_last_ticks __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_max_ticks __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_fc_last_off __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_fc_last_size __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_fc_last_err __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_fc_last_cmd __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_fc_last_cached __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_spawn_calls __attribute__((weak_import));
+extern volatile uint64_t peridot_p1_spawn_errs __attribute__((weak_import));
+extern volatile uint32_t peridot_p1_spawn_last_err __attribute__((weak_import));
+extern void peridot_p1_spawn_paths(char *, size_t, char *, size_t) __attribute__((weak_import));
 
 static int boot_fs_probe_file(const char *path, char rows[][120], unsigned max, unsigned *count) {
   vfs_context_t ctx = vfs_context_kernel();
@@ -1064,5 +1079,21 @@ unsigned boot_fs_probe_rows(char rows[][120], unsigned max, unsigned now) {
   for (unsigned i = 0; i < 8; ++i) boot_io_prev[i] = cur[i];
   boot_io_prev_ns = ns;
   boot_io_have_prev = 1;
+  if (n + 2 <= max && &peridot_p1_fc_calls && &peridot_p1_spawn_calls) {
+    uint64_t lu = 0, mu = 0;
+    absolutetime_to_nanoseconds(peridot_p1_fc_last_ticks, &lu);
+    absolutetime_to_nanoseconds(peridot_p1_fc_max_ticks, &mu);
+    snprintf(rows[n++], 120, "FC1 n=%llu cache=%llu err=%llu slow=%llu maxus=%llu off=%llx sz=%u lc=%u le=%d lastus=%llu",
+             (unsigned long long)peridot_p1_fc_calls, (unsigned long long)peridot_p1_fc_cached,
+             (unsigned long long)peridot_p1_fc_errs, (unsigned long long)peridot_p1_fc_slow,
+             (unsigned long long)(mu / 1000), (unsigned long long)peridot_p1_fc_last_off,
+             peridot_p1_fc_last_size, peridot_p1_fc_last_cmd, (int)peridot_p1_fc_last_err,
+             (unsigned long long)(lu / 1000));
+    char ep[40] = "-", op[40] = "-";
+    if (&peridot_p1_spawn_paths) peridot_p1_spawn_paths(ep, sizeof ep, op, sizeof op);
+    snprintf(rows[n++], 120, "SP1 n=%llu err=%llu e=%d ep=%.34s ok=%.34s",
+             (unsigned long long)peridot_p1_spawn_calls, (unsigned long long)peridot_p1_spawn_errs,
+             (int)peridot_p1_spawn_last_err, ep, op);
+  }
   return n;
 }

@@ -19,3 +19,4 @@ peridot-bootargs-widget-identity.patch
 peridot-vnodes-scale.patch
 peridot-dataprotect-d-compat.patch
 peridot-wallpaper-ios17-overlay.patch
+peridot-pid1-spawn-fcntl-stats.patch

@@ -37,6 +37,11 @@ static char focus_name[32],focus2_name[32],focus3_name[32],focus4_name[32];
 // a later boot task, so leaving slot 0 disabled hid the most useful stack.
 static unsigned trace_slot[10]={1,1,1};
 static const char *targets[]={"launchd","backboardd","SpringBoard","PreBoard","runningboardd","lsd","iconservicesagent","Preferences","containermanagerd","kernel_task"};
+// p_comm is capped at 15 chars; compare the common prefix so long names such as
+// iconservicesagent and containermanagerd still match their full target string.
+static int target_match(const char *name,const char *target) {
+ return name && target && strncmp(name,target,15)==0;
+}
 // boot-ui-follow=1: follow a wait chain by pid. follow_pid[0] is the process the SpringBoard slot sends to (traced in slot 4, role U),
 // follow_pid[1] the one that process sends to (traced in slot 1, role B); 0 = nothing to follow.
 static unsigned follow_enabled;
@@ -44,7 +49,7 @@ static int follow_pid[2];
 // SpringBoard and backboardd keep their own slots (2, 3) even when the chain leads to them.
 static int followed_slot(proc_t p) {
  int pid=proc_pid(p);const char *name=proc_best_name(p);
- if(!strcmp(name,targets[2]) || !strcmp(name,targets[3]))return 10;
+ if(target_match(name,targets[2]) || target_match(name,targets[3]))return 10;
  if(follow_pid[0]>0 && pid==follow_pid[0])return 4;
  if(follow_pid[1]>0 && pid==follow_pid[1])return 1;
  return 10;
@@ -52,13 +57,13 @@ static int followed_slot(proc_t p) {
 static int selected(proc_t p,void *arg) {
  (void)arg;
  const char *name=proc_best_name(p);
- for(unsigned i=0;i<10;++i)if(!strcmp(name,targets[i]))return 1;
+ for(unsigned i=0;i<10;++i)if(target_match(name,targets[i]))return 1;
  return proc_pid(p)==0 || followed_slot(p)<10;
 }
 static int capture(proc_t p,void *arg) {
  (void)arg;
  const char *name=proc_best_name(p);unsigned index=10;
- for(unsigned i=0;i<10;++i)if(!strcmp(name,targets[i])){index=i;break;}
+ for(unsigned i=0;i<10;++i)if(target_match(name,targets[i])){index=i;break;}
  if(proc_pid(p)==0)index=9;
  if(followed_slot(p)<10)index=followed_slot(p);
  // A slot the chain uses belongs to the followed process only (runningboardd/PreBoard would mix their threads into its trace).

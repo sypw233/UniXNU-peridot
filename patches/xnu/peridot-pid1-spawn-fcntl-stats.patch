@@ -1,0 +1,146 @@
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -97,6 +97,7 @@
+ #include <sys/aio_kern.h>
+ #include <sys/ev.h>
+ #include <kern/locks.h>
++#include <kern/clock.h>
+ #include <sys/uio_internal.h>
+ #include <sys/codesign.h>
+ #include <sys/codedir_internal.h>
+@@ -2876,6 +2877,14 @@
+ 	return sys_fcntl_outdrop(p, fd, fp, vp, error);
+ }
+ 
++volatile uint64_t peridot_p1_fc_calls, peridot_p1_fc_cached, peridot_p1_fc_errs, peridot_p1_fc_slow;
++volatile uint64_t peridot_p1_fc_last_ticks, peridot_p1_fc_max_ticks;
++volatile uint64_t peridot_p1_fc_last_off, peridot_p1_fc_slow_off;
++volatile uint32_t peridot_p1_fc_last_size, peridot_p1_fc_slow_size;
++volatile uint32_t peridot_p1_fc_last_err, peridot_p1_fc_last_cmd, peridot_p1_fc_last_cached;
++volatile uint32_t peridot_p1_fc_slow_cached, peridot_p1_fc_slow_err;
++static uint64_t peridot_p1_fc_printf;
++
+ int
+ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
+ {
+@@ -2898,6 +2907,12 @@
+ 	int has_entitlement = 0;
+ 	kauth_cred_t p_cred;
+ 	cs_blob_add_flags_t csblob_add_flags = 0;
++	int p1_fc_active = 0;
++	uint64_t p1_fc_t0 = 0;
++	uint64_t p1_fc_off = 0;
++	uint32_t p1_fc_size = 0;
++	int p1_fc_cmd = 0;
++	int p1_fc_cached = 0;
+ 
+ 	AUDIT_ARG(fd, uap->fd);
+ 	AUDIT_ARG(cmd, uap->cmd);
+@@ -4160,6 +4175,14 @@
+ 		 * First check if we have something loaded a this offset
+ 		 */
+ 		blob = ubc_cs_blob_get(vp, CPU_TYPE_ANY, CPU_SUBTYPE_ANY, fs.fs_file_start);
++		if (p != NULL && p->p_pid == 1) {
++			p1_fc_active = 1;
++			p1_fc_t0 = mach_absolute_time();
++			p1_fc_off = (uint64_t)fs.fs_blob_start;
++			p1_fc_size = (uint32_t)fs.fs_blob_size;
++			p1_fc_cmd = cmd;
++			p1_fc_cached = (blob != NULL);
++		}
+ 		if (blob != NULL) {
+ 			/* If this is for dyld_sim revalidate the blob */
+ 			if (cmd == F_ADDFILESIGS_FOR_DYLD_SIM) {
+@@ -5584,6 +5607,31 @@
+ 	}
+ 
+ outdrop:
++	if (p1_fc_active) {
++		uint64_t dt = mach_absolute_time() - p1_fc_t0;
++		uint64_t n = __atomic_fetch_add(&peridot_p1_fc_calls, 1, __ATOMIC_RELAXED) + 1;
++		if (p1_fc_cached) __atomic_fetch_add(&peridot_p1_fc_cached, 1, __ATOMIC_RELAXED);
++		if (error) __atomic_fetch_add(&peridot_p1_fc_errs, 1, __ATOMIC_RELAXED);
++		peridot_p1_fc_last_ticks = dt;
++		peridot_p1_fc_last_off = p1_fc_off;
++		peridot_p1_fc_last_size = p1_fc_size;
++		peridot_p1_fc_last_cmd = (uint32_t)p1_fc_cmd;
++		peridot_p1_fc_last_cached = (uint32_t)p1_fc_cached;
++		peridot_p1_fc_last_err = (uint32_t)error;
++		if (dt > peridot_p1_fc_max_ticks) peridot_p1_fc_max_ticks = dt;
++		if (dt >= 24000000ULL) {
++			__atomic_fetch_add(&peridot_p1_fc_slow, 1, __ATOMIC_RELAXED);
++			peridot_p1_fc_slow_off = p1_fc_off;
++			peridot_p1_fc_slow_size = p1_fc_size;
++			peridot_p1_fc_slow_cached = (uint32_t)p1_fc_cached;
++			peridot_p1_fc_slow_err = (uint32_t)error;
++		}
++		uint64_t pn = __atomic_fetch_add(&peridot_p1_fc_printf, 1, __ATOMIC_RELAXED) + 1;
++		if (pn <= 80 && (n <= 8 || error || dt >= 24000000ULL)) {
++			printf("[fcntl1] n=%llu cmd=%x off=%llx sz=%u cached=%d err=%d ticks=%llu\n",
++			    n, p1_fc_cmd, p1_fc_off, p1_fc_size, p1_fc_cached, error, dt);
++		}
++	}
+ 	return sys_fcntl_outdrop(p, fd, fp, vp, error);
+ 
+ out:
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -4405,11 +4405,35 @@
+ 	return 0;
+ }
+ 
++volatile uint64_t peridot_p1_spawn_calls, peridot_p1_spawn_errs;
++volatile uint32_t peridot_p1_spawn_last_err;
++static char peridot_p1_spawn_first_err_path[64];
++static char peridot_p1_spawn_last_err_path[64];
++static char peridot_p1_spawn_last_ok_path[64];
++static uint64_t peridot_p1_spawn_printf;
++
++void
++peridot_p1_spawn_paths(char *err, size_t errcap, char *ok, size_t okcap)
++{
++	if (err != NULL && errcap > 0) strlcpy(err, peridot_p1_spawn_first_err_path[0] ? peridot_p1_spawn_first_err_path : "-", errcap);
++	if (ok != NULL && okcap > 0) strlcpy(ok, peridot_p1_spawn_last_ok_path[0] ? peridot_p1_spawn_last_ok_path : "-", okcap);
++}
++
+ int
+ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ {
+ 	proc_t p = ap;
+ 	user_addr_t pid = uap->pid;
++	char p1_path[64];
++	boolean_t p1_trace = (ap != NULL && ap->p_pid == 1);
++	p1_path[0] = 0;
++	if (p1_trace) {
++		size_t p1_len = 0;
++		if (copyinstr(uap->path, p1_path, sizeof(p1_path), &p1_len) != 0) {
++			strlcpy(p1_path, "<?>", sizeof(p1_path));
++		}
++		p1_path[sizeof(p1_path) - 1] = 0;
++	}
+ 	int ival[2];            /* dummy retval for setpgid() */
+ 	char *subsystem_root_path = NULL;
+ 	struct image_params *imgp = NULL;
+@@ -5855,6 +5879,22 @@
+ #endif
+ 
+ 	assert(spawn_no_exec || exec_failure_reason == NULL);
++	if (p1_trace) {
++		uint64_t sn = __atomic_fetch_add(&peridot_p1_spawn_calls, 1, __ATOMIC_RELAXED) + 1;
++		uint32_t curerr = (uint32_t)(error < 0 ? -error : error);
++		uint32_t olderr = __atomic_exchange_n(&peridot_p1_spawn_last_err, curerr, __ATOMIC_RELAXED);
++		if (error) {
++			__atomic_fetch_add(&peridot_p1_spawn_errs, 1, __ATOMIC_RELAXED);
++			if (peridot_p1_spawn_first_err_path[0] == 0) strlcpy(peridot_p1_spawn_first_err_path, p1_path, sizeof(peridot_p1_spawn_first_err_path));
++			strlcpy(peridot_p1_spawn_last_err_path, p1_path, sizeof(peridot_p1_spawn_last_err_path));
++		} else {
++			strlcpy(peridot_p1_spawn_last_ok_path, p1_path, sizeof(peridot_p1_spawn_last_ok_path));
++		}
++		uint64_t sp = __atomic_fetch_add(&peridot_p1_spawn_printf, 1, __ATOMIC_RELAXED) + 1;
++		if (sp <= 80 && (sn <= 12 || error || olderr != curerr)) {
++			printf("[spawn1] n=%llu err=%d path=%s\n", sn, error, p1_path);
++		}
++	}
+ 	return error;
+ }
+ 
