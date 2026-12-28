@@ -135,9 +135,7 @@ class Image:
         if not found:
             return {}
         dataoff, _ = struct.unpack_from('<II', self.data, found[0] + 8)
-        _, starts_offset, _, _, imports, _, _ = struct.unpack_from('<7I', self.data, dataoff)
-        if imports:
-            raise ValueError('Chained fixup imports are not supported')
+        _, starts_offset, _, _, _, _, _ = struct.unpack_from('<7I', self.data, dataoff)
         table = dataoff + starts_offset
         count, = struct.unpack_from('<I', self.data, table)
         result = {}
@@ -164,7 +162,15 @@ class Image:
                         target, step = self.base + (value & 0x3fffffff), (value >> 51) & 0xfff
                     else:
                         if (value >> 62) & 1:
-                            raise ValueError('Chained binds are not supported')
+                            # Unresolved weak imports are recorded in the imports table and must not be
+                            # treated as image-relative pointer fixups (native link leaves e.g. RamBlock
+                            # weak_import references as binds). Skip the chain entry; callers comparing
+                            # kernel layouts only consume resolved image pointers.
+                            step = (value >> 51) & 0x7ff
+                            if not step:
+                                break
+                            site += step * 4
+                            continue
                         offset = value & 0xffffffff if auth else (value & 0x7ffffffffff) | ((value >> 43) & 0xff) << 56
                         target, step = self.base + offset, (value >> 51) & 0x7ff
                     result[site] = (target, auth, (value >> 49) & 3 if auth else None,
