@@ -170,12 +170,13 @@ void boot_ui_trace_task(task_t task,unsigned index,int pid,const char *name,unsi
    // saved SP for the nearest return address back into launchd's image to identify the caller.
    if(base && sample_sp[i] && !(sample_sp[i]&7) && bt_user(sample_sp[i],8)) {
     uint64_t found[2]={0,0};unsigned nf=0;
-    for(unsigned off=0;off<2048 && nf<2;off+=256) {
+    for(unsigned off=0;off<4096 && nf<2;off+=256) {
      uint64_t w[32];
      if(!bt_user(sample_sp[i]+off,sizeof(w)) || read_user(map,sample_sp[i]+off,w,sizeof(w)))break;
      for(unsigned k=0;k<32 && nf<2;++k) {
       const uint64_t v=w[k];
-      if(v>=base && v<base+0x100000) {
+      /* Only accept launchd __text (file offsets 0x1188..0x5c9b4); data/BSS pointers are noise. */
+      if(v>=base+0x1188 && v<base+0x5c9b4) {
        bool dup=false;for(unsigned d=0;d<nf;++d)if(found[d]==v)dup=true;
        if(!dup)found[nf++]=v;
       }
