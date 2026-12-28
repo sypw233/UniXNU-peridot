@@ -22,8 +22,9 @@ page_size = 4096
 
 # Adreno 735 (SM8635, Cliffs): the GPU block is gen7_11_0 with the shared
 # A7XX GMU, so the uke A732 gen71100 kit applies. These values come from the
-# peridot DTB; no GPU memory pool is reserved yet, so the driver allocates its
-# context from the kernel VM until the ADT/UEFI pool is added.
+# peridot DTB. Buffer objects come from the board's outside-the-window GPU
+# pool (GpuMemoryPool.cpp registers the darwinboot-memory-outside runs), not
+# the legacy [gpu] gmu_pool_* reservation.
 [gpu]
 model = "Adreno735"
 chip_id = "0x43030b00"

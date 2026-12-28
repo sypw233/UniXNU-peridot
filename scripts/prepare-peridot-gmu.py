@@ -583,7 +583,8 @@ def build(args):
     OUT.mkdir(parents=True, exist_ok=True)
     # The reserved GMU pool is board-owned physical memory (the ADT's gmu-memory node and the UEFI
     # "GMU Pool" map entry), adopted by the driver instead of allocated from the kernel VM. Peridot
-    # has not reserved one yet, so these defines stay absent and the driver uses its VM fallback.
+    # uses its own outside-the-window GPU pool (GpuMemoryPool.cpp registers darwinboot-memory-outside
+    # runs in NativeAdrenoPool) instead of this legacy uke-style GMU pool, so these defines stay absent.
     pool_board = device_gpu()
     pool_base = pool_board.get('gmu_pool_base')
     pool_bytes = pool_board.get('gmu_pool_bytes')
