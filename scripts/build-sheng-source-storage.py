@@ -52,7 +52,16 @@ static bool readPolicyTable (const char *window, const uint8_t *manifest, uint8_
   return false;
 }
 ''' + source[end:]
-    return source.replace(call, call.replace('label,', 'label, manifest,'))
+    source = source.replace(call, call.replace('label,', 'label, manifest,'))
+    # ShengUfs d9cdb02c+ caches header-only policy tables in VerifiedTableCache.h,
+    # assuming table-only .vroot objects whose size equals the hash table. The
+    # installed SHNGROOT v2 objects prepend the signed envelope (header+signature),
+    # so keep the envelope-aware peridotReadPolicy path above (it handles both).
+    cache_call = '    if (vrootCacheWanted ()) return configureCachedTable (manifest, hashBytes);'
+    if source.count(cache_call) != 1:
+        raise ValueError('Unexpected NativeUfs policy cache')
+    source = source.replace(cache_call, '    (void) vrootCacheWanted ();')
+    return source
 
 
 def peridot_media_diagnostics(source):
