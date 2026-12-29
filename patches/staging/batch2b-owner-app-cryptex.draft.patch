@@ -1,0 +1,134 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index ad5c76d..4330af5 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8188,6 +8188,113 @@ done:
+ }
+ #endif
+ 
++#if defined(XNU_OWNER_APP_MOUNT) && XNU_OWNER_APP_MOUNT
++#if !DEVELOPMENT && !DEBUG
++#error The offline owner App cryptex mount is a development instrument
++#endif
++#ifndef XNU_OWNER_APP_VOLUME_UUID
++#error Supply the App cryptex volume UUID from the OS profile [root] app_volume_uuid
++#endif
++#ifndef XNU_OWNER_APP_MOUNT_POINT
++#define XNU_OWNER_APP_MOUNT_POINT "/System/Cryptexes/App"
++#endif
++extern int native_verified_block_volume_device(const char *, dev_t *, char *, size_t);
++extern int native_verified_block_root_authorized(dev_t);
++extern kern_return_t load_trust_cache(const uint8_t *, const size_t, const uint8_t *, const size_t);
++#if defined(XNU_OWNER_APP_TRUSTCACHE) && XNU_OWNER_APP_TRUSTCACHE
++/* Batch 2B host side: NativeUfs publishes the SHNGROOT "AppTrustCache" object
++ * (the Cryptex1,AppTrustCache IM4P from the pinned IPSW) next to the App
++ * window; this reader is its kernel contract. */
++extern int native_verified_block_object(const char *, const uint8_t **, size_t *);
++#endif
++volatile int native_owner_app_stage = 0;
++volatile int native_owner_app_status = -1;
++volatile int native_owner_app_readonly = 0;
++volatile int native_owner_app_trustcache_status = -1;
++volatile dev_t native_owner_app_device = NODEV;
++char native_owner_app_device_path[64];
++
++static int
++native_owner_app_prepare(proc_t p, user_addr_t scratch)
++{
++	const char *volume = XNU_OWNER_APP_VOLUME_UUID;
++	const char *mountpoint = XNU_OWNER_APP_MOUNT_POINT;
++	vnode_t mounted_root = NULLVP, device_vnode;
++	mount_t root_mount = vnode_mount(rootvnode);
++	dev_t root_device = NODEV, selected = NODEV, actual = NODEV;
++	char device_path[64] = {0};
++	uint8_t mount_data[0x150] = {0};
++	uint64_t mount_flags = MNT_RDONLY;
++	uint16_t mount_mode = 1;
++	uint32_t anonymous_owner = 99;
++	int error = EAUTH, root_authorized = 0, app_authorized = 0;
++	int32_t result = 0;
++	user64_addr_t spec = scratch + 0x160;
++	struct mount_args request = {.type = scratch + 0x100, .path = scratch + 0x120,
++	    .flags = MNT_RDONLY, .data = scratch + 0x200};
++	device_vnode = root_mount ? vfs_devvp(root_mount) : NULL;
++	root_device = device_vnode ? vnode_specrdev(device_vnode) : NODEV;
++	if (device_vnode) vnode_put(device_vnode);
++	root_authorized = root_mount && (vfs_flags(root_mount) & MNT_RDONLY) &&
++	    root_device != NODEV && native_verified_block_root_authorized(root_device);
++	if (!root_authorized) goto done;
++	native_owner_app_stage = 1;
++	if (!native_verified_block_volume_device(volume, &selected, device_path,
++	    sizeof(device_path))) goto done;
++	strlcpy(native_owner_app_device_path, device_path, sizeof(native_owner_app_device_path));
++	native_owner_app_device = selected;
++	native_owner_app_stage = 2;
++	/* The same user-mount payload the SystemOS carrier uses; the App cryptex
++	 * volume is a read-only APFS container under the verified root. */
++	memcpy(mount_data, &spec, sizeof(spec));
++	memcpy(mount_data + 8, &mount_flags, sizeof(mount_flags));
++	memcpy(mount_data + 16, &mount_mode, sizeof(mount_mode));
++	memcpy(mount_data + 0x144, &anonymous_owner, sizeof(anonymous_owner));
++	memcpy(mount_data + 0x148, &anonymous_owner, sizeof(anonymous_owner));
++	if ((error = copyout("apfs", request.type, 5)) != 0 ||
++	    (error = copyout(mountpoint, request.path, strlen(mountpoint) + 1)) != 0 ||
++	    (error = copyout(device_path, spec, strlen(device_path) + 1)) != 0 ||
++	    (error = copyout(mount_data, request.data, sizeof(mount_data))) != 0) goto done;
++	native_owner_app_stage = 3;
++	error = mount(p, &request, &result);
++	if (error) goto done;
++	native_owner_app_stage = 4;
++	error = vnode_lookup(mountpoint, 0, &mounted_root, vfs_context_current());
++	if (error) goto done;
++	device_vnode = vfs_devvp(vnode_mount(mounted_root));
++	actual = device_vnode ? vnode_specrdev(device_vnode) : NODEV;
++	if (device_vnode) vnode_put(device_vnode);
++	native_owner_app_device = actual;
++	native_owner_app_readonly = (vfs_flags(vnode_mount(mounted_root)) & MNT_RDONLY) != 0;
++	app_authorized = native_owner_app_readonly && actual == selected &&
++	    !strcmp(vfs_statfs(vnode_mount(mounted_root))->f_fstypename, "apfs") &&
++	    native_verified_block_root_authorized(actual);
++	if (!app_authorized) error = EAUTH;
++	if (!error) native_owner_app_stage = 5;
++done:
++	if (mounted_root) vnode_put(mounted_root);
++	native_owner_app_status = error;
++	return error;
++}
++
++#if defined(XNU_OWNER_APP_TRUSTCACHE) && XNU_OWNER_APP_TRUSTCACHE
++static int
++native_owner_app_trustcache(void)
++{
++	const uint8_t *object = NULL;
++	size_t length = 0;
++	kern_return_t loaded;
++	if (!native_verified_block_object("AppTrustCache", &object, &length) || !object || !length) {
++		return ENOENT;
++	}
++	loaded = load_trust_cache(object, length, NULL, 0);
++	native_owner_app_trustcache_status =
++	    (loaded == KERN_SUCCESS || loaded == KERN_ALREADY_IN_SET) ? 0 : (int)loaded;
++	return native_owner_app_trustcache_status;
++}
++#endif
++#endif
++
+ static int
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
+ {
+@@ -8338,6 +8445,15 @@ load_init_program(proc_t p)
+ 	int data_error = native_owner_data_prepare(p, (user_addr_t)scratch_addr);
+ 	if (data_error) panic("offline scratch Data mount failed: %d", data_error);
+ #endif
++
++#if defined(XNU_OWNER_APP_MOUNT) && XNU_OWNER_APP_MOUNT
++	int app_error = native_owner_app_prepare(p, (user_addr_t)scratch_addr);
++	if (app_error) panic("offline owner App cryptex mount failed: %d", app_error);
++#if defined(XNU_OWNER_APP_TRUSTCACHE) && XNU_OWNER_APP_TRUSTCACHE
++	int app_trust_error = native_owner_app_trustcache();
++	if (app_trust_error) panic("offline owner App trust cache failed: %d", app_trust_error);
++#endif
++#endif
+ #if CONFIG_MEMORYSTATUS
+ 	(void) memorystatus_init_at_boot_snapshot();
+ #endif /* CONFIG_MEMORYSTATUS */
