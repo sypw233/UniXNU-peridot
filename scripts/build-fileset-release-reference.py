@@ -53,6 +53,7 @@ REFERENCE_ARCHIVE_PATHS = (
     'build/native-legacy-display/libNativeLegacyDisplay.late.a',
     'build/peridot-touch/libPeridotTouch.a',
     'build/peridot-peripherals/libPeridotPeripheralsB3.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB5.a',
     'build/peridot-peripherals/libPeridotPeripheralsB4.a',
     'build/peridot-kernel-stubs/libPeridotKernelStubs.a',
 )

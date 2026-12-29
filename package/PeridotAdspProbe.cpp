@@ -899,9 +899,12 @@ extern "C" int peridot_adsp_send(PeridotAdspChannel *c, const void *data, uint32
     return 0;
 }
 
+static uint32_t gAdspProbed = 0u;
+
 extern "C" void peridot_adsp_probe(void) {
     uint32_t mode = 0;
     if (!PE_parse_boot_argn("peridot-adsp", &mode, sizeof(mode)) || !mode || native_adsp_stats[0]) return;
+    if (__atomic_exchange_n(&gAdspProbed, 1u, __ATOMIC_ACQ_REL) != 0u) return;
     /* mode=1 is a read-only survey (no UFS access). Firmware load (mode>=2) needs the
      * ShengUfs partition provider; fail closed instead of starting a loader that can
      * never mount modem_a/modem_b. */

@@ -39,3 +39,6 @@ peridot-f216-f224-kern-exec-addon-air-cache.patch
 # Batch 3+4: probe hook for board clock, thermal, EPSS governor, backlight, battery and ADSP
 # (package/Peridot*.cpp + package/qcom) from bsd_autoconf.
 device/peridot-peripherals-probe.patch
+# Batch 5: Audio HAL union mount, map/unmap kobject grant for PeridotAudioUserClient,
+# and the bsd_autoconf probe hook for package/PeridotAudio*.cpp.
+peridot-audio-hal-kobj.patch

@@ -85,6 +85,7 @@ IOLock *gBusInitLock = nullptr;
 IOLock *gSmemLock = nullptr;
 IOLock *gQmpLock = nullptr;
 IOLock *gRpmhLock = nullptr;
+IOLock *gSmmuLock = nullptr;
 
 PeridotIpccCb gLpassIpccCb = nullptr;
 void *gLpassIpccCtx = nullptr;
@@ -103,6 +104,7 @@ void ensureLocks() {
         if (!gSmemLock) gSmemLock = IOLockAlloc();
         if (!gQmpLock) gQmpLock = IOLockAlloc();
         if (!gRpmhLock) gRpmhLock = IOLockAlloc();
+        if (!gSmmuLock) gSmmuLock = IOLockAlloc();
         __atomic_store_n(&gLocksReady, 1u, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&gLocksInitSpin, 0u, __ATOMIC_RELEASE);
@@ -431,4 +433,13 @@ extern "C" uint32_t peridot_qcom_rsc_drv_id(void) {
 
 extern "C" uint32_t peridot_qcom_rsc_irq_count(void) {
     return __atomic_load_n(&gRscIrqCnt, __ATOMIC_ACQUIRE);
+}
+
+extern "C" void peridot_qcom_smmu_lock(void) {
+    ensureLocks();
+    if (gSmmuLock) IOLockLock(gSmmuLock);
+}
+
+extern "C" void peridot_qcom_smmu_unlock(void) {
+    if (gSmmuLock) IOLockUnlock(gSmmuLock);
 }

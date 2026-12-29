@@ -56,6 +56,11 @@ int peridot_qcom_rpmh_send(const uint32_t *addrs, const uint32_t *vals, unsigned
 uint32_t peridot_qcom_rsc_drv_id(void);
 uint32_t peridot_qcom_rsc_irq_count(void);
 
+/* Global apps_smmu@15000000 SMR/context-bank programming mutex shared by all
+ * peripherals (touch recovery, ADSP, audio, WPSS, FastRPC). */
+void peridot_qcom_smmu_lock(void);
+void peridot_qcom_smmu_unlock(void);
+
 #ifdef __cplusplus
 }
 #endif

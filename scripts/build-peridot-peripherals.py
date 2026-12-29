@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Build Peridot SM8635 peripheral driver archives (Batch 3 / Batch 4).
+"""Build Peridot SM8635 peripheral driver archives (Batch 3 / Batch 4 / Batch 5).
 
 Supports incremental builds with clang -MMD header dependency caching and
-per-batch archive packaging so mainline can enable Batch 3 and Batch 4
-independently in board.toml [kernel].archives and CONFIG_XNU_EXTRA_LD_ARCHIVES.
+per-batch archive packaging so mainline can enable Batch 3, Batch 4, and
+Batch 5 independently in board.toml [kernel].archives and CONFIG_XNU_EXTRA_LD_ARCHIVES.
 
 Examples:
     python3 scripts/build-peridot-peripherals.py --batch3
     python3 scripts/build-peridot-peripherals.py --batch4
+    python3 scripts/build-peridot-peripherals.py --batch5
     python3 scripts/build-peridot-peripherals.py --all
     python3 scripts/build-peridot-peripherals.py --all --check-sources
 """
@@ -73,6 +74,14 @@ BATCH_UNITS: dict[str, tuple[str, tuple[Unit, ...]]] = {
             Unit('PeridotBattmgr', 'PeridotBattmgr.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotBattery', 'PeridotBattery.cpp', c_mode=False, late_init=True, record_kind='cpp'),
             Unit('PeridotBatteryProbe', 'PeridotBatteryProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+        ),
+    ),
+    'batch5': (
+        'libPeridotPeripheralsB5.a',
+        (
+            Unit('PeridotAudioReach', 'PeridotAudioReach.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('PeridotAudio', 'PeridotAudio.cpp', c_mode=False, late_init=True, record_kind='cpp'),
+            Unit('PeridotAudioProbe', 'PeridotAudioProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
         ),
     ),
 }
@@ -367,7 +376,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch3', action='store_true', help='Build Batch 3 (Thermal/BoardClock/Backlight/PowerGov)')
     parser.add_argument('--batch4', action='store_true', help='Build Batch 4 (qcom/QcomBus/ADSP/Battery)')
-    parser.add_argument('--all', action='store_true', help='Build both Batch 3 and Batch 4 archives')
+    parser.add_argument('--batch5', action='store_true', help='Build Batch 5 (AudioReach/AW88261/PeridotAudio)')
+    parser.add_argument('--all', action='store_true', help='Build Batch 3, Batch 4, and Batch 5 archives')
     parser.add_argument('--module', action='append', default=[], help='Restrict build to named unit(s)')
     parser.add_argument('--tree', type=Path, default=ROOT, help='Assembled build tree containing build/xnu/ios-obj')
     parser.add_argument('--device', type=Path, help='Device repository checkout containing package/')
@@ -379,14 +389,16 @@ def main() -> int:
 
     selected: list[str] = []
     if args.all:
-        selected = ['batch3', 'batch4']
+        selected = ['batch3', 'batch4', 'batch5']
     else:
         if args.batch3:
             selected.append('batch3')
         if args.batch4:
             selected.append('batch4')
+        if args.batch5:
+            selected.append('batch5')
     if not selected:
-        selected = ['batch3', 'batch4']
+        selected = ['batch3', 'batch4', 'batch5']
 
     if args.print_archives:
         for b in selected:
