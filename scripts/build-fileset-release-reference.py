@@ -52,6 +52,8 @@ REFERENCE_ARCHIVE_PATHS = (
     _adreno_reference_archive(root),
     'build/native-legacy-display/libNativeLegacyDisplay.late.a',
     'build/peridot-touch/libPeridotTouch.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB3.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB4.a',
     'build/peridot-kernel-stubs/libPeridotKernelStubs.a',
 )
 
@@ -407,6 +409,7 @@ init_signal_log = binary_flag('XNU_PERIDOT_INIT_SIGNAL_LOG', '0')
 sheng_pmgr = binary_flag('XNU_SHENG_PMGR', '1')
 native_legacy_display = binary_flag('XNU_NATIVE_LEGACY_DISPLAY', '0')
 peridot_touch = binary_flag('XNU_PERIDOT_TOUCH', '0')
+peridot_peripherals = binary_flag('XNU_PERIDOT_PERIPHERALS', '0')
 native_arch_timer = binary_flag('XNU_NATIVE_ARCH_TIMER', '1')
 native_mobile_display = binary_flag('XNU_NATIVE_MOBILE_DISPLAY', '0')
 native_cs_hash_cache = binary_flag('XNU_NATIVE_CS_HASH_CACHE', '0')
@@ -628,7 +631,7 @@ args = ['make','-C',str(source),'build','SDKROOT=iphoneos',
     f'-DXNU_ADRENO_FIRMWARE_PROBE={adreno_firmware_probe} -DXNU_ADRENO_PM4_PROBE={adreno_pm4_probe} '
     f'-DXNU_SMMU4K_PROBE={smmu4k_probe} -DXNU_CONSTANT_UPLOADS_PROBE={constant_uploads_probe} '
     f'-DXNU_NATIVE_LEGACY_DISPLAY={native_legacy_display} -DXNU_NATIVE_OFFLINE_GPU={native_offline_gpu} '
-    f'-DXNU_PERIDOT_TOUCH={peridot_touch}',
+    f'-DXNU_PERIDOT_TOUCH={peridot_touch} -DXNU_PERIDOT_PERIPHERALS={peridot_peripherals}',
     f'IOUserClient.cpo_CFLAGS_ADD=-DXNU_NATIVE_MOBILE_DISPLAY={native_mobile_display} '
     f'-DXNU_NATIVE_LEGACY_DISPLAY={native_legacy_display}',
     f'IOKitBSDInit.cpo_CFLAGS_ADD=-DXNU_OWNER_BOOT_MANIFEST={owner_boot_manifest}',
