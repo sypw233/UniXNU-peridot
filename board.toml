@@ -412,6 +412,7 @@ kernel_args = [
   "sheng-diag-full=1",
   "log-display=1",
   "log-gpu=1",
+  "log-input=1",
   "smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",

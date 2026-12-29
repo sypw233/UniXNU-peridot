@@ -11,6 +11,7 @@
 #endif
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSIterator.h>
@@ -258,6 +259,7 @@ static void install(IORegistryEntry *driver) {
 class NativeHidInput : public IOHIDDevice {
     OSDeclareDefaultStructors(NativeHidInput)
     IOWorkLoop *inputLoop=nullptr;
+    IOInterruptEventSource *touchWakeSource=nullptr;
     IOTimerEventSource *timer=nullptr;
     bool down=false;
     uint8_t buttons=0;   // report 2 bits held by the hardware buttons
@@ -299,18 +301,19 @@ class NativeHidInput : public IOHIDDevice {
         return (unsigned)((long long)value*32767/(maximum-1));
     }
     // The panel thread publishes a coherent contact set before notifying the HID work loop.
+    // Use an async IOInterruptEventSource wakeup instead of synchronous runAction() so the
+    // polling thread can never deadlock against the HID work loop gate.
     static void touchNotify(void *context) {
         NativeHidInput *self=static_cast<NativeHidInput *>(context);
-        if(!self || !self->inputLoop)return;
+        if(!self || !self->touchWakeSource)return;
         if(__atomic_load_n(&native_touch_count,__ATOMIC_ACQUIRE)==0 &&
            !__atomic_load_n(&self->hasActiveSlots,__ATOMIC_ACQUIRE))return;
-        self->inputLoop->runAction(&NativeHidInput::touchAction,self);
+        self->touchWakeSource->interruptOccurred(nullptr,nullptr,0);
     }
-    static IOReturn touchAction(OSObject *owner,void *,void *,void *,void *) {
-        NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return kIOReturnSuccess;
+    static void touchWakeFired(OSObject *owner,IOInterruptEventSource *,int) {
+        NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return;
         self->touchSend();
         if(self->touchOnly && self->touchRetry && self->timer)self->timer->setTimeoutMS(8);
-        return kIOReturnSuccess;
     }
     void touchSend() {
         NativeHidInput *self=this;
@@ -559,7 +562,15 @@ public:
             if(!touchMatching)native_hid_live_checkpoint(this);
         }
         if(touchOnly||touchEnabled) {
-            if(&native_touch_set_sink)native_touch_set_sink(&NativeHidInput::touchNotify,this);
+            touchWakeSource=IOInterruptEventSource::interruptEventSource(this,&NativeHidInput::touchWakeFired);
+            if(touchWakeSource) {
+                if(inputLoop->addEventSource(touchWakeSource)==kIOReturnSuccess) {
+                    touchWakeSource->enable();
+                } else {
+                    OSSafeReleaseNULL(touchWakeSource);
+                }
+            }
+            if(touchWakeSource && &native_touch_set_sink)native_touch_set_sink(&NativeHidInput::touchNotify,this);
         }
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(&NativeHidInput::buttonsNotify,this);
         setProperty("OfflineInputProbe",true);
@@ -575,11 +586,12 @@ public:
         }
         if(touchMatching){touchMatching->remove();touchMatching=nullptr;}
         if((touchOnly||touchEnabled) && &native_touch_set_sink)native_touch_set_sink(nullptr,nullptr);
+        if(touchWakeSource){touchWakeSource->disable();inputLoop->removeEventSource(touchWakeSource);OSSafeReleaseNULL(touchWakeSource);}
         if(!touchOnly && &native_buttons_set_sink)native_buttons_set_sink(nullptr,nullptr);
         if(timer){timer->cancelTimeout();inputLoop->removeEventSource(timer);OSSafeReleaseNULL(timer);}
         IOHIDDevice::stop(provider);
     }
-    void free() override {OSSafeReleaseNULL(inputLoop);IOHIDDevice::free();}
+    void free() override {OSSafeReleaseNULL(touchWakeSource);OSSafeReleaseNULL(inputLoop);IOHIDDevice::free();}
 };
 OSDefineMetaClassAndStructors(NativeHidInput,IOHIDDevice)
 extern "C" IOService *native_hid_input_allocate(void) {return new NativeHidInput;}

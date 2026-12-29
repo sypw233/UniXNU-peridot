@@ -216,6 +216,15 @@ extern volatile uint32_t native_adreno_submit_ibs[4] __attribute__((weak_import)
 extern volatile uint32_t native_touch_edge_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_touch_edge_install[3] __attribute__((weak_import));
 extern volatile uint32_t native_touch_hid_multi[3] __attribute__((weak_import));
+extern volatile uint32_t native_touch_stage_req __attribute__((weak_import));
+extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
+extern volatile int native_touch_error __attribute__((weak_import));
+extern volatile uint32_t native_touch_frames __attribute__((weak_import));
+extern volatile uint32_t native_touch_valid __attribute__((weak_import));
+extern volatile uint32_t native_touch_hid_reports __attribute__((weak_import));
+extern volatile uint32_t native_touch_seq __attribute__((weak_import));
+extern volatile uint32_t native_touch_count __attribute__((weak_import));
+extern volatile uint32_t native_touch_diag[16] __attribute__((weak_import));
 extern volatile int32_t native_backlight_request[6] __attribute__((weak_import));
 extern volatile uint64_t native_adreno_reassert_ticks __attribute__((weak_import));
 extern volatile uint64_t native_adreno_cache_stats[5] __attribute__((weak_import));
@@ -1386,6 +1395,30 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
     char row[80];
     snprintf(row, sizeof row, "[touch multi] reports=%u max=%u lifts=%u", native_touch_hid_multi[0], native_touch_hid_multi[1],
              native_touch_hid_multi[2]);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  // Touch probe telemetry (TouchProbe.cpp) preserved in slots.txt after msgbuf wraps.
+  if (log_group_enabled(LogInput) && &native_touch_stage_done && &native_touch_error) {
+    char row[180];
+    snprintf(row, sizeof row,
+             "[touch state] req=%u done=%u err=%d valid=%u frames=%u hid=%u seq=%u cnt=%u",
+             &native_touch_stage_req ? native_touch_stage_req : 0, native_touch_stage_done, native_touch_error,
+             &native_touch_valid ? native_touch_valid : 0, &native_touch_frames ? native_touch_frames : 0,
+             &native_touch_hid_reports ? native_touch_hid_reports : 0, &native_touch_seq ? native_touch_seq : 0,
+             &native_touch_count ? native_touch_count : 0);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_group_enabled(LogInput) && &native_touch_diag) {
+    char row[180];
+    snprintf(row, sizeof row,
+             "[touch diag] ctrl=%u loops=%u perrs=%u rec=%u last=%u swp=%u txp=%x rxp=%x irq=%x dtx=%x drx=%x st=%x",
+             native_touch_diag[0], native_touch_diag[1], native_touch_diag[2], native_touch_diag[3],
+             native_touch_diag[4], native_touch_diag[5], native_touch_diag[6], native_touch_diag[7],
+             native_touch_diag[8], native_touch_diag[9], native_touch_diag[10], native_touch_diag[11]);
+    at = put(out, at, cap, row, sizeof row);
+    snprintf(row, sizeof row,
+             "[touch fts] intlow=%u readok=%u nonff=%u sample=%08x",
+             native_touch_diag[12], native_touch_diag[13], native_touch_diag[14], native_touch_diag[15]);
     at = put(out, at, cap, row, sizeof row);
   }
   // IBs per GPU submission: submissions, IBs, the most in one, and those with more than 16 (a frame used to be split at 16).
