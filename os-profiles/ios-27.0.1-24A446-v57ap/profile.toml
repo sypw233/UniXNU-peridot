@@ -20,13 +20,17 @@ build = "24A446"
 device_class = "v57ap"
 chip_id = 33104
 board_id = 8
-fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache"]
+# Batch 2B pins: Cryptex1,AppOS (32.02 MiB as NGPU addon) exceeds the 128 MiB boot payload budget;
+# keep it out of the boot initrd until staged on persistent OwnerData or backed by a larger budget.
+fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppOS", "Cryptex1,AppTrustCache"]
 
 [ipsw.sha256]
 "kernelcache.release.v57" = "594bb83a240f165b2f7494e442287c4957ac60b45034588cbffaf8bc7b88ae8f"
 "DeviceTree.v57ap.im4p" = "f529f7521bd67e05a49020840cd725e2eac00af83db60bdf2dacc86f6ba58007"
 "043-70219-666.dmg.aea.trustcache" = "92f465a48f4d4a6988bc984ffeb44f55c9f8233cb4292230ded002787fb7b88b"
 "043-69319-711.dmg.aea.trustcache" = "1bb552ef361fb5f0613da65a9a069cfbd19b61edd59b26a18f2a6d6c3897e0e4"
+"043-69297-793.dmg" = "37f1a44e69120d0a1bab947bb4d69714e2e0dcfb9a8d75c13b71df336463a408"
+"043-69297-793.dmg.trustcache" = "821af680e62806b57e777f65a97c88a696eb0ce6f87d9aebf91570380de527d7"
 
 [kernel.prelink]
 tool = "kits/XnuPrelink/emit_prelink.py"
