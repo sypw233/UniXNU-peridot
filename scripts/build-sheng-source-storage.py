@@ -521,6 +521,106 @@ def weak_defaults(source, seen=None):
     return '\n'.join(includes + structs + pragma + lines) + '\n'
 
 
+def _command_with_mmd(command, depfile):
+    """Ensure compilation emits a header-only dependency file via -MMD -MF."""
+    cleaned = []
+    skip_next = False
+    for token in command:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in ('-MF', '-MT', '-MQ', '-MJ'):
+            skip_next = True
+            continue
+        if token in ('-MD', '-MMD', '-MP'):
+            continue
+        cleaned.append(token)
+    cleaned.extend(['-MMD', '-MF', str(depfile)])
+    return cleaned
+
+
+def _parse_depfile(depfile, cwd):
+    """Parse a clang/make .d dependency file into sorted absolute header paths."""
+    raw = depfile.read_text(encoding='utf-8', errors='replace')
+    unwrapped = raw.replace('\\\r\n', ' ').replace('\\\n', ' ')
+    colon = -1
+    i = 0
+    while i < len(unwrapped):
+        ch = unwrapped[i]
+        if ch == '\\' and i + 1 < len(unwrapped):
+            i += 2
+            continue
+        if ch == ':':
+            colon = i
+            break
+        i += 1
+    if colon < 0:
+        raise ValueError(f'malformed depfile {depfile}')
+    rhs = unwrapped[colon + 1:]
+    paths = []
+    token = []
+    i = 0
+    while i < len(rhs):
+        ch = rhs[i]
+        if ch == '\\' and i + 1 < len(rhs):
+            token.append(rhs[i + 1])
+            i += 2
+            continue
+        if ch == '$' and i + 1 < len(rhs) and rhs[i + 1] == '$':
+            token.append('$')
+            i += 2
+            continue
+        if ch.isspace():
+            if token:
+                paths.append(''.join(token))
+                token = []
+            i += 1
+            continue
+        token.append(ch)
+        i += 1
+    if token:
+        paths.append(''.join(token))
+    base = Path(cwd)
+    resolved = set()
+    for entry in paths:
+        p = Path(entry)
+        if not p.is_absolute():
+            p = base / p
+        resolved.add(str(p.resolve()))
+    return sorted(resolved)
+
+
+def _deps_fingerprint(dep_paths):
+    """Return SHA-256 over every dependency path and its contents, or None if any is missing."""
+    hasher = hashlib.sha256()
+    for path_str in dep_paths:
+        p = Path(path_str)
+        if not p.is_file():
+            return None
+        hasher.update(path_str.encode('utf-8'))
+        hasher.update(b'\0')
+        hasher.update(hashlib.sha256(p.read_bytes()).digest())
+        hasher.update(b'\n')
+    return hasher.hexdigest()
+
+
+def _stamp_matches_cache(stamp_path, depfile, identity):
+    """Return True iff the JSON stamp matches command/source identity and all header deps."""
+    if not stamp_path.is_file() or not depfile.is_file():
+        return False
+    try:
+        payload = json.loads(stamp_path.read_text(encoding='utf-8'))
+    except (ValueError, OSError):
+        return False
+    if payload.get('identity') != identity:
+        return False
+    deps = payload.get('deps')
+    recorded_digest = payload.get('deps_sha256')
+    if not isinstance(deps, list) or not recorded_digest:
+        return False
+    return _deps_fingerprint(deps) == recorded_digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tree', type=Path, default=ROOT)
@@ -754,11 +854,15 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             'policy_dir': str(getattr(args, 'policy_dir', '')),
             'diagnostics': bool(diagnostics),
             'sanitize': bool(sanitize),
+            'cflags': os.environ.get('CFLAGS', ''),
+            'cppflags': os.environ.get('CPPFLAGS', ''),
+            'arm_amp': os.environ.get('__ARM_AMP__', ''),
         }, sort_keys=True).encode()).hexdigest()[:10]
         # Object files must be variant-specific too. A shared NativeUfs.o let the
         # later non-firmware component overwrite the firmware object, and the
         # firmware stamp then reused that unpatched object.
         output = out / (source.stem + '.' + flag_key + '.o')
+        depfile = out / (source.stem + '.' + flag_key + '.d')
         command = build.compile_command(record, source, output, includes, flags)
         if not sanitize:
             command = [argument for argument in command if not argument.startswith('-fsanitize')]
@@ -770,17 +874,25 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             command.append('-Wno-error=missing-designated-field-initializers')
         if source == base:
             command.append('-Wno-error')
+        command = _command_with_mmd(command, depfile)
         stamp = out / (source.stem + '.' + flag_key + '.stamp')
         identity = hashlib.sha256(
-            source.read_bytes() + bytes([0]) + json.dumps(command).encode() + bytes([0]) + source.name.encode()
+            source.read_bytes() + bytes([0]) + json.dumps(command).encode() + bytes([0]) +
+            json.dumps({
+                'cflags': os.environ.get('CFLAGS', ''),
+                'cppflags': os.environ.get('CPPFLAGS', ''),
+                'arm_amp': os.environ.get('__ARM_AMP__', ''),
+                'cwd': str(record['directory']),
+            }, sort_keys=True).encode() + bytes([0]) + source.name.encode()
         ).hexdigest()
         late_names = ('IOBlockStorageDevice.cpp', 'NativeUfs.cpp', 'NativeRamBlock.cpp')
         final_output = output.with_name(output.name[:-2] + '.late.o') if source.name in late_names else output
-        if final_output.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
+        if final_output.is_file() and _stamp_matches_cache(stamp, depfile, identity):
             cached_objects += 1
             objects.append(final_output)
             inputs[str(source)] = build.sha(source)
             continue
+        depfile.unlink(missing_ok=True)
         result = subprocess.run(command, cwd=record['directory'], text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (out / (source.stem + '.command.json')).write_text(json.dumps(command, indent=2) + chr(10))
@@ -794,7 +906,16 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
                             f'--globalize-symbol=__GLOBAL__sub_I_{source.name}', output, late], check=True)
             output = late
-        stamp.write_text(identity + chr(10))
+        deps = _parse_depfile(depfile, record['directory']) if depfile.is_file() else []
+        deps_sha = _deps_fingerprint(deps) if deps else None
+        if deps_sha is None:
+            stamp.unlink(missing_ok=True)
+        else:
+            stamp.write_text(json.dumps({
+                'identity': identity,
+                'deps': deps,
+                'deps_sha256': deps_sha,
+            }, indent=2) + chr(10))
         objects.append(output)
         inputs[str(source)] = build.sha(source)
     archive = out / 'libShengSourceStorage.a'
