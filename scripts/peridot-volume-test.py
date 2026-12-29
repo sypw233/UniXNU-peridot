@@ -23,20 +23,32 @@ NODE = '/dev/block/sda32'
 def validate():
     report = json.loads(IMAGE.with_suffix('.json').read_text())
     size = IMAGE.stat().st_size
-    require(size == 15647899648 and size == report['image_bytes'], 'unexpected size')
+    require(size == report['image_bytes'], 'unexpected size')
+    windows = [entry['name'] for entry in report['windows']]
+    objects = [entry['name'] for entry in report['objects']]
+    # Batch 2B may publish the App cryptex window plus its trust cache object.
+    # The legacy two-window layout keeps its pinned size and digest.
+    require(windows in (['OS', 'SystemOS'], ['OS', 'SystemOS', 'App']), 'unexpected windows')
+    require(objects == [name + '.vroot' for name in windows] +
+            (['AppTrustCache'] if 'App' in windows else []), 'unexpected objects')
+    legacy = windows == ['OS', 'SystemOS']
+    if legacy:
+        require(size == 15647899648, 'unexpected size')
+    names = windows + objects
     with IMAGE.open('rb') as f:
         header = f.read(4096)
-        require(struct.unpack_from('<8sIIQ', header) == (b'SHNGROOT', 2, 4, size)
+        require(struct.unpack_from('<8sIIQ', header) == (b'SHNGROOT', 2, len(names), size)
                 and hashlib.sha256(header[:4064]).digest() == header[4064:], 'bad manifest')
         entries = report['windows'] + report['objects']
         end = MIB
-        for i, name in enumerate(['OS', 'SystemOS', 'OS.vroot', 'SystemOS.vroot']):
+        for i, name in enumerate(names):
             label, start, length, block, flags, digest = struct.unpack_from('<32sQQII32s', header, 24 + 128*i)
+            geometry = (512, 1) if i < len(windows) else (4096, 3)
             require(label.rstrip(b'\0') == name.encode() and start >= end and start % MIB == 0
-                    and length and start + length <= size and (block, flags) == ((512, 1) if i < 2 else (4096, 3))
+                    and length and start + length <= size and (block, flags) == geometry
                     and entries[i] == dict(name=name, offset=start, size=length, sha256=digest.hex()), name)
             f.seek(start)
-            if i < 2:
+            if i < len(windows):
                 # 24A446 ships bare APFS containers, not partitioned DMGs.
                 magic, unit, blocks = struct.unpack_from('<4sIQ', f.read(48), 32)
                 require(magic == b'NXSB' and unit == 4096 and unit * blocks == length,
@@ -53,7 +65,8 @@ def validate():
             print('Verified', name, length, flush=True)
             end = start + length
         f.seek(0)
-        require(hashlib.file_digest(f, 'sha256').hexdigest() == SHA == report['image_sha256'], 'bundle mismatch')
+        whole = hashlib.file_digest(f, 'sha256').hexdigest()
+        require(whole == report['image_sha256'] and (not legacy or whole == SHA), 'bundle mismatch')
     return size
 
 

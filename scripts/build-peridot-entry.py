@@ -529,9 +529,18 @@ if args.fileset:
                             if (root / policy_dir_name / 'OS/manifest.header.bin').is_file()), None)
         if policy_root is None:
             raise SystemExit(f'Missing policy headers for {policy_dir_name}')
-        headers = [(policy_root / name / 'manifest.header.bin').read_bytes()
-                   for name in ('OS', 'SystemOS')]
-        expected = struct.pack('<8s7Q', b'VROOTB01', 1, 2, 1152, 64, 544, 608, 544) + b''.join(headers)
+        # Batch 2B: an App cryptex window adds one signed 544-byte header to the
+        # same VROOTB01 bundle; two-window donors keep the exact same bytes.
+        names = [name for name in ('OS', 'SystemOS', 'App')
+                 if (policy_root / name / 'manifest.header.bin').is_file()]
+        if names[:2] != ['OS', 'SystemOS']:
+            raise SystemExit(f'Missing policy headers for {policy_dir_name}')
+        headers = [(policy_root / name / 'manifest.header.bin').read_bytes() for name in names]
+        cursor = 32 + 16 * len(names)
+        table = b''.join(struct.pack('<QQ', cursor + 544 * index, 544)
+                         for index in range(len(names)))
+        expected = (struct.pack('<8sQQQ', b'VROOTB01', 1, len(names),
+                                cursor + 544 * len(names)) + table + b''.join(headers))
         if policies.read_bytes() != expected:
             raise SystemExit(f'Unexpected {donor} root policy bundle')
         board['payload'].update(root_policies=str(policies))

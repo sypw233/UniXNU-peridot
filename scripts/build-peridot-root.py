@@ -23,6 +23,14 @@ else:
     policy_root = repo / 'scripts/policies' / profile
 root = tomllib.loads((profile_dir / 'profile.toml').read_text())['root']
 out = repo / 'out'
+# Batch 2B: the App cryptex window joins the SHNGROOT image only when the host
+# holds the pinned 043-69297-793 image, its App policy proof and the [root]
+# app_volume_uuid/app_image_sha256 pins. Without them the image stays the
+# two-window layout this script has always packed.
+if (donor == 'v57ap' and root.get('app_volume_uuid') and root.get('app_image_sha256')
+        and (out / 'ipsw/24A446/043-69297-793.dmg').is_file()
+        and (policy_root / 'App/verification.json').is_file()):
+    members.append(('App', '043-69297-793'))
 objects, sources = [], []
 for name, member in members:
     policy = policy_root / name
@@ -42,6 +50,11 @@ for name, member in members:
         raise SystemExit(f'{name}: policy mismatch')
     objects.append(f'{name}.vroot=out/{manifest.parent.parent.name}/{name}/manifest.bin')
     sources.append((name, out / 'ipsw/24A446' / (member + '.dmg')))
+# Batch 2B: the signed App trust cache travels as its own 4 KiB-aligned object;
+# the kernel loads it from the SHNGROOT image instead of the boot payload.
+trust = out / 'ipsw/24A446/043-69297-793.dmg.trustcache'
+if any(name == 'App' for name, _ in members) and trust.is_file():
+    objects.append(f'AppTrustCache=out/ipsw/24A446/{trust.name}')
 if Path.cwd() != repo:
     raise SystemExit('Run from the device repository')
 ctx = SimpleNamespace(work=out / 'artifacts/host-only', args=SimpleNamespace(object=objects))

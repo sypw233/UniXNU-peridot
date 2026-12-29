@@ -64,7 +64,7 @@ static bool readPolicyTable (const char *window, const uint8_t *manifest, uint8_
     return source
 
 
-def peridot_media_diagnostics(source):
+def peridot_media_diagnostics(source, windows=2):
     # The camera sees the panic return address, not the formatted message.
     # Preserve normal cleanup and report only after startRoot has returned.
     site = '      panic ("NATIVE_UFS media report: root start failed (blocks=%u)", native_ufs_blocks_published);'
@@ -76,8 +76,8 @@ def peridot_media_diagnostics(source):
     if source.count(publisher) != 1 or source.count(publish) != 1:
         raise ValueError('Unexpected UFS publication path')
     source = source.replace(publisher, 'static unsigned peridotPairReady;\n' + publisher)
-    source = source.replace(publish, publish + '''
-  if (result.phase == UfsRootPhase::Complete && result.published == 2 && gPublicationPlan.count == 2)
+    source = source.replace(publish, publish + f'''
+  if (result.phase == UfsRootPhase::Complete && result.published == {windows} && gPublicationPlan.count == {windows})
     __atomic_store_n (&peridotPairReady, 1U, __ATOMIC_RELEASE);''')
     start = source.index('static void mediaReportThread (void *, wait_result_t)\n{')
     end = source.index('bool NativeUfs::start (', start)
@@ -709,7 +709,7 @@ def main():
     # 192 MiB fastboot limit, and the second table does not fit yet.
     tables_in_userdata = os.environ.get('XNU_SOURCE_STORAGE_TABLES', '') == 'userdata'
     selected = [name.strip() for name in (os.environ.get('UNIXNU_SOURCE_STORAGE_POLICIES') or os.environ.get('XNU_SOURCE_STORAGE_POLICIES', 'OS,SystemOS')).split(',')
-                if name.strip() in ('OS', 'SystemOS')]
+                if name.strip() in ('OS', 'SystemOS', 'App')]
     if not selected:
         parser.error('UNIXNU_SOURCE_STORAGE_POLICIES names no policy')
     manifest_paths = [policies / name / 'manifest.bin' for name in selected]
@@ -718,7 +718,8 @@ def main():
         parser.error('All selected policies must share the same complete explicit owner anchor')
     manifests = []
     expected = {}
-    for name, prefix in (('OS', 'UNIXNU_ROOT_OS'), ('SystemOS', 'UNIXNU_ROOT_SYSTEMOS')):
+    for name, prefix in (('OS', 'UNIXNU_ROOT_OS'), ('SystemOS', 'UNIXNU_ROOT_SYSTEMOS'),
+                         ('App', 'UNIXNU_ROOT_APP')):
         digest, identity = os.environ.get(prefix + '_SHA256'), os.environ.get(prefix + '_UUID')
         if name in selected and not (digest and identity):
             parser.error(f'the OS profile has no [root] {name.lower()}_image_sha256 and {name.lower()}_volume_uuid')
@@ -826,14 +827,37 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
         if (!memcmp(gScratch + 32, "NXSB", 4) && le32(gScratch + 36) == 4096 &&
             le64(gScratch + 40) == layout->window[index].size / 4096 &&
             !(layout->window[index].size & 4095)) seen[index] = 2;''')
-        probe = probe.replace(result, '''    if (!layout->manifestStatus && layout->windows == 2 && layout->objects == 2 &&
+        windows = len(selected)
+        if windows == 2:
+            replacement = '''    if (!layout->manifestStatus && layout->windows == 2 && layout->objects == 2 &&
         !strcmp(layout->window[0].name, "OS") && !strcmp(layout->window[1].name, "SystemOS") &&
         !strcmp(layout->object[0].name, "OS.vroot") && !strcmp(layout->object[1].name, "SystemOS.vroot") &&
         seen[0] == 2 && seen[1] == 2) {
       panic ("PERIDOT_APFS_PAIR_OK");
     }
-''' + result)
-        source = peridot_media_diagnostics(source[:begin] + probe + source[end:])
+'''
+        else:
+            # Batch 2B: a third App window (and its optional trust cache object)
+            # is accepted; the two-window text above stays byte-identical.
+            windows_checks = ' &&\n        '.join(
+                f'!strcmp(layout->window[{index}].name, "{name}")'
+                for index, name in enumerate(selected))
+            object_checks = ' &&\n        '.join(
+                f'!strcmp(layout->object[{index}].name, "{name}.vroot")'
+                for index, name in enumerate(selected))
+            seen_checks = ' && '.join(f'seen[{index}] == 2' for index in range(windows))
+            objects = (f'(layout->objects == {windows} || (layout->objects == {windows + 1} && '
+                       f'!strcmp(layout->object[{windows}].name, "AppTrustCache")))')
+            replacement = (
+                f'    if (!layout->manifestStatus && layout->windows == {windows} &&\n'
+                f'        {objects} &&\n'
+                f'        {windows_checks} &&\n'
+                f'        {object_checks} &&\n'
+                f'        {seen_checks}) {{\n'
+                f'      panic ("PERIDOT_APFS_PAIR_OK");\n'
+                f'    }}\n')
+        probe = probe.replace(result, replacement + result)
+        source = peridot_media_diagnostics(source[:begin] + probe + source[end:], windows=len(selected))
         source = source.replace('#include "RootLayout.h"', '#include "PeridotLayout.h"')
         source = source.replace('no valid root manifest in userdata', 'no valid root manifest in unixnu')
         source = source.replace('LUN 0 userdata window', 'LUN 0 unixnu window')

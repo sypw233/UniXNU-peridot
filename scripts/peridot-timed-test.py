@@ -383,12 +383,20 @@ policy_dir = next((path for path in policy_dir_candidates
                    if (path / "OS/manifest.header.bin").is_file()), None)
 if policy_dir is None:
     raise ValueError(f"policy headers not found for {expected_profile}")
+policy_names = [name for name in ("OS", "SystemOS", "App")
+                if (policy_dir / name / "manifest.header.bin").is_file()]
+if policy_names[:2] != ["OS", "SystemOS"]:
+    raise ValueError(f"policy headers not found for {expected_profile}")
 expected_policy_headers = b"".join(
     (policy_dir / name / "manifest.header.bin").read_bytes()
-    for name in ("OS", "SystemOS")
+    for name in policy_names
 )
+_policy_cursor = 32 + 16 * len(policy_names)
 expected_policies_sha256 = hashlib.sha256(
-    struct.pack("<8s7Q", b"VROOTB01", 1, 2, 1152, 64, 544, 608, 544) + expected_policy_headers
+    struct.pack("<8sQQQ", b"VROOTB01", 1, len(policy_names), _policy_cursor + 544 * len(policy_names))
+    + b"".join(struct.pack("<QQ", _policy_cursor + 544 * index, 544)
+               for index in range(len(policy_names)))
+    + expected_policy_headers
 ).hexdigest()
 official_trust_sha256 = {
     "d17ap": "b8f336d49e5f355c0e5ba6f7e8cfe06da5f0f5d566fb05fc93970db5d03907b1",
