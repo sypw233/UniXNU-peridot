@@ -33,49 +33,8 @@ trace_report = load(
 
 
 def log_policy_sources():
-    root_commands = '''struct HardwareTransferPort {
-};
-static IOReturn hostSubmit(void)
-{
-  if (read32 (gHost.hc, 0x58) != 0) {
-    gHost.poisoned = true;
-    gHost.ready = false;
-    return kIOReturnBusy;
-  }
-  if (read32 (gHost.hc, 0x20) & kUfsFatalStatus) {
-    gHost.poisoned = true;
-    gHost.ready = false;
-    return kIOReturnIOError;
-  }
-  if (end != UfsTransferEnd::Completed) {
-    gHost.poisoned = true;
-    gHost.ready = false;
-    return kIOReturnTimeout;
-  }
-}
-static bool hostClearUcd (void)
-{
-  if (read32 (gHost.hc, 0x58) != 0) {
-    gHost.poisoned = true;
-    gHost.ready = false;
-    return false;
-  }
-  if (read32 (gHost.hc, 0x20) & kUfsFatalStatus) {
-    gHost.poisoned = true;
-    gHost.ready = false;
-    return false;
-  }
-  return true;
-}
-static IOReturn hostProtocolError (uint32_t reason)
-{
-  gHost.ready = false;
-  gHost.poisoned = true;
-  return kIOReturnIOError;
-}
-// Set once by the panic path
-old implementation
-'''
+    root_commands = (ROOT / 'tests/peridot/fixtures/'
+                     'shengufs_d9cdb02c_root_commands_excerpt.h').read_text()
     ufs = '''#include "RootDiagnostics.h"
 #include "RootCommands.h"
 static IOReturn recordTransport (IOReturn result, uint32_t ocs)
@@ -186,7 +145,7 @@ class BootLogPolicyTest(unittest.TestCase):
         self.assertIn('native_ufs_log_sync_attempts', transformed_ufs)
         self.assertIn('native_ufs_log_sync_failures', transformed_ufs)
         self.assertIn('enum class HostLockResult', transformed_root)
-        self.assertIn('IOLockTryLock (gHost.lock)', transformed_root)
+        self.assertIn('IOLockTryLock (gSlotLock)', transformed_root)
         self.assertIn('IOSleep (1);', transformed_root)
         self.assertEqual(transformed_root.count('IODelay (1);'), 1)
         self.assertIn(
@@ -197,8 +156,12 @@ class BootLogPolicyTest(unittest.TestCase):
             'status == kIOReturnBusy && gHost.ready && !gHost.poisoned',
             transformed_root,
         )
-        self.assertIn('if (held == HostLockResult::Timeout) return kIOReturnBusy;',
-                      transformed_root)
+        timeout_return = (
+            'if (hostSlotTakeWait (lockWaitUs, &slot, &pooled) '
+            '== HostLockResult::Timeout) return kIOReturnBusy;'
+        )
+        self.assertEqual(transformed_root.count(timeout_return), 2)
+        self.assertIn('hostSlotGive (slot, pooled);', transformed_root)
         self.assertIn('HostLockResult::PanicUnlocked', transformed_root)
         self.assertIn('lockWaitUs = 0', transformed_root)
         self.assertIn('static void hostQuarantine (void)', transformed_root)
@@ -283,70 +246,69 @@ class BootLogPolicyTest(unittest.TestCase):
     def test_post_lock_quarantine_checks_release_the_lock_before_touching_dma(self):
         ufs, root_commands = log_policy_sources()
         _, transformed = builder.peridot_bounded_log_io(ufs, root_commands)
-        guard = '''  if (!gHost.ready || gHost.poisoned) {
-    hostUnlock (held);
-    return kIOReturnNotReady;
-  }'''
+        timeout_line = (
+            'if (hostSlotTakeWait (lockWaitUs, &slot, &pooled) '
+            '== HostLockResult::Timeout) return kIOReturnBusy;'
+        )
+        write_guard = '''    if (!gHost.ready || gHost.poisoned) {
+      hostSlotGive (slot, pooled);
+      return kIOReturnNotReady;
+    }'''
 
         write = function_body(
             transformed,
             'static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, '
             'uint32_t blocks, const void *src, bool fua = false,',
         )
-        lock = write.index('const HostLockResult held = hostLock (lockWaitUs);')
-        timeout = write.index(
-            'if (held == HostLockResult::Timeout) return kIOReturnBusy;',
-            lock,
-        )
-        recheck = write.index(guard, timeout)
-        diagnostic = write.index('gRootDiagnostic.lba = lba;', recheck)
+        timeout = write.index(timeout_line)
+        recheck = write.index(write_guard, timeout)
+        diagnostic = write.index('gRootDiagnostic.lba = curLba;', recheck)
         dma_copy = write.index(
-            'memcpy (gHost.virt + kDataOffset, src, blocks * 4096U);',
+            'if (!prds) memcpy (slot.data, curSrc, chunk * 4096U);',
             recheck,
         )
         command = write.index('hostScsiDir (', dma_copy)
-        final_unlock = write.rindex('hostUnlock (held);')
+        final_give = write.rindex('hostSlotGive (slot, pooled);')
         self.assertLess(timeout, recheck)
         self.assertLess(recheck, diagnostic)
         self.assertLess(recheck, dma_copy)
         self.assertLess(dma_copy, command)
-        self.assertLess(command, final_unlock)
-        self.assertEqual(write.count('hostUnlock (held);'), 2)
+        self.assertLess(command, final_give)
+        self.assertEqual(write.count('hostSlotGive (slot, pooled);'), 2)
         self.assertNotIn('hostQuarantine', write)
-        self.assertEqual(write.count(guard), 1)
+        self.assertNotIn('IOLock', write)
+        self.assertEqual(write.count(write_guard), 1)
 
+        sync_guard = '''  if (!gHost.ready || gHost.poisoned) {
+    hostSlotGive (slot, pooled);
+    return kIOReturnNotReady;
+  }'''
         sync = function_body(
             transformed,
             'static IOReturn hostSyncCache (uint32_t lockWaitUs = 0, '
             'uint32_t commandTimeoutUs = 10000000,',
         )
-        lock = sync.index('const HostLockResult held = hostLock (lockWaitUs);')
-        timeout = sync.index(
-            'if (held == HostLockResult::Timeout) return kIOReturnBusy;',
-            lock,
-        )
-        recheck = sync.index(guard, timeout)
+        timeout = sync.index(timeout_line)
+        recheck = sync.index(sync_guard, timeout)
         cdb = sync.index('uint8_t cdb[10] = { 0x35 };', recheck)
         request = sync.index('hostScsiDir (', cdb)
-        final_unlock = sync.rindex('hostUnlock (held);')
+        final_give = sync.rindex('hostSlotGive (slot, pooled);')
         self.assertLess(timeout, recheck)
         self.assertLess(recheck, cdb)
         self.assertLess(cdb, request)
-        self.assertLess(request, final_unlock)
-        self.assertEqual(sync.count('hostUnlock (held);'), 2)
+        self.assertLess(request, final_give)
+        self.assertEqual(sync.count('hostSlotGive (slot, pooled);'), 2)
         self.assertNotIn('hostQuarantine', sync)
-        self.assertEqual(sync.count(guard), 1)
+        self.assertNotIn('IOLock', sync)
+        self.assertEqual(sync.count(sync_guard), 1)
 
         helper = function_body(
             transformed,
-            'static void hostUnlock (HostLockResult held)',
+            'static HostLockResult hostSlotTakeWait (uint32_t waitUs, UfsSlot *out, bool *pooled)',
         )
-        self.assertIn(
-            'if (held == HostLockResult::Acquired) IOLockUnlock (gHost.lock);',
-            helper,
-        )
-        self.assertNotIn('IOLockUnlock', write)
-        self.assertNotIn('IOLockUnlock', sync)
+        self.assertIn('if (IOLockTryLock (gSlotLock)) {', helper)
+        self.assertIn('return HostLockResult::Timeout;', helper)
+        self.assertNotIn('IOLockLock', helper)
 
     def test_quarantine_recheck_is_final_and_only_safe_lock_timeout_retries(self):
         ufs, root_commands = log_policy_sources()
@@ -583,17 +545,13 @@ class BootLogPolicyTest(unittest.TestCase):
         tick = source[source.index('void boot_diag_shot_tick(unsigned now) {'):]
         tick = tick[:tick.index('\n}') + 2]
         self.assertIn(
-            'unsigned shots = 1;\n'
+            'unsigned shots = 0;\n'
             '  PE_parse_boot_argn("sheng-diag-shots", &shots, sizeof shots);\n'
             '  if (!shots) return;',
             tick,
         )
         self.assertLess(tick.index('ipc_trace_tick();'), tick.index('if (!shots) return;'))
         self.assertLess(tick.index('if (!shots) return;'), tick.index('IOMallocAligned'))
-        board = (ROOT / 'board.toml').read_text()
-        self.assertIn('"sheng-diag-shots=0",', board)
-        timed = (ROOT / 'scripts/peridot-timed-test.py').read_text()
-        self.assertIn('sheng-diag-shots=0', timed)
 
     def test_device_package_precedes_stale_core_tree_copy(self):
         source = (ROOT / 'scripts/build-sheng-source-storage.py').read_text()
