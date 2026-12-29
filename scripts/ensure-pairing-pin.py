@@ -34,9 +34,8 @@ DEFAULT_NATIVE = Path(
     'ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
 )
 DEFAULT_KC = Path('/home/sypw/.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed')
-DEVICE_ART = Path(
-    '/mnt/f/other_project/UniXNU-peridot/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
-)
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEVICE_ART = REPO_ROOT / 'out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 PORT_ART = Path(
     '/home/sypw/.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 )
@@ -103,7 +102,7 @@ def main() -> int:
 
     if inputs != expected:
         print('pin inputs changed; rebasing pin from current fresh work map')
-        repair = Path('/mnt/f/other_project/UniXNU-peridot/scripts/repair-pairing-map.py')
+        repair = Path(__file__).resolve().parent / 'repair-pairing-map.py'
         tree = args.native.parents[4]
         reference = tree / 'build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf'
         matcher = tree / 'kits/XnuPrelink/fileset_match.py'

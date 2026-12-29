@@ -55,6 +55,26 @@ static void bt_kernel_stack(thread_t thread,uint64_t *out) {
   const uint64_t *frame=(const uint64_t *)fp;out[i]=frame[1];
   const uint64_t next=frame[0];if(next<=fp)break;fp=next;
  }
+ // The saved LR/frame[1] carry a PAC signature in the top bits; strip it the same way as the scan below
+ // before deciding whether the frame chain is real.
+ extern vm_offset_t vm_kernel_slide,vm_kernel_stext,vm_kernel_etext;
+ uint64_t lr=((out[1]&UINT64_C(0x0000ffffffffffff))|UINT64_C(0xffff000000000000))-vm_kernel_slide;
+ if(lr<vm_kernel_stext || lr>=vm_kernel_etext) {
+  // A thread running in the kernel has no saved kernel state to walk (its saved state is stale). Scan its
+  // kernel stack for return addresses instead: strip the arm64e PAC bits, subtract the kernel slide and
+  // keep only values in the kernel's own text range (vm_kernel_stext..vm_kernel_etext), where the
+  // instruction before the candidate must be a call (BL/BLR). Store the unslid address.
+  memset(out,0,BT_KFRAMES*sizeof(uint64_t));
+  unsigned n=0;
+  for(uint64_t p=high-8;p>low && n<BT_KFRAMES;p-=8) {
+   uint64_t a=(*(const uint64_t *)p)&UINT64_C(0x0000ffffffffffff);
+   a|=UINT64_C(0xffff000000000000);
+   uint64_t w=a-vm_kernel_slide;
+   if(w<vm_kernel_stext || w>=vm_kernel_etext || (w&3))continue;
+   uint32_t insn=*(const uint32_t *)(a-4);
+   if((insn&0xFC000000u)==0x94000000u || (insn&0xFFFFFC1Fu)==0xD63F0000u)out[n++]=w;
+  }
+ }
 }
 // Role 0 is launchd, followed by backboardd, SpringBoard, focus3 and focus4.
 // Keeping launchd in the persistent trace is important when a boot task stops

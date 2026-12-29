@@ -34,7 +34,7 @@ DEFAULT_REFERENCE = Path(
     '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
     'fileset-reference/mach.release.bcm2837.unstripped.noctf'
 )
-DEVICE_ART = Path('/mnt/f/other_project/UniXNU-peridot/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json')
+DEVICE_ART = REPO / 'out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 PORT_ART = Path('/home/sypw/.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json')
 
 def sha256(path: Path) -> str:

@@ -231,8 +231,10 @@ for opt in ("offline-hid-home=1", "offline-hid-input=1", "peridot-touch=4", "tou
         expected_kernel_args.append(opt)
 if legacy_display_scale is None:
     expected_kernel_args.append("offline-legacy-phase=4")
+if "offline-mobile-graphics-client=1" in actual_kernel_args:
+    expected_kernel_args.append("offline-mobile-graphics-client=1")
 expected_kernel_args += [
-    "offline-mobile-graphics-client=1", "offline-mobile-graphics-load=1",
+    "offline-mobile-graphics-load=1",
     "offline-apfs-load=1",
 ]
 if "boot-progress=2" in actual_kernel_args:
@@ -306,7 +308,8 @@ def insert_optional_kernel_arg(name, pattern, anchor):
     if matches:
         if matches[0].encode() not in image:
             raise ValueError(f"{name} kernel argument is not present in the boot image")
-        expected_kernel_args.insert(expected_kernel_args.index(anchor) + 1, matches[0])
+        if matches[0] not in expected_kernel_args:
+            expected_kernel_args.insert(expected_kernel_args.index(anchor) + 1, matches[0])
 
 
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")

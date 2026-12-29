@@ -479,6 +479,7 @@ board['payload'] = dict(volume='PERIDOT', size_mib=32, title='peridot XNU MMU te
                         timeout=5, kernel_args=base_kernel_args,
                         entry_probe_reset_delay=0 if args.panic_only else 8,
                         adt=board['payload']['adt'], dram_size=board['payload']['dram_size'],
+                        text_fixups=board['payload'].get('text_fixups', []),
                         system_volume_auth_sha256=auth_sha256,
                         system_volume_auth_source=(profile_override.get('payload', {}).get('system_volume_auth_source')
                                                    or device_config['payload'].get('system_volume_auth_source')))
@@ -507,7 +508,8 @@ if args.fileset:
     if args.ufs_root:
         append_unique(
             board['payload']['kernel_args'],
-            device_config['payload'].get('kernel_args', []),
+            profile_override.get('payload', {}).get('kernel_args')
+            or device_config['payload'].get('kernel_args', []),
         )
     board['payload'].update(size_mib=112, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
     if ufs_probe is not None:
