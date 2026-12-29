@@ -331,6 +331,11 @@ insert_optional_kernel_arg("log-power", r"log-power=1", "log-gpu=1")
 insert_optional_kernel_arg("log", r"log=[01]", "sheng-log=1")
 insert_optional_kernel_arg("boot-ui-trace", r"boot-ui-trace=1", "sheng-diag=1")
 insert_optional_kernel_arg("ca-free-wakeup", r"ca-free-wakeup=0", "log-gpu=1")
+insert_optional_kernel_arg(
+    "peridot-panel-hz",
+    r"peridot-panel-hz=(?:60|120)",
+    "vsync=120" if "vsync=120" in expected_kernel_args else "vsync=60",
+)
 if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):
     raise ValueError(
         f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"
