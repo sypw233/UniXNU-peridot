@@ -20,3 +20,10 @@ peridot-vnodes-scale.patch
 peridot-dataprotect-d-compat.patch
 peridot-wallpaper-ios17-overlay.patch
 peridot-pid1-spawn-fcntl-stats.patch
+# V57AP: apply /chosen/text-fixups to cs-bypassed executable pages in vm_fault
+# (the vm_page_validate_cs() path of native-text-fixup.patch never runs for them).
+peridot-v57ap-vm-fault-text-fixup.patch
+# V57AP 16 KiB build: bootstrap_l0 is only defined for PERIDOT_USER_VA_43BIT (4K); the
+# ArmCpu driver still references it (weak_import) for the secondary-CPU cache clean, so
+# the 16K build link needs the symbol too.
+peridot-v57ap-16k-bootstrap-l0.patch

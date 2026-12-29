@@ -46,3 +46,8 @@ CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
 # RELEASE reference kernels.
 CONFIG_XNU_SHENG_PMGR=y
 CONFIG_XNU_NATIVE_ADRENO=y
+
+# V57AP native 16 KiB pages (kernelcache segments are 0x4000 aligned; the OS userland is 16 KiB).
+CONFIG_XNU_ARM64_16K_PAGES=y
+# 16 KiB native pages verify 16 KiB code-signature hashes directly; no 4K derived hash cache.
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=n

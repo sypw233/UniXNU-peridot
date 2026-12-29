@@ -16,9 +16,11 @@ soc_source = "sm8635"
 os_profile = "ios-27.0.1-24A446-v57ap"
 
 [arch]
-# D17AP uses 4 KiB CPU pages. The build tree keeps the device package and
-# component snapshots outside the inherited ARM64 profile.
-page_size = 4096
+# V57AP (iPhone 17, 24A446) is a native 16 KiB page device: its kernelcache
+# segments are 0x4000 aligned and the OS userland pages are 16 KiB. D17AP used
+# 4 KiB CPU pages; the build tree keeps the device package and component
+# snapshots outside the inherited ARM64 profile.
+page_size = 16384
 
 # Adreno 735 (SM8635, Cliffs): the GPU block is gen7_11_0 with the shared
 # A7XX GMU, so the uke A732 gen71100 kit applies. These values come from the
@@ -118,6 +120,9 @@ include_dirs = ["soc:dts"]
 kernel-ctrr-to-be-enabled = 0
 
 [adt.chosen.bytes]
+# MobileGestalt reads the Wi-Fi MAC from /chosen when vmm-present is set;
+# fixed locally administered address (same value as the V57AP reference board).
+mac-address-wifi0 = "028635675001"
 # The iBoot-forwarded System Volume authentication input from the official
 # iOS 27.0.1 (24A446) IPSW. This is the 208-byte payload of
 # Firmware/043-69323-664.dmg.aea.root_hash, not a synthesized root hash.
@@ -131,14 +136,52 @@ BNCH = "000000000000000000000000000000000000000000000000000000000000000000000000
 
 [adt.product]
 [adt.product.string]
-model = "xiaomi,peridot"
+model = "V57AP"
+product-name = "iPhone 17"
+product-description = "iPhone 17"
+unique-model = "V57AP"
+sub-product-type = "iPhone18,3"
+artwork-device-idiom = "phone"
 artwork-display-gamut = "sRGB"
+artwork-dynamic-displaymode = "0"
+baseband-chipset = "mav25"
 [adt.product.u32]
+artwork-device-subtype = 2622
+artwork-scale-factor = 3
+large-format-phone = 0
+oled-display = 1
 thin-bezel = 1
+ui-background-quality = 100
+ui-pip = 1
+ui-reachability = 1
+ui-weather-quality = 100
+has-exclaves = 0
+exclaves-enabled = 0
+udid-version = 2
+# MobileGestalt bluetooth-le lets bluetoothd CloudPairing initialize.
+bluetooth-le = 1
+high-bandwidth-radio = 1
+personal-hotspot = 1
+[adt.product.bytes]
+# 20-byte V57AP (iPhone18,3) MobileGestalt product-id from DeviceTree.v57ap.im4p.
+product-id = "17af4e7fd5db10aeff272d7e6f43e9e8cb96c1ad"
+[adt.product.audio.u32]
+acoustic-id = 8023
+safety-offset-seed-us = 500
+wireless-splitter = 1
+[adt.product.audio.bytes]
+# Stock V57AP /product/audio actuator CPMS budget properties read by VirtualAudio.
+actuator-cpms-bgd_inst = "d6060000b01d0000"
+actuator-cpms-bgd_100ms = "f4010000ef0e0000"
+[adt.product.haptics.u32]
+closed-loop = 0
+power-control-features = 0
+supports-3rd-party-haptics = 0
 [adt.defaults]
 [adt.defaults.u32]
 sleep-disabled = 1
 vmm-present = 1
+"kern.maxvnodes" = 32768
 [adt.buttons]
 [adt.buttons.string]
 compatible = "buttons"
@@ -390,6 +433,31 @@ kernel_args = [
 ]
 system_volume_auth_sha256 = "7e382d9ae6a4ceb4cf20826ec33e1a2ec3863ef30df2c7c9d25792de6cf2a2d4"
 system_volume_auth_source = "Firmware/043-70219-666.dmg.aea.root_hash -> IM4P payload"
+# V57AP 24A446 signed-text fixups (patches/xnu-12377/native-text-fixup.patch,
+# applied by peridot-v57ap-vm-fault-text-fixup.patch in vm_fault's cs-bypass
+# path). <file>,<offset>,<original>,<replacement>, hex bytes, at most 16 bytes:
+#   dyld_shared_cache_arm64e.01  SpringBoard CASecureIndicatorLayerInvalidName,
+#                                UIKeyboardInputModeController/UIDictationController
+#   VirtualAudio                 audio init paths
+#   dasd                         dictation asset daemon
+#   dyld_shared_cache_arm64e.28  SpringBoard
+# Source: CheeseMashiro/UniXNU-peridot board.toml [payload] text_fixups.
+text_fixups = [
+  "dyld_shared_cache_arm64e.01,416f058,21020054,11000014",
+  "dyld_shared_cache_arm64e.01,4c8e65c,17010037,08000014",
+  "dyld_shared_cache_arm64e.01,4702038,c0120034,96000014",
+  "dyld_shared_cache_arm64e.01,4c191dc,40030037,00130037",
+  "VirtualAudio,1460b4,73170036,1f2003d5",
+  "VirtualAudio,10e468,49140036,1f2003d5",
+  "VirtualAudio,10e6e4,000600b7,30000014",
+  "VirtualAudio,35ae74,c0010036,1f2003d5",
+  "VirtualAudio,173350,801d0035,1f2003d5",
+  "VirtualAudio,1464e0,81870054,1f2003d5",
+  "VirtualAudio,31caac,f80a0994,000080d2",
+  "dasd,b7748,400200b4,c00c00b4",
+  "dyld_shared_cache_arm64e.28,39663e8,20008052,00008052",
+  "dyld_shared_cache_arm64e.28,39663f0,20008052,00008052",
+]
 
 [os_overrides."ios-27.0.1-24A446-v57ap".payload.adt]
 chip_id = "0x8150"
