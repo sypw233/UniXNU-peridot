@@ -328,6 +328,7 @@ insert_optional_kernel_arg("task_wakeups_monitor_rate", r"task_wakeups_monitor_r
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
 insert_optional_kernel_arg("launchd_unsecure_cache", r"launchd_unsecure_cache=1", "boot-ui-focus=backboardd")
 insert_optional_kernel_arg("log-power", r"log-power=1", "log-gpu=1")
+insert_optional_kernel_arg("log", r"log=[01]", "sheng-log=1")
 insert_optional_kernel_arg("boot-ui-trace", r"boot-ui-trace=1", "sheng-diag=1")
 insert_optional_kernel_arg("ca-free-wakeup", r"ca-free-wakeup=0", "log-gpu=1")
 if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):

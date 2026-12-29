@@ -262,6 +262,9 @@ kernel_args = [
   "offline-mobile-graphics-load=1",
   "offline-apfs-load=1",
   "sheng-log=1",
+  # ShengUfs d9cdb02c dropped the sheng- prefix on its own boot arguments;
+  # BootLog.c and SourceStorage.cpp still key the writer on sheng-log=1.
+  "log=1",
   "sheng-diag=1",
   "sheng-diag-full=1",
   "log-display=1",
@@ -297,7 +300,7 @@ kernel_args = [
   "sheng-gpu-preempt=0",
   "sheng-gpu-dcvs=1",
   "fb-bgra=1",
-  "sheng-dpu-scanout=2",
+  "dpu-scanout=2",
   "-apfs_shared_datavolume",
   "offline-key-events=1",
   "aks=1",
@@ -402,6 +405,9 @@ kernel_args = [
   "offline-mobile-graphics-load=1",
   "offline-apfs-load=1",
   "sheng-log=1",
+  # ShengUfs d9cdb02c dropped the sheng- prefix on its own boot arguments;
+  # BootLog.c and SourceStorage.cpp still key the writer on sheng-log=1.
+  "log=1",
   "sheng-diag=1",
   "sheng-diag-full=1",
   "log-display=1",
@@ -423,7 +429,7 @@ kernel_args = [
   "sheng-gpu-preempt=0",
   "sheng-gpu-dcvs=1",
   "fb-bgra=1",
-  "sheng-dpu-scanout=2",
+  "dpu-scanout=2",
   "-apfs_shared_datavolume",
   "offline-key-events=1",
   "aks=1",
