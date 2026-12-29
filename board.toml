@@ -225,7 +225,7 @@ native_cpu_owner = true
 # kits/peridot/PeridotPower.cpp (the board kit in package/) reads sheng-pmgr=2.
 pmgr_arg = "sheng-pmgr"
 volume = "PERIDOTES"
-size_mib = 112
+size_mib = 124
 # Signed OS and SystemOS root-policy bundle built by build-sheng-source-storage.py;
 # DarwinBoot hands it to XNU as the kernel.macho.vroot sidecar.
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"

@@ -511,7 +511,7 @@ if args.fileset:
             profile_override.get('payload', {}).get('kernel_args')
             or device_config['payload'].get('kernel_args', []),
         )
-    board['payload'].update(size_mib=112, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
+    board['payload'].update(size_mib=124, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
     if ufs_probe is not None:
         policies = tree / 'build/sheng-source-storage/root-policies.bin'
         policy_roots = (repo / 'scripts/policies', tree / 'scripts/policies',
