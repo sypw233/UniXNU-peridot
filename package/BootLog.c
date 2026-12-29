@@ -1636,7 +1636,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              v[0], v[1], v[2] >> 10, v[3], v[4], v[5] >> 10, v[6], v[7], v[8] >> 10, v[9], v[10], v[11] >> 10, v[12], v[13]);
     at = put(out, at, cap, row, sizeof row);
   }
-  // Direct scanout (sheng-dpu-scanout): the display bank's stage 1 (NativeUfs), then the flips (NativeLegacyDisplay.cpp native_legacy_direct).
+  // Direct scanout (dpu-scanout): the display bank's stage 1 (NativeUfs), then the flips (NativeLegacyDisplay.cpp native_legacy_direct).
   if (log_group_enabled(LogDisplay) && &native_ufs_dpu_state && native_ufs_dpu_state) {
     char row[600];
     const volatile uint32_t *c = native_ufs_dpu_check;
