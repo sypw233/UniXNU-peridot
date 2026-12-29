@@ -174,10 +174,15 @@ bool smmuBypassStream(uint16_t stream)
     return smrRb == (0x80000000u | stream) && s2crRb == bank;
 }
 
+// V57AP is a 16 KiB page kernel: the SE DMA master resolves whole pages, so TX
+// and RX each own one full page instead of sharing one 4 KiB granule of the same
+// physical page (whose cache lines the CPU and the engine then fight over).
+constexpr size_t kDmaBufBytes = 16384;
+
 bool allocDmaBuf(OSSharedPtr<IOBufferMemoryDescriptor> &holder, uint8_t *&virt, uint64_t &phys)
 {
     IOBufferMemoryDescriptor *md = IOBufferMemoryDescriptor::withOptions(
-        kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096, 4096);
+        kIODirectionInOut | kIOMemoryPhysicallyContiguous, kDmaBufBytes, kDmaBufBytes);
     if (!md) {
         return false;
     }
@@ -188,7 +193,7 @@ bool allocDmaBuf(OSSharedPtr<IOBufferMemoryDescriptor> &holder, uint8_t *&virt, 
     IOByteCount segLen = 0;
     phys = md->getPhysicalSegment(0, &segLen);
     virt = static_cast<uint8_t *>(md->getBytesNoCopy());
-    if (!phys || !virt || segLen < 4096) {
+    if (!phys || !virt || segLen < kDmaBufBytes) {
         md->complete(kIODirectionInOut);
         md->release();
         return false;
@@ -473,7 +478,7 @@ bool geniSetup(unsigned hz)
         gSpi.dma.rx_virt = rxVirt;
         gSpi.dma.tx_phys = txPhys;
         gSpi.dma.rx_phys = rxPhys;
-        gSpi.dma.size = 4096;
+        gSpi.dma.size = kDmaBufBytes;
         printf("tp:dma %llx %llx\n", txPhys, rxPhys);
     }
     rc = geni_spi_init(&gSpi);
@@ -707,6 +712,27 @@ bool probeChip()
     return false;
 }
 
+// The controller can drop off the bus after an unexpected reset. Rebuilding only
+// the chip left the thread dead (native_touch_error=-9/-10 and a bare return), so
+// the panel stayed unresponsive for the rest of the boot. Rebuild the whole GENI
+// path (SMMU bypass + DMA buffers + engine setup) and retry with backoff instead.
+void recoverTouch(unsigned hz, int failCode)
+{
+    for (unsigned attempt = 1;; attempt++) {
+        chipReset(nullptr);
+        bool geni = geniSetup(hz);
+        if (geni && probeChip()) {
+            printf("peridot-touch: recovered on attempt %u\n", attempt);
+            gSpi.snap_valid = 0;
+            return;
+        }
+        native_touch_error = failCode;
+        printf("peridot-touch: recovery %u failed (geni=%d) dma tx=%llx rx=%llx irq=%#x\n",
+            attempt, geni ? 1 : 0, gSpi.dma.tx_phys, gSpi.dma.rx_phys, gSpi.snap_irq);
+        IOSleep(500);
+    }
+}
+
 void touchThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "peridot-touch");
@@ -883,16 +909,15 @@ void touchThread(void *, wait_result_t)
             printf("peridot-touch: the chip asked for a reset\n");
             chipReset(nullptr);
             if (!probeChip()) {
-                native_touch_error = -9;
-                return;
+                recoverTouch(hz, -9);
             }
             lastCount = ~0u;
+            errors = 0;
         } else if (++errors >= 8) {
             printf("peridot-touch: %u read errors; resetting\n", errors);
             chipReset(nullptr);
             if (!probeChip()) {
-                native_touch_error = -10;
-                return;
+                recoverTouch(hz, -10);
             }
             lastCount = ~0u;
             errors = 0;
