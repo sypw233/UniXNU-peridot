@@ -3,6 +3,7 @@
 // Weak defaults for optional board hooks. A real display, CPU or storage
 // provider overrides these definitions when its object is linked.
 
+typedef int int32_t;
 typedef unsigned int uint32_t;
 typedef unsigned long long uint64_t;
 
@@ -67,4 +68,52 @@ native_dsi0_tpg_lock(void)
 __attribute__((weak, visibility("default"))) void
 native_dsi0_tpg_unlock(void)
 {
+}
+
+// Weak defaults for optional Batch 3+4 cross-batch hooks (CPU hotplug, GPU HFI
+// idle vote, USB charger/APSD notifications, BT/OPP/proximity telemetry).
+// Real providers in later batches override these strong/weak definitions.
+__attribute__((weak, visibility("default"))) volatile uint32_t native_bt_stats[16];
+__attribute__((weak, visibility("default"))) volatile uint32_t native_gpu_opp_info[4];
+__attribute__((weak, visibility("default"))) volatile uint32_t native_hid_prx_mode;
+
+__attribute__((weak, visibility("default"))) _Bool
+native_adreno_exec_if_idle(_Bool (*cb)(void *), void *arg)
+{
+  (void)cb;
+  (void)arg;
+  return 0;
+}
+
+__attribute__((weak, visibility("default"))) int
+peridot_cpu_set_online(int cpu_id, int online)
+{
+  (void)cpu_id;
+  (void)online;
+  return -1;
+}
+
+__attribute__((weak, visibility("default"))) int
+peridot_gpu_hfi_vote_idle(uint32_t opp_idx, uint32_t bw_idx, uint32_t *out_mhz)
+{
+  (void)opp_idx;
+  (void)bw_idx;
+  if (out_mhz) {
+    *out_mhz = 0;
+  }
+  return -1;
+}
+
+__attribute__((weak, visibility("default"))) void
+peridot_usb_notify_charger(int32_t usb_online, int32_t adap_type, int32_t real_type)
+{
+  (void)usb_online;
+  (void)adap_type;
+  (void)real_type;
+}
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_usb_take_apsd_rerun_hint(void)
+{
+  return 0;
 }
