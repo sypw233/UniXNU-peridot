@@ -117,3 +117,19 @@ peridot_usb_take_apsd_rerun_hint(void)
 {
   return 0;
 }
+
+// Weak defaults for optional Batch 6 cross-batch hooks (Wi-Fi HUD/staging
+// telemetry and read-only touch palm state for QSH ear/palm detection).
+__attribute__((weak, visibility("default"))) volatile uint32_t native_touch_palm;
+__attribute__((weak, visibility("default"))) volatile int native_wifi_xpc_stage = -1;
+__attribute__((weak, visibility("default"))) volatile int native_wifi_xpc_status = -1;
+__attribute__((weak, visibility("default"))) volatile int native_wifi_bin_stage = -1;
+__attribute__((weak, visibility("default"))) volatile int native_wifi_bin_status = -1;
+
+__attribute__((weak, visibility("default"))) void
+native_hid_hud_set_line(unsigned idx, const char *text, uint32_t bgra_color)
+{
+  (void)idx;
+  (void)text;
+  (void)bgra_color;
+}

@@ -288,7 +288,6 @@ def generate_hid_abi_header(device: Path, tree: Path, out_dir: Path) -> Path | N
             ' bool init(OSDictionary *properties=nullptr) override;',
             ' bool setProperty(const OSSymbol *,OSObject *) override;',
             ' bool willTerminate(IOService *,IOOptionBits) override;',
-            ' bool didTerminate(IOService *,IOOptionBits,bool *) override;',
             ' IOReturn configureReport(IOReportChannelList *,IOReportConfigureAction,void *,void *) override;',
             ' IOReturn updateReport(IOReportChannelList *,IOReportUpdateAction,void *,void *) override;',
             ' bool start(IOService *) override;',
