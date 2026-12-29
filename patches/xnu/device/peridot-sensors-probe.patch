@@ -1,0 +1,31 @@
+# Batch 6: invoke the WPSS Wi-Fi, QSH sensor and FastRPC probes from bsd_init.
+# All symbols are weak imports from libPeridotPeripheralsB6.a; each probe is inert
+# unless its own boot argument is set, so a default boot is unchanged.
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1373,3 +1373,24 @@
+ #endif
++#if defined(XNU_PERIDOT_PERIPHERALS) && XNU_PERIDOT_PERIPHERALS
++	/* Batch 6: install the standalone sensor HID sink before the QSH probe starts
++	 * pushing events, then bring up WPSS Wi-Fi and FastRPC. The HID bridge is
++	 * independent of the FT3683G touch path and shares no symbols with it. */
++	extern void peridot_sensor_hid_probe(void) __attribute__((weak_import));
++	extern void peridot_wpss_probe(void) __attribute__((weak_import));
++	extern void peridot_sensor_probe(void) __attribute__((weak_import));
++	extern void peridot_fastrpc_probe(void) __attribute__((weak_import));
++	if (peridot_sensor_hid_probe) {
++		peridot_sensor_hid_probe();
++	}
++	if (peridot_wpss_probe) {
++		peridot_wpss_probe();
++	}
++	if (peridot_sensor_probe) {
++		peridot_sensor_probe();
++	}
++	if (peridot_fastrpc_probe) {
++		peridot_fastrpc_probe();
++	}
++#endif
+ 	return result;
+ }

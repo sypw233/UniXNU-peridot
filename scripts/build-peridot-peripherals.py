@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Build Peridot SM8635 peripheral driver archives (Batch 3 / Batch 4 / Batch 5).
+"""Build Peridot SM8635 peripheral driver archives (Batch 3 / Batch 4 / Batch 5 / Batch 6).
 
 Supports incremental builds with clang -MMD header dependency caching and
-per-batch archive packaging so mainline can enable Batch 3, Batch 4, and
-Batch 5 independently in board.toml [kernel].archives and CONFIG_XNU_EXTRA_LD_ARCHIVES.
+per-batch archive packaging so mainline can enable Batch 3, Batch 4, Batch 5,
+and Batch 6 independently in board.toml [kernel].archives and CONFIG_XNU_EXTRA_LD_ARCHIVES.
 
 Examples:
     python3 scripts/build-peridot-peripherals.py --batch3
     python3 scripts/build-peridot-peripherals.py --batch4
     python3 scripts/build-peridot-peripherals.py --batch5
+    python3 scripts/build-peridot-peripherals.py --batch6
     python3 scripts/build-peridot-peripherals.py --all
     python3 scripts/build-peridot-peripherals.py --all --check-sources
 """
@@ -82,6 +83,17 @@ BATCH_UNITS: dict[str, tuple[str, tuple[Unit, ...]]] = {
             Unit('PeridotAudioReach', 'PeridotAudioReach.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotAudio', 'PeridotAudio.cpp', c_mode=False, late_init=True, record_kind='cpp'),
             Unit('PeridotAudioProbe', 'PeridotAudioProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+        ),
+    ),
+    'batch6': (
+        'libPeridotPeripheralsB6.a',
+        (
+            Unit('PeridotWpssProbe', 'PeridotWpssProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('PeridotWifiStubs', 'PeridotWifiStubs.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('WifiNet', 'WifiNet.cpp', c_mode=False, late_init=True, record_kind='cpp'),
+            Unit('PeridotFastrpc', 'PeridotFastrpc.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('PeridotSensor', 'PeridotSensor.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('PeridotSensorHid', 'PeridotSensorHid.cpp', c_mode=False, late_init=True, record_kind='cpp'),
         ),
     ),
 }
@@ -244,8 +256,73 @@ def stamp_matches(stamp_path: Path, depfile: Path, identity: str, target_obj: Pa
     return deps_fingerprint(deps) == digest
 
 
-def check_sources(selected_batches: list[str], search_dirs: list[Path]) -> int:
+def generate_hid_abi_header(device: Path, tree: Path, out_dir: Path) -> Path | None:
+    """Emit OriginalHidDeviceABI.h for PeridotSensorHid when the V57AP ABI JSON is present."""
+    for base in (device / 'scripts', tree / 'scripts', ROOT / 'scripts'):
+        abi_path = base / 'hid-device-24A446-v57ap.json'
+        if not abi_path.is_file():
+            continue
+        abi = json.loads(abi_path.read_text(encoding='utf-8'))
+        size_val = abi['instance_size']
+        size_str = size_val if isinstance(size_val, str) else hex(size_val)
+        lines = [
+            '// SPDX-License-Identifier: BSD-2-Clause-Patent',
+            f'// Generated from {abi_path.name} for arm64e iOS 27 (24A446) IOHIDDevice.',
+            '#pragma once',
+            '#include <IOKit/IOService.h>',
+            '#include <IOKit/IOMemoryDescriptor.h>',
+            '#include <IOKit/IOReportTypes.h>',
+            'typedef enum {',
+            '    kIOHIDReportTypeInput = 0,',
+            '    kIOHIDReportTypeOutput,',
+            '    kIOHIDReportTypeFeature,',
+            '    kIOHIDReportTypeCount',
+            '} IOHIDReportType;',
+            'class IOHIDDevice : public IOService {',
+            ' OSDeclareAbstractStructors(IOHIDDevice)',
+            f' unsigned char originalPrivate[{size_str}-sizeof(IOService)];',
+            'public:',
+            ' using IOService::setProperty;',
+            ' IOReturn Dispatch(IORPC) override;',
+            ' void free() override;',
+            ' bool init(OSDictionary *properties=nullptr) override;',
+            ' bool setProperty(const OSSymbol *,OSObject *) override;',
+            ' bool willTerminate(IOService *,IOOptionBits) override;',
+            ' bool didTerminate(IOService *,IOOptionBits,bool *) override;',
+            ' IOReturn configureReport(IOReportChannelList *,IOReportConfigureAction,void *,void *) override;',
+            ' IOReturn updateReport(IOReportChannelList *,IOReportUpdateAction,void *,void *) override;',
+            ' bool start(IOService *) override;',
+            ' void stop(IOService *) override;',
+            ' bool handleOpen(IOService *,IOOptionBits,void *) override;',
+            ' void handleClose(IOService *,IOOptionBits) override;',
+            ' bool handleIsOpen(const IOService *) const override;',
+            ' bool matchPropertyTable(OSDictionary *,SInt32 *) override;',
+            ' IOReturn message(UInt32,IOService *,void *) override;',
+            ' IOReturn newUserClient(task_t,void *,UInt32,OSDictionary *,IOUserClient **) override;',
+        ]
+        for i in range(168, len(abi['slots'])):
+            if i == 171:
+                lines.append(' virtual OSString *newTransportString() const;')
+            elif i == 173:
+                lines.append(' virtual OSString *newProductString() const;')
+            elif i == 180:
+                lines.append(' virtual IOReturn newReportDescriptor(IOMemoryDescriptor **) const=0;')
+            elif i == 181:
+                lines.append(' virtual IOReturn handleReport(IOMemoryDescriptor *,IOHIDReportType,IOOptionBits);')
+            else:
+                lines.append(f' virtual __attribute__((deprecated("Unclassified ABI"))) void opaque{i}();')
+        lines.append('};')
+        lines.append(f'static_assert(sizeof(IOHIDDevice)=={size_str},"Actual original IOHIDDevice instance extent");')
+        out_dir.mkdir(parents=True, exist_ok=True)
+        hdr = out_dir / 'OriginalHidDeviceABI.h'
+        hdr.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        return hdr
+    return None
+
+
+def check_sources(selected_batches: list[str], search_dirs: list[Path], extra_include_dirs: list[Path] | None = None) -> int:
     include_re = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+    inc_dirs = list(search_dirs) + list(extra_include_dirs or [])
     missing = 0
     for batch in selected_batches:
         archive_name, units = BATCH_UNITS[batch]
@@ -256,7 +333,7 @@ def check_sources(selected_batches: list[str], search_dirs: list[Path]) -> int:
             local_includes = sorted(set(include_re.findall(text)))
             unresolved = []
             for inc in local_includes:
-                candidates = [src.parent / inc] + [d / inc for d in search_dirs]
+                candidates = [src.parent / inc] + [d / inc for d in inc_dirs]
                 if not any(c.is_file() for c in candidates):
                     unresolved.append(inc)
             if unit.late_init:
@@ -377,7 +454,8 @@ def main() -> int:
     parser.add_argument('--batch3', action='store_true', help='Build Batch 3 (Thermal/BoardClock/Backlight/PowerGov)')
     parser.add_argument('--batch4', action='store_true', help='Build Batch 4 (qcom/QcomBus/ADSP/Battery)')
     parser.add_argument('--batch5', action='store_true', help='Build Batch 5 (AudioReach/AW88261/PeridotAudio)')
-    parser.add_argument('--all', action='store_true', help='Build Batch 3, Batch 4, and Batch 5 archives')
+    parser.add_argument('--batch6', action='store_true', help='Build Batch 6 (Wi-Fi WPSS/FastRPC/QSH Sensors/SensorHid)')
+    parser.add_argument('--all', action='store_true', help='Build Batch 3, Batch 4, Batch 5, and Batch 6 archives')
     parser.add_argument('--module', action='append', default=[], help='Restrict build to named unit(s)')
     parser.add_argument('--tree', type=Path, default=ROOT, help='Assembled build tree containing build/xnu/ios-obj')
     parser.add_argument('--device', type=Path, help='Device repository checkout containing package/')
@@ -389,7 +467,7 @@ def main() -> int:
 
     selected: list[str] = []
     if args.all:
-        selected = ['batch3', 'batch4', 'batch5']
+        selected = ['batch3', 'batch4', 'batch5', 'batch6']
     else:
         if args.batch3:
             selected.append('batch3')
@@ -397,8 +475,10 @@ def main() -> int:
             selected.append('batch4')
         if args.batch5:
             selected.append('batch5')
+        if args.batch6:
+            selected.append('batch6')
     if not selected:
-        selected = ['batch3', 'batch4', 'batch5']
+        selected = ['batch3', 'batch4', 'batch5', 'batch6']
 
     if args.print_archives:
         for b in selected:
@@ -412,8 +492,32 @@ def main() -> int:
         if candidate.is_dir() and candidate not in search_dirs:
             search_dirs.append(candidate)
 
+    extra_inc: list[Path] = []
+    for base in (tree, device):
+        for ath_inc in (base / 'drivers/Ath12kWifi/include', base / 'Ath12kWifi/include'):
+            if ath_inc.is_dir() and ath_inc not in extra_inc:
+                extra_inc.append(ath_inc)
+    # Fallback offline compatibility headers (shadowed by real Ath12kWifi/include above).
+    for base in (device / 'package/wifi_abi', tree / 'package/wifi_abi'):
+        if base.is_dir() and base not in extra_inc:
+            extra_inc.append(base)
+    tmp_abi_dir: Path | None = None
+    if 'batch6' in selected:
+        gen_root = (args.out_dir or (tree / 'build/peridot-peripherals')).resolve() / 'batch6'
+        if args.check_sources and not args.out_dir:
+            import tempfile
+            tmp_abi_dir = Path(tempfile.mkdtemp(prefix='peridot-b6-abi-'))
+            gen_root = tmp_abi_dir
+        hdr = generate_hid_abi_header(device, tree, gen_root)
+        if hdr is not None:
+            extra_inc.insert(0, hdr.parent)
+
     if args.check_sources:
-        return check_sources(selected, search_dirs)
+        try:
+            return check_sources(selected, search_dirs, extra_inc)
+        finally:
+            if tmp_abi_dir is not None:
+                shutil.rmtree(tmp_abi_dir, ignore_errors=True)
 
     obj_root = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
     cpp_rec_path = obj_root / 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
@@ -426,7 +530,7 @@ def main() -> int:
 
     cpp_record = json.loads(cpp_rec_path.read_text(encoding='utf-8').strip().rstrip(','))
     c_record = json.loads(c_rec_path.read_text(encoding='utf-8').strip().rstrip(','))
-    include_dirs = list(search_dirs)
+    include_dirs = list(search_dirs) + list(extra_inc)
     osfmk_inc = tree / '.cache/xnu-work/osfmk'
     if osfmk_inc.is_dir():
         include_dirs.append(osfmk_inc)

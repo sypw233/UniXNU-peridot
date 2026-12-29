@@ -55,6 +55,7 @@ REFERENCE_ARCHIVE_PATHS = (
     'build/peridot-peripherals/libPeridotPeripheralsB3.a',
     'build/peridot-peripherals/libPeridotPeripheralsB5.a',
     'build/peridot-peripherals/libPeridotPeripheralsB4.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB6.a',
     'build/peridot-kernel-stubs/libPeridotKernelStubs.a',
 )
 

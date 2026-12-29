@@ -42,3 +42,5 @@ device/peridot-peripherals-probe.patch
 # Batch 5: Audio HAL union mount, map/unmap kobject grant for PeridotAudioUserClient,
 # and the bsd_autoconf probe hook for package/PeridotAudio*.cpp.
 peridot-audio-hal-kobj.patch
+# Batch 6: bsd_autoconf hook for the standalone WPSS Wi-Fi, QSH sensor and FastRPC probes.
+device/peridot-sensors-probe.patch
