@@ -16,7 +16,7 @@ diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
  
 +extern const char *proc_best_name(proc_t p);
 +volatile uint32_t native_vmm_hide_hits = 0;
-+static const char native_vmm_hide_default[] = "adid,fairplaydeviceidentityd,akd,absd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,Preferences,AppStore,appstored,itunesstored,itunescloudd,storekitd,amsaccountsd,appleaccountd,Music,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,ControlCenter,wifip2pd,sharingd,rapportd,Weather,WeatherWidget,backboardd,jetpackassetd,amsengagementd,accountsd,promotedcontentd,adprivacyd,appstorecomponentsd,clipserviced";
++static const char native_vmm_hide_default[] = "adid,fairplaydeviceidentityd,akd,absd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,Preferences,AppStore,appstored,itunesstored,itunescloudd,storekitd,amsaccountsd,appleaccountd,Music,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,ControlCenter,wifip2pd,sharingd,rapportd,Weather,WeatherWidget,jetpackassetd,amsengagementd,accountsd,promotedcontentd,adprivacyd,appstorecomponentsd,clipserviced";
 +
 +static bool
 +native_vmm_present_hidden_in_list(const char *list, const char *pname)
@@ -52,7 +52,6 @@ diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
 +		static int vmm_hide_state; /* 0 unread, 1 reading, 2 default, 3 boot-arg */
 +		int state = __atomic_load_n(&vmm_hide_state, __ATOMIC_ACQUIRE);
 +		const char *active_list = native_vmm_hide_default;
-+		char fallback[768];
 +		if (state < 2) {
 +			int expected = 0;
 +			if (__atomic_compare_exchange_n(&vmm_hide_state, &expected, 1, false,
@@ -62,6 +61,7 @@ diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
 +				state = has_arg ? 3 : 2;
 +				__atomic_store_n(&vmm_hide_state, state, __ATOMIC_RELEASE);
 +			} else if (expected < 2) {
++				char fallback[768];
 +				if (PE_parse_boot_arg_str("vmm-hide", fallback, sizeof(fallback))) {
 +					fallback[sizeof(fallback) - 1] = '\0';
 +					active_list = fallback;

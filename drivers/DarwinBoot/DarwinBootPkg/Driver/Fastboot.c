@@ -551,7 +551,8 @@ FastbootCopyKernelLog (
     KernelLive = (KERNEL_LIVE *)(UINTN)mKernelLivePa;
     if ((KernelLive->Magic == FASTBOOT_LIVE_MAGIC) &&
         (KernelLive->Log >= mKernelBase) && (KernelLive->Log < mKernelBase + mKernelSize) &&
-        (KernelLive->LogLength >= mKernelBase) && (KernelLive->LogLength + 4 <= mKernelBase + mKernelSize)) {
+        (mKernelSize >= 4) &&
+        (KernelLive->LogLength >= mKernelBase) && (KernelLive->LogLength <= mKernelBase + mKernelSize - 4)) {
       LogLengthPa = KernelLive->LogLength + mKernelSlide;
       FastbootInvalidateRange (LogLengthPa, sizeof (UINT32));
       LogLength = *(volatile UINT32 *)(UINTN)LogLengthPa;

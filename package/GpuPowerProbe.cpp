@@ -451,31 +451,34 @@ int ringAcquire(void *, volatile uint32_t *pointer, size_t) {
     return 0;
 }
 uint64_t ringNow(void *) {uint64_t us = 0; coldNow(nullptr, &us); return us;}
-// The fence waits' pause. Once the GPU line is attached (irqAndTimer) a waiter that may block sleeps until the next GPU interrupt or
-// `sheng-gpu-pause-us=<us>` (default 1000), whichever is first; before that, or where it may not block, it spins 20 us. int-143's
-// waiters spun through every frame's GPU time (35 ms a commit) on CPUs that were already the bottleneck. Every fence is a
-// CACHE_FLUSH_TS with its interrupt bit (unmasked in RBBM_INT_0_MASK), so the interrupt ends the sleep; i566's 100 us cap woke the
-// waiters 274105 times in 318 s, a context switch each, on cores that could otherwise idle.
+// The fence waits' pause. Once the GPU line is attached (irqAndTimer) a pause ends at the next GPU interrupt, or at its cap:
+// `sheng-gpu-pause-us=<us>` (default 1000) for ringIdle, the caller's own cap (third argument) for a fence waiter, which
+// passes what is left of its deadline. Before the line is attached, or where the caller may not block, a pause spins 20 us.
+// int-143's waiters spun through every frame's GPU time (35 ms a commit) on CPUs that were already the bottleneck. Every
+// fence is a CACHE_FLUSH_TS with its interrupt bit (unmasked in RBBM_INT_0_MASK), so the interrupt ends the sleep; i566's
+// 100 us cap woke the waiters 274105 times in 318 s, a context switch each, on cores that could otherwise idle.
 volatile bool gIrqAttached;
 volatile uint32_t gIrqCount;
 unsigned gPauseUs = 1000;
 extern NativeAdrenoRing gRing;
+extern bool gPreemptWanted;
 extern "C" {volatile uint64_t native_gpu_idle_sleeps, native_gpu_idle_spins, native_gpu_idle_timeouts;}
 extern "C" int get_preemption_level(void);
+extern "C" kern_return_t clear_wait(thread_t thread, wait_result_t result);
 extern "C" uint32_t peridot_gpu_irq_seq_snap(void) {
     return __atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE);
 }
-extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) {
+extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence, uint32_t cap_us) {
     auto done = [&]() -> bool {
         if (__atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE) != seen_seq) return true;
-        if (want_fence != 0u &&
+        if (!gPreemptWanted && want_fence != 0u &&
             static_cast<int32_t>(gRing.readHardwareRetired() - want_fence) >= 0) {
             return true;
         }
         return false;
     };
     if (done()) return 0;
-    if (ml_get_interrupts_enabled() && !ml_at_interrupt_context() && get_preemption_level() == 0) {
+    if (gIrqAttached && ml_get_interrupts_enabled() && !ml_at_interrupt_context() && get_preemption_level() == 0) {
         for (unsigned spin = 0; spin < 2u; ++spin) {
             if (done()) {
                 native_gpu_idle_spins = native_gpu_idle_spins + 1;
@@ -483,10 +486,11 @@ extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) {
             }
             coldWait(nullptr, 10);
         }
-        const unsigned wait_us = gIrqAttached ? gPauseUs : 250u;
-        assert_wait_timeout(event_t(&gIrqCount), THREAD_UNINT, wait_us, NSEC_PER_USEC);
+        assert_wait_timeout(event_t(&gIrqCount), THREAD_UNINT, cap_us ? cap_us : gPauseUs, NSEC_PER_USEC);
         if (done()) {
-            thread_wakeup(event_t(&gIrqCount));
+            clear_wait(current_thread(), THREAD_AWAKENED);
+            native_gpu_idle_spins = native_gpu_idle_spins + 1;
+            return 0;
         }
         if (thread_block(THREAD_CONTINUE_NULL) == THREAD_TIMED_OUT) native_gpu_idle_timeouts = native_gpu_idle_timeouts + 1;
         native_gpu_idle_sleeps = native_gpu_idle_sleeps + 1;
@@ -499,7 +503,7 @@ extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) {
 int ringIdle(void *) {
     const uint32_t seen = __atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE);
     const uint32_t last = gRing.lastSubmitted();
-    return peridot_gpu_idle_wait(seen, last);
+    return peridot_gpu_idle_wait(seen, last, 0);
 }
 OSSharedPtr<IOMemoryMap> gGpuMaps[GpuBufferCount];
 volatile uint8_t *gGpuCpu[GpuBufferCount];
