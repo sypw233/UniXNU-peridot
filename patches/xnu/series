@@ -27,3 +27,9 @@ peridot-v57ap-vm-fault-text-fixup.patch
 # ArmCpu driver still references it (weak_import) for the secondary-CPU cache clean, so
 # the 16K build link needs the symbol too.
 peridot-v57ap-16k-bootstrap-l0.patch
+# Batch 1: __ARM_AMP__=1 + HAS_16BIT_ASID=1 + Edge scheduler tuning + vmm-hide + VNOP_CREATE class-D guard
+peridot-amp-edge-vmm-vfs.patch
+# Batch 1: raise preheat cluster (32K->128K min, 512K->1M max) for cold sequential faults
+peridot-f220-vm-preheat.patch
+# Batch 1: mask BTAudioHALPlugin.driver to prevent audiomxd<->launchd CPU spin-loop
+peridot-mask-btaudio-hal.patch

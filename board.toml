@@ -386,9 +386,11 @@ archives = [
 system-volume-auth-blob = "020000000000000001000000200000008715aeb9bf3a1d798b94e17f01f782bc301e2308d1eee7f1373d0173646eec3a000000000000000000000000000000000000000000000000000000000000000077004b1b9d63b039bd1d09fc94e6d8e39c42cea7ea53cdebb985af1af50b90b40000000000000000000000000000000000000000000000000000000000000000140c0f41c9b1a54aca4ef3f41e41e8ba3d0df40775cc82d1ddca13e66bca002a0000000000000000000000000000000000000000000000000000000000000000"
 
 [os_overrides."ios-27.0.1-24A446-v57ap".payload]
-# top-level kernel_args minus D17AP-only offline-mobile-graphics-client=1
+# top-level kernel_args minus D17AP-only offline-mobile-graphics-client=1,
+# PE_builtin_boot_args duplicates (armcpu-edge=1), and args always injected by
+# build-peridot-entry.py (use_contiguous_hint, native-source-storage,
+# native-ufs-root, sheng-pmgr, sheng-autoreset, sheng-diag, sheng-diag-full).
 kernel_args = [
-  "use_contiguous_hint=0",
   "debug=0x14e",
   "kt_fixed_zones=120",
   "offline-legacy-register=1",
@@ -408,20 +410,13 @@ kernel_args = [
   # ShengUfs d9cdb02c dropped the sheng- prefix on its own boot arguments;
   # BootLog.c and SourceStorage.cpp still key the writer on sheng-log=1.
   "log=1",
-  "sheng-diag=1",
-  "sheng-diag-full=1",
   "log-display=1",
   "log-gpu=1",
   "log-input=1",
   "smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
-  "armcpu-edge=1",
   "peridot-cpufreq=2",
-  "sheng-autoreset=415",
-  "native-source-storage=1",
-  "native-ufs-root=1",
-  "sheng-pmgr=2",
   "sheng-gpu-power=9",
   "gpu-delay-ms=9000",
   "sheng-gpu-owned-coherent=1",

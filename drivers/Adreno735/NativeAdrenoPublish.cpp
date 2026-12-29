@@ -33,6 +33,8 @@
 
 extern "C" void proc_selfname(char *, int);
 extern "C" int proc_selfpid(void);
+extern "C" uint32_t peridot_gpu_irq_seq_snap(void) __attribute__((weak_import));
+extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) __attribute__((weak_import));
 /* Submission callers hold g.lock. Keep the first failures outside the rolling
  * trace so a later snapshot still identifies the rejected IB. */
 extern "C" {
@@ -1183,6 +1185,7 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
         }
         for(;;) {
             if(!__atomic_load_n(&connection->live_,__ATOMIC_ACQUIRE)) {status=kIOReturnNotReady;break;}
+            const uint32_t irq_seq=(&peridot_gpu_irq_seq_snap)?peridot_gpu_irq_seq_snap():0u;
             waited=g.clock.now_us(g.clock.cookie)-began;
             bool polled=false;
             if(wake) {IOLockLock(g.wake_lock);self.armed=true;IOLockUnlock(g.wake_lock);}
@@ -1210,7 +1213,13 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
                 IOLockUnlock(g.wake_lock);
                 continue;
             }
-            if(!g.clock.idle || g.clock.idle(g.clock.cookie)) {
+            int idle_rc=0;
+            if(&peridot_gpu_idle_wait) {
+                idle_rc=peridot_gpu_idle_wait(irq_seq,static_cast<uint32_t>(poll.fence));
+            } else {
+                idle_rc=!g.clock.idle || g.clock.idle(g.clock.cookie);
+            }
+            if(idle_rc) {
                 if(!polled) {
                     lockTimed(lockWait);
                     status=connection->live_?connection->core_->dispatch(method,&poll,sizeof(poll),output,output_size,&g.clock):kIOReturnNotReady;

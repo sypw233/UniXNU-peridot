@@ -1,0 +1,25 @@
+# Peridot f220 page preheat cluster tuning (preheat_min_bytes 32 KiB -> 128 KiB, preheat_max_bytes -> 1 MiB)
+diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
+--- a/osfmk/vm/vm_object.c
++++ b/osfmk/vm/vm_object.c
+@@ -6924,11 +6924,18 @@
+  * are odd multiples of PAGE_SIZE.
+  */
+ #if !XNU_TARGET_OS_OSX
+-unsigned int preheat_max_bytes = (1024 * 512);
++/* PERIDOT_F220_PREHEAT: on V57AP native 16 KiB pages, cold sequential file-backed
++ * faults are dominated by per-I/O UFS round-trip latency rather than bandwidth.
++ * Raising the priming cluster from 2 pages (32 KiB) to 8 pages (128 KiB) and the
++ * ceiling from 512 KiB to the 1 MiB MAX_UPL_TRANSFER_BYTES limit cuts the number of
++ * round trips for a cold sequential scan by four. Both values remain sysctl-tunable
++ * through kern.preheat_min_bytes/kern.preheat_max_bytes, and vm_object_cluster_size
++ * still shrinks them when free pages drop below vm_page_throttle_limit. */
++unsigned int preheat_max_bytes = MAX_UPL_TRANSFER_BYTES;
+ #else /* !XNU_TARGET_OS_OSX */
+ unsigned int preheat_max_bytes = MAX_UPL_TRANSFER_BYTES;
+ #endif /* !XNU_TARGET_OS_OSX */
+-unsigned int preheat_min_bytes = (1024 * 32);
++unsigned int preheat_min_bytes = (1024 * 128);
+ 
+ 
+ __private_extern__ void

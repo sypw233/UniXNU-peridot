@@ -459,11 +459,35 @@ uint64_t ringNow(void *) {uint64_t us = 0; coldNow(nullptr, &us); return us;}
 volatile bool gIrqAttached;
 volatile uint32_t gIrqCount;
 unsigned gPauseUs = 1000;
+extern NativeAdrenoRing gRing;
 extern "C" {volatile uint64_t native_gpu_idle_sleeps, native_gpu_idle_spins, native_gpu_idle_timeouts;}
 extern "C" int get_preemption_level(void);
-int ringIdle(void *) {
-    if (gIrqAttached && ml_get_interrupts_enabled() && !ml_at_interrupt_context() && get_preemption_level() == 0) {
-        assert_wait_timeout(event_t(&gIrqCount), THREAD_UNINT, gPauseUs, NSEC_PER_USEC);
+extern "C" uint32_t peridot_gpu_irq_seq_snap(void) {
+    return __atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE);
+}
+extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence) {
+    auto done = [&]() -> bool {
+        if (__atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE) != seen_seq) return true;
+        if (want_fence != 0u &&
+            static_cast<int32_t>(gRing.readHardwareRetired() - want_fence) >= 0) {
+            return true;
+        }
+        return false;
+    };
+    if (done()) return 0;
+    if (ml_get_interrupts_enabled() && !ml_at_interrupt_context() && get_preemption_level() == 0) {
+        for (unsigned spin = 0; spin < 2u; ++spin) {
+            if (done()) {
+                native_gpu_idle_spins = native_gpu_idle_spins + 1;
+                return 0;
+            }
+            coldWait(nullptr, 10);
+        }
+        const unsigned wait_us = gIrqAttached ? gPauseUs : 250u;
+        assert_wait_timeout(event_t(&gIrqCount), THREAD_UNINT, wait_us, NSEC_PER_USEC);
+        if (done()) {
+            thread_wakeup(event_t(&gIrqCount));
+        }
         if (thread_block(THREAD_CONTINUE_NULL) == THREAD_TIMED_OUT) native_gpu_idle_timeouts = native_gpu_idle_timeouts + 1;
         native_gpu_idle_sleeps = native_gpu_idle_sleeps + 1;
     } else {
@@ -471,6 +495,11 @@ int ringIdle(void *) {
         native_gpu_idle_spins = native_gpu_idle_spins + 1;
     }
     return 0;
+}
+int ringIdle(void *) {
+    const uint32_t seen = __atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE);
+    const uint32_t last = gRing.lastSubmitted();
+    return peridot_gpu_idle_wait(seen, last);
 }
 OSSharedPtr<IOMemoryMap> gGpuMaps[GpuBufferCount];
 volatile uint8_t *gGpuCpu[GpuBufferCount];
@@ -801,7 +830,7 @@ void gpuIrq(void *) {
     if (status) gpuWr(A740_RBBM_INT_CLEAR_CMD, status);
     gIrqLast = status;
     gIrqSeen = gIrqSeen | status;
-    gIrqCount = gIrqCount + 1;
+    __atomic_fetch_add(&gIrqCount, 1u, __ATOMIC_RELEASE);
     gIrqEmpty = status ? 0 : gIrqEmpty + 1;
     if (gIrqEmpty > 100000) gpuWr(A740_RBBM_INT_0_MASK, 0);
     // The CP finished a context switch (RBBM_INT_0_MASK bit 8, CP_SW, as a6xx_irq's a6xx_preempt_irq): the driver gives the ring the

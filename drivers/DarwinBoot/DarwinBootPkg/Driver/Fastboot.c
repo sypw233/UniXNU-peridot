@@ -517,6 +517,7 @@ FastbootUpdateContext (
       break;
     case 2:
       AsciiStrCpyS (mResult, sizeof (mResult), "checkpoint");
+      mStarted = FALSE;
       break;
     default:
       AsciiSPrint (mResult, sizeof (mResult), "stopped-%lu", gFastbootContext[2]);
@@ -548,15 +549,20 @@ FastbootCopyKernelLog (
   } else if (mKernelLivePa != 0) {
     FastbootInvalidateRange (mKernelLivePa, sizeof (KERNEL_LIVE));
     KernelLive = (KERNEL_LIVE *)(UINTN)mKernelLivePa;
-    if ((KernelLive->Magic == FASTBOOT_LIVE_MAGIC) && (KernelLive->LogLength != 0)) {
+    if ((KernelLive->Magic == FASTBOOT_LIVE_MAGIC) &&
+        (KernelLive->Log >= mKernelBase) && (KernelLive->Log < mKernelBase + mKernelSize) &&
+        (KernelLive->LogLength >= mKernelBase) && (KernelLive->LogLength + 4 <= mKernelBase + mKernelSize)) {
       LogLengthPa = KernelLive->LogLength + mKernelSlide;
       FastbootInvalidateRange (LogLengthPa, sizeof (UINT32));
       LogLength = *(volatile UINT32 *)(UINTN)LogLengthPa;
       LogPa = KernelLive->Log + mKernelSlide;
     }
   }
-  if ((LogPa == 0) || (LogLength == 0)) {
+  if ((LogPa < mMemoryBase) || (LogPa >= mMemoryBase + mMemorySize) || (LogLength == 0)) {
     return 0;
+  }
+  if (LogLength > (mMemoryBase + mMemorySize - LogPa)) {
+    LogLength = (mMemoryBase + mMemorySize - LogPa);
   }
   if (LogLength > Max) {
     LogLength = Max;
@@ -620,7 +626,7 @@ FastbootUsbWait (
   QCOM_USB_DEVICE_EVENT_DATA  Data;
   EFI_STATUS                  Status;
 
-  for (;;) {
+  for (UINTN Tries = 0; Tries < 50000; Tries++) {
     Event = QCOM_USB_EVENT_NONE;
     Size = 0;
     ZeroMem (&Data, sizeof (Data));
@@ -644,6 +650,7 @@ FastbootUsbWait (
     }
     gBS->Stall (100);
   }
+  return -1;
 }
 
 STATIC
