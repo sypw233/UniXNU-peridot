@@ -282,7 +282,7 @@ autoreset_arg = f"sheng-autoreset={autoreset} " if autoreset else ""
 expected_kernel_args += autoreset_arg.split()
 diag_tail = f"log-sys=1 sheng-diag-export={diag_export}"
 expected_kernel_args += ["sheng-diag=1", *diag_tail.split()]
-if diag_full:
+if diag_full and "sheng-diag-full=1" not in expected_kernel_args:
     expected_kernel_args.append("sheng-diag-full=1")
 if trace_sysctl:
     expected_kernel_args.append("trace_sysctl=1")
