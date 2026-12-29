@@ -498,7 +498,7 @@ def main() -> int:
             if ath_inc.is_dir() and ath_inc not in extra_inc:
                 extra_inc.append(ath_inc)
     # Fallback offline compatibility headers (shadowed by real Ath12kWifi/include above).
-    for base in (device / 'package/wifi_abi', tree / 'package/wifi_abi'):
+    for base in (device / 'package/wifi_abi', device / 'kits/peridot/wifi_abi', tree / 'package/wifi_abi', tree / 'kits/peridot/wifi_abi'):
         if base.is_dir() and base not in extra_inc:
             extra_inc.append(base)
     tmp_abi_dir: Path | None = None
