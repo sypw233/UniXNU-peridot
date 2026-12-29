@@ -540,14 +540,8 @@ if args.fileset:
         board['payload']['kernel_args'].extend(['native-source-storage=1', storage_arg])
         if args.pmgr_check:
             board['payload']['kernel_args'].append('peridot-pmgr-check=1')
-        if args.data_ramdisk:
-            if args.pmgr_check:
-                board['payload']['kernel_args'].append('peridot-data-check=1')
-            data_needed_mib = 112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000)
-            if configured_size_mib is None:
-                board['payload'].update(size_mib=data_needed_mib)
-        if args.gpu_addon and configured_size_mib is None:
-            board['payload']['size_mib'] += 4
+        if args.data_ramdisk and args.pmgr_check:
+            board['payload']['kernel_args'].append('peridot-data-check=1')
         if args.ufs_root:
             board['payload']['kernel_args'].append('sheng-pmgr=2')
             if args.sheng_log:
@@ -602,6 +596,12 @@ if args.fileset:
             if proof is None or root_uuid != json.loads(proof.read_text())['volume_uuid']:
                 raise SystemExit(f'{donor} OS policy does not match root UUID')
             board['payload']['adt']['root_match_volume_uuid'] = root_uuid
+    if args.data_ramdisk:
+        data_needed_mib = 112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000)
+        base_size_mib = configured_size_mib if configured_size_mib is not None else 124
+        board['payload']['size_mib'] = max(base_size_mib, data_needed_mib)
+    if args.gpu_addon:
+        board['payload']['size_mib'] += 4
 if delay:
     board['payload'].update(title=f'peridot XNU {symbol} - reset {delay}s',
                             entry_probe_reset_delay=delay, entry_probe_reset_after=iokit.get(symbol, '_' + symbol),
