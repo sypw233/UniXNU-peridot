@@ -1,0 +1,20 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1391,6 +1391,15 @@
+ 	if (peridot_fastrpc_probe) {
+ 		peridot_fastrpc_probe();
+ 	}
+ #endif
++#if defined(XNU_PERIDOT_IRIS) && XNU_PERIDOT_IRIS
++	/* Batch 7: Iris VPU30/33 H.264 engine (package/PeridotIris.cpp). Weak import keeps
++	 * the kernel linkable without libPeridotIris.a; the probe stays inert unless
++	 * CONFIG_XNU_PERIDOT_IRIS=y links the archive or peridot-iris=1 is present. */
++	extern void peridot_iris_probe(void) __attribute__((weak_import));
++	if (peridot_iris_probe) {
++		peridot_iris_probe();
++	}
++#endif
+ 	return result;
+ }
+ 

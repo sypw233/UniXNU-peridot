@@ -443,3 +443,12 @@ extern "C" void peridot_qcom_smmu_lock(void) {
 extern "C" void peridot_qcom_smmu_unlock(void) {
     if (gSmmuLock) IOLockUnlock(gSmmuLock);
 }
+
+/* Batch 7/8 alias so PeridotIris and PeridotIpa share the exact same gSmmuLock. */
+extern "C" void peridot_qcom_apps_smmu_lock(void) {
+    peridot_qcom_smmu_lock();
+}
+
+extern "C" void peridot_qcom_apps_smmu_unlock(void) {
+    peridot_qcom_smmu_unlock();
+}

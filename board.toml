@@ -92,6 +92,7 @@ archives = [
   "build-peridot-touch.py",
   "build-peridot-power.py",
   "build-peridot-peripherals.py --all",
+  "build-peridot-iris.py",
   "build-peridot-kernel-stubs.py",
   "build-fileset-release-reference.py --tree .",
 ]
@@ -379,6 +380,7 @@ archives = [
   "build-peridot-touch.py",
   "build-peridot-power.py",
   "build-peridot-peripherals.py --all",
+  "build-peridot-iris.py",
   "build-peridot-kernel-stubs.py",
   "build-fileset-release-reference.py --tree .",
 ]

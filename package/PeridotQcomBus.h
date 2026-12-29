@@ -60,6 +60,9 @@ uint32_t peridot_qcom_rsc_irq_count(void);
  * peripherals (touch recovery, ADSP, audio, WPSS, FastRPC). */
 void peridot_qcom_smmu_lock(void);
 void peridot_qcom_smmu_unlock(void);
+/* Alias for Batch 7/8 callers (PeridotIris, PeridotIpa) — shares the exact same gSmmuLock. */
+void peridot_qcom_apps_smmu_lock(void);
+void peridot_qcom_apps_smmu_unlock(void);
 
 #ifdef __cplusplus
 }
