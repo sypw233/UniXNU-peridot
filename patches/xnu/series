@@ -33,3 +33,6 @@ peridot-amp-edge-vmm-vfs.patch
 peridot-f220-vm-preheat.patch
 # Batch 1: mask BTAudioHALPlugin.driver to prevent audiomxd<->launchd CPU spin-loop
 peridot-mask-btaudio-hal.patch
+# Batch 2A: persistent /private/var/ngpu/air-cache + vnode_setsize O_TRUNC + MercuryPoster mask
+peridot-f224-air-cache-mac-vfs.patch
+peridot-f216-f224-kern-exec-addon-air-cache.patch

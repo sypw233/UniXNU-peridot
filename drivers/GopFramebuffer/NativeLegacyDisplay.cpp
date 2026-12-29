@@ -411,6 +411,383 @@ extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
 }
 // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
 extern "C" bool native_legacy_set_refresh_properties(void *display);
+/* PERIDOT_BATCH2_DFPS_120HZ: hardware DFPS VFP 120 Hz switch (boot-arg peridot-panel-hz=120).
+ * Ported from CheeseMashiro-UniXNU-peridot (6ccd308) without touching NativeDpuBackend zero-copy
+ * direct scanout, NativeLatchSchedule.h, NativeTimedPresent.h, or introducing CPU-copy DPU_DB.
+ * All state is file-scope static -> zero class layout, sizeof, C2 ctor, or vtable change.
+ * [0]=status(0=off,1=probe_only,2=already_120,3=unknown_panel,4=switch_ok,5=switch_err,6=dcs_err,7=flush_tmo)
+ * [1]=panelId(1=n16t_42_02_0a,2=n16t_42_0a_0c,3=n16t_36_0f_0b) [2]=intfOff [3]=dsiTotalBefore [4]=dsiTotalAfter
+ * [5]=hsyncCtl [6]=vsyncPerBefore [7]=vsyncPerAfter [8]=pfBefore [9]=pfAfter
+ * [10]=dispVStart [11]=dispVEnd [12]=hzBeforeX10 [13]=hzAfterX10 [14]=ctlIntfActive [15]=errDetail */
+extern "C" volatile uint64_t native_legacy_dfps[16];
+volatile uint64_t native_legacy_dfps[16] = {};
+/* Shared DSI0 TPG CMD-DMA lock exported by PeridotBacklight (Batch 3+4).
+ * Weak-imported so Batch 2A remains safe as a no-op when Batch 3+4 is absent;
+ * when present, serialize the active-window wait and full DCS sequence
+ * against backlight DCS writes to the single DSI0 controller (0x0AE94000). */
+extern "C" int native_dsi0_tpg_lock(void) __attribute__((weak_import));
+extern "C" void native_dsi0_tpg_unlock(void) __attribute__((weak_import));
+namespace {
+struct DfpsTpgGuard {
+    bool locked;
+    bool ok;
+    DfpsTpgGuard() : locked(false), ok(true) {
+        if (&native_dsi0_tpg_lock) {
+            if (!&native_dsi0_tpg_unlock) {
+                ok = false;
+            } else {
+                locked = (native_dsi0_tpg_lock() != 0);
+                ok = locked;
+            }
+        }
+    }
+    ~DfpsTpgGuard() {
+        if (locked && &native_dsi0_tpg_unlock) {
+            native_dsi0_tpg_unlock();
+        }
+    }
+    DfpsTpgGuard(const DfpsTpgGuard &) = delete;
+    DfpsTpgGuard &operator=(const DfpsTpgGuard &) = delete;
+};
+} // namespace
+static uint32_t gDpuIntfOff = 0u;
+static uint32_t gDpuActiveVTotal = 0u;
+static uint32_t gDpuActiveHz = 0u;
+static bool gDpuDfpsDone = false;
+
+static inline uint64_t dfpsNowUs() {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000ull;
+}
+
+static bool dfpsWaitFlushClearFine(volatile uint32_t *mdp, uint32_t ctlOff, uint32_t mask, uint32_t maxMs, uint64_t *outUs) {
+    const uint64_t t0 = dfpsNowUs();
+    for (unsigned i = 0; i < 10u; ++i) {
+        if ((mdp[(ctlOff + 0x18u) / 4u] & mask) == 0u) {
+            if (outUs) *outUs = dfpsNowUs() - t0;
+            return true;
+        }
+        IODelay(150);
+    }
+    for (unsigned ms = 0; ms < maxMs; ++ms) {
+        if ((mdp[(ctlOff + 0x18u) / 4u] & mask) == 0u) {
+            if (outUs) *outUs = dfpsNowUs() - t0;
+            return true;
+        }
+        IOSleep(1);
+    }
+    if ((mdp[(ctlOff + 0x18u) / 4u] & mask) == 0u) {
+        if (outUs) *outUs = dfpsNowUs() - t0;
+        return true;
+    }
+    if (outUs) *outUs = dfpsNowUs() - t0;
+    return false;
+}
+
+static inline uint32_t dfpsRd32(volatile uint32_t *base, uint32_t off) {
+    const uint32_t v = base[off / 4u];
+    __asm__ volatile("dsb ld" ::: "memory");
+    return v;
+}
+
+static inline void dfpsWr32(volatile uint32_t *base, uint32_t off, uint32_t val) {
+    __asm__ volatile("dsb st" ::: "memory");
+    base[off / 4u] = val;
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static bool dfpsSendDcsHs(volatile uint32_t *dsi, const uint8_t *payload, uint32_t wc) {
+    if (!dsi || !payload || wc == 0u || wc > 4u) return false;
+    bool idle = false;
+    for (uint32_t i = 0; i < 400u; ++i) {
+        if ((dfpsRd32(dsi, 0x008u) & 0x3u) == 0u) { idle = true; break; }
+        IODelay(50);
+    }
+    if (!idle) return false;
+    const uint32_t ctrl = dfpsRd32(dsi, 0x004u);
+    if ((ctrl & 0x1u) == 0u) return false;
+    if ((ctrl & 0x4u) == 0u) dfpsWr32(dsi, 0x004u, ctrl | 0x4u);
+    const uint32_t trig = dfpsRd32(dsi, 0x084u);
+    if ((trig & 0xFu) != 0x4u) dfpsWr32(dsi, 0x084u, (trig & ~0xFu) | 0x4u);
+
+    constexpr uint32_t kIntrMaskBits = 0x02220202u;
+    constexpr uint32_t kTpgFifoBits  = 0x00030006u;
+    const uint32_t intr0 = dfpsRd32(dsi, 0x110u);
+    dfpsWr32(dsi, 0x110u, (intr0 & kIntrMaskBits) | 0x1u);
+    dfpsWr32(dsi, 0x03Cu, 0x10000000u); /* Embedded HS */
+    dfpsWr32(dsi, 0x04Cu, 8u);          /* 8-byte embedded TPG packet */
+
+    const uint32_t tpg0 = dfpsRd32(dsi, 0x15Cu);
+    if ((tpg0 & kTpgFifoBits) != 0u) dfpsWr32(dsi, 0x15Cu, tpg0 & ~kTpgFifoBits);
+    dfpsWr32(dsi, 0x15Cu, (tpg0 & ~kTpgFifoBits) | kTpgFifoBits);
+
+    uint32_t w1 = 0u;
+    for (uint32_t i = 0; i < wc; ++i) {
+        w1 |= (static_cast<uint32_t>(payload[i]) << (i * 8u));
+    }
+    const uint32_t w0 = 0xC0390000u | wc;
+    dfpsWr32(dsi, 0x17Cu, w0);
+    dfpsWr32(dsi, 0x17Cu, w1);
+    dfpsWr32(dsi, 0x090u, 1u); /* TRIG_DMA */
+
+    bool done = false;
+    for (uint32_t i = 0; i < 250u; ++i) {
+        if ((dfpsRd32(dsi, 0x110u) & 0x1u) != 0u) {
+            done = true;
+            break;
+        }
+        IODelay(100);
+    }
+    const uint32_t intr1 = dfpsRd32(dsi, 0x110u);
+    if (done) dfpsWr32(dsi, 0x110u, (intr1 & kIntrMaskBits) | 0x1u);
+    dfpsWr32(dsi, 0x15Cu, dfpsRd32(dsi, 0x15Cu) & ~kTpgFifoBits);
+    return done;
+}
+
+static uint64_t dfpsMeasureHzX10(volatile uint32_t *mdp, uint32_t intfOff, uint32_t ms) {
+    if (!mdp || intfOff == 0u || ms == 0u) return 0ull;
+    if ((mdp[(intfOff + 0x0A8u) / 4u] & 0x3u) == 0u) {
+        mdp[(intfOff + 0x0A8u) / 4u] = 0x3u;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    const uint32_t f0 = mdp[(intfOff + 0x0ACu) / 4u];
+    const uint64_t t0 = dfpsNowUs();
+    IOSleep(ms);
+    const uint32_t f1 = mdp[(intfOff + 0x0ACu) / 4u];
+    const uint64_t dt = dfpsNowUs() - t0;
+    if (dt == 0ull || f1 <= f0) return 0ull;
+    return (static_cast<uint64_t>(f1 - f0) * 10000000ull) / dt;
+}
+
+static void nativeLegacyDpuDfpsSwitch120(volatile uint32_t *mdp) {
+    if (gDpuDfpsDone || !mdp) return;
+    gDpuDfpsDone = true;
+
+    unsigned wantHz = 0u;
+    PE_parse_boot_argn("peridot-panel-hz", &wantHz, sizeof(wantHz));
+    /* A requested 120 Hz switch fails safe to 60 Hz: every early return below
+     * (probe error, unknown panel, DCS/flush failure) keeps the panel's 60 Hz
+     * timing, so the vsync tick, IOMFBDisplayRefresh and backend start must
+     * not keep advertising 120 Hz. Success paths set gDpuActiveHz = 120u. */
+    if (wantHz == 120u) {
+        gDpuActiveHz = 60u;
+    }
+
+    /* Find active DSI INTF block (SM8635/DPU 10.x: INTF_1=0x35000, INTF_2=0x36000). */
+    const uint32_t intfCands[2] = {0x35000u, 0x36000u};
+    const uint32_t intfBits[2]  = {1u << 1, 1u << 2};
+    uint32_t intfOff = 0u;
+    uint32_t intfBit = 0u;
+    for (unsigned i = 0; i < 2u; ++i) {
+        if ((mdp[(intfCands[i] + 0x000u) / 4u] & 1u) != 0u) {
+            intfOff = intfCands[i];
+            intfBit = intfBits[i];
+            break;
+        }
+    }
+    native_legacy_dfps[2] = intfOff;
+    if (intfOff == 0u) {
+        native_legacy_dfps[0] = 5ull;
+        native_legacy_dfps[15] = 0x01ull;
+        return;
+    }
+    gDpuIntfOff = intfOff;
+
+    /* Match active CTL block (default CTL_0=0x15000) driving this INTF. */
+    uint32_t ctlOff = 0x15000u;
+    const uint32_t ctlCands[3] = {0x15000u, 0x16000u, 0x17000u};
+    for (unsigned i = 0; i < 3u; ++i) {
+        if ((mdp[(ctlCands[i] + 0x0F4u) / 4u] & intfBit) != 0u) {
+            ctlOff = ctlCands[i];
+            break;
+        }
+    }
+
+    IODeviceMemory *dsiMem = IODeviceMemory::withRange(0x0AE94000ull, 0x1000ull);
+    IOMemoryMap *dsiMap = dsiMem ? dsiMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (dsiMem) dsiMem->release();
+    if (!dsiMap || !dsiMap->getVirtualAddress()) {
+        OSSafeReleaseNULL(dsiMap);
+        native_legacy_dfps[0] = 5ull;
+        native_legacy_dfps[15] = 0x02ull;
+        return;
+    }
+    volatile uint32_t *dsi = reinterpret_cast<volatile uint32_t *>(dsiMap->getVirtualAddress());
+    const uint32_t dsiVer = dfpsRd32(dsi, 0x000u);
+    const uint32_t dsiCtrl = dfpsRd32(dsi, 0x004u);
+    if ((dsiVer & 0xFFFF0000u) != 0x20080000u || (dsiCtrl & 0x3u) != 0x3u) {
+        native_legacy_dfps[0] = 5ull;
+        native_legacy_dfps[15] = (static_cast<uint64_t>(dsiVer) << 32) | dsiCtrl;
+        dsiMap->release();
+        return;
+    }
+
+    const uint32_t dsiTotal = dfpsRd32(dsi, 0x02Cu); /* DSI_VIDEO_MODE_TOTAL: ((v_total-1)<<16)|(h_total-1) */
+    const uint32_t rawVTotal = (dsiTotal >> 16) & 0xFFFFu;
+    const uint32_t curVTotal = rawVTotal + 1u;
+    const uint32_t curHTotal = dsiTotal & 0xFFFFu;
+    const uint32_t intfCfg = mdp[(intfOff + 0x004u) / 4u];
+    const uint32_t hsyncCtl = mdp[(intfOff + 0x008u) / 4u];
+    const uint32_t hsyncPer = hsyncCtl >> 16;
+    const uint32_t vsyncPer0 = mdp[(intfOff + 0x00Cu) / 4u];
+    const uint32_t dispVStart = mdp[(intfOff + 0x01Cu) / 4u];
+    const uint32_t dispVEnd = mdp[(intfOff + 0x024u) / 4u];
+    const uint32_t pfStart0 = mdp[(intfOff + 0x170u) / 4u];
+    const uint32_t ctlIntfActive = mdp[(ctlOff + 0x0F4u) / 4u];
+
+    native_legacy_dfps[3] = dsiTotal;
+    native_legacy_dfps[4] = dsiTotal;
+    native_legacy_dfps[5] = hsyncCtl;
+    native_legacy_dfps[6] = vsyncPer0;
+    native_legacy_dfps[7] = vsyncPer0;
+    native_legacy_dfps[8] = pfStart0;
+    native_legacy_dfps[9] = pfStart0;
+    native_legacy_dfps[10] = dispVStart;
+    native_legacy_dfps[11] = dispVEnd;
+    native_legacy_dfps[14] = ctlIntfActive;
+
+    gDpuActiveVTotal = curVTotal;
+    native_legacy_dfps[12] = dfpsMeasureHzX10(mdp, intfOff, 50u);
+    native_legacy_dfps[13] = native_legacy_dfps[12];
+
+    if (wantHz != 120u) {
+        native_legacy_dfps[0] = 1ull; /* probe-only */
+        dsiMap->release();
+        return;
+    }
+
+    uint64_t panelId = 0ull;
+    uint32_t newVTotal = 0u;
+    if (curVTotal == 5568u) {
+        panelId = 1ull; newVTotal = 2784u; /* n16t_42_02_0a */
+    } else if (curVTotal == 5600u) {
+        panelId = 2ull; newVTotal = 2800u; /* n16t_42_0a_0c */
+    } else if (curVTotal == 5632u) {
+        panelId = 3ull; newVTotal = 2816u; /* n16t_36_0f_0b (Tianma) */
+    } else if (curVTotal == 2784u || curVTotal == 2800u || curVTotal == 2816u) {
+        panelId = (curVTotal == 2784u) ? 1ull : ((curVTotal == 2800u) ? 2ull : 3ull);
+        gDpuActiveHz = 120u;
+        native_legacy_dfps[1] = panelId;
+        native_legacy_dfps[0] = 2ull; /* already 120Hz */
+        dsiMap->release();
+        return;
+    } else {
+        native_legacy_dfps[0] = 3ull; /* unknown panel */
+        native_legacy_dfps[15] = 0x30ull | (static_cast<uint64_t>(curVTotal) << 16);
+        dsiMap->release();
+        return;
+    }
+    native_legacy_dfps[1] = panelId;
+
+    if (hsyncPer == 0u) {
+        native_legacy_dfps[0] = 3ull;
+        native_legacy_dfps[15] = 0x10ull;
+        dsiMap->release();
+        return;
+    }
+    if (vsyncPer0 != curVTotal * hsyncPer) {
+        native_legacy_dfps[0] = 3ull;
+        native_legacy_dfps[15] = 0x20ull;
+        dsiMap->release();
+        return;
+    }
+
+    bool dcsOk = false;
+    uint32_t failStep = 0u;
+    {
+        /* Hold the shared DSI0 TPG lock across the active-window wait and the
+         * entire DCS sequence so panelId == 2's unlock/switch/lock sequence is
+         * atomic with respect to PeridotBacklight DCS writes. */
+        const DfpsTpgGuard tpgGuard;
+        if (!tpgGuard.ok) {
+            native_legacy_dfps[0] = 6ull; /* dcs_err */
+            native_legacy_dfps[15] = 0xD000u | 0xFEu;
+            dsiMap->release();
+            return;
+        }
+
+        /* Wait up to 20ms for safe active scanout window (lines 100..2000) & idle CMD DMA. */
+        for (unsigned i = 0; i < 400u; ++i) {
+            const uint32_t line = mdp[(intfOff + 0x0B0u) / 4u] & 0xFFFFu;
+            if (line >= 100u && line <= 2000u && (dfpsRd32(dsi, 0x008u) & 0x3u) == 0u) {
+                break;
+            }
+            IODelay(50);
+        }
+
+        /* Send panel-specific DCS HS refresh-rate command sequence. */
+        if (panelId == 1ull) {
+            const uint8_t c0[2] = {0x2Fu, 0x00u};
+            dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
+            failStep = 1u;
+        } else if (panelId == 2ull) {
+            const uint8_t c0[3] = {0xF0u, 0x5Au, 0x5Au};
+            const uint8_t c1[2] = {0x60u, 0x00u};
+            const uint8_t c2[2] = {0xF7u, 0x0Fu};
+            const uint8_t c3[3] = {0xF0u, 0xA5u, 0xA5u};
+            dcsOk = dfpsSendDcsHs(dsi, c0, 3u); failStep = 1u;
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c1, 2u); failStep = 2u; }
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c2, 2u); failStep = 3u; }
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c3, 3u); failStep = 4u; }
+        } else {
+            const uint8_t c0[2] = {0x48u, 0x03u}; /* n16t_36_0f_0b (Tianma) */
+            dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
+            failStep = 1u;
+        }
+    }
+    if (!dcsOk) {
+        native_legacy_dfps[0] = 6ull; /* dcs_err */
+        native_legacy_dfps[15] = 0xD000u | failStep;
+        dsiMap->release();
+        return;
+    }
+
+    /* Update DSI0 video-mode total (double-buffered; register stores (v_total - 1)). */
+    const uint32_t newDsiTotal = ((newVTotal - 1u) << 16) | curHTotal;
+    dfpsWr32(dsi, 0x1E8u, 1u);          /* DSI_DSI_TIMING_DB_MODE */
+    dfpsWr32(dsi, 0x02Cu, newDsiTotal); /* DSI_VIDEO_MODE_TOTAL */
+    dfpsWr32(dsi, 0x1E4u, 1u);          /* DSI_DSI_TIMING_FLUSH */
+
+    /* Update DPU INTF timing + programmable fetch start only if out of 120Hz range. */
+    const uint32_t newVsyncPer = newVTotal * hsyncPer;
+    mdp[(intfOff + 0x00Cu) / 4u] = newVsyncPer;
+    uint32_t newPf = pfStart0;
+    if ((intfCfg & (1u << 31)) != 0u && pfStart0 > 0u) {
+        if (pfStart0 <= dispVEnd || pfStart0 + 2u * hsyncPer >= newVsyncPer) {
+            const uint32_t oldPfLine = pfStart0 / hsyncPer;
+            const uint32_t oldPfLines = (oldPfLine < curVTotal) ? (curVTotal - oldPfLine) : 16u;
+            const uint32_t activeEndLine = (dispVEnd + 1u) / hsyncPer;
+            const uint32_t newVfp = (newVTotal > activeEndLine) ? (newVTotal - activeEndLine) : 4u;
+            const uint32_t maxPf = (newVfp > 4u) ? (newVfp - 2u) : 2u;
+            const uint32_t pfLines = (oldPfLines < maxPf) ? oldPfLines : maxPf;
+            newPf = (newVTotal - pfLines) * hsyncPer + 1u;
+            if (newPf <= dispVEnd + hsyncPer) {
+                newPf = dispVEnd + hsyncPer + 1u;
+            }
+            mdp[(intfOff + 0x170u) / 4u] = newPf;
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    mdp[(ctlOff + 0x110u) / 4u] = intfBit; /* CTL_INTF_FLUSH */
+    __asm__ volatile("dsb sy" ::: "memory");
+    mdp[(ctlOff + 0x018u) / 4u] = (1u << 31); /* CTL_FLUSH INTF_IDX */
+    __asm__ volatile("dsb sy" ::: "memory");
+
+    const bool flushOk = dfpsWaitFlushClearFine(mdp, ctlOff, (1u << 31), 35u, nullptr);
+    dfpsWr32(dsi, 0x1E8u, 0u);          /* Clear DSI_DSI_TIMING_DB_MODE */
+    IOSleep(20);
+    const uint64_t hzAfterX10 = dfpsMeasureHzX10(mdp, intfOff, 50u);
+
+    native_legacy_dfps[4] = dfpsRd32(dsi, 0x02Cu);
+    native_legacy_dfps[7] = mdp[(intfOff + 0x00Cu) / 4u];
+    native_legacy_dfps[9] = newPf;
+    native_legacy_dfps[13] = hzAfterX10;
+    gDpuActiveVTotal = (flushOk && hzAfterX10 >= 1000ull) ? newVTotal : curVTotal;
+    gDpuActiveHz = (flushOk && hzAfterX10 >= 1000ull) ? 120u : 60u;
+    native_legacy_dfps[0] = flushOk ? 4ull : 7ull;
+    dsiMap->release();
+}
 extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
 extern "C" uint64_t mach_continuous_time(void);
 extern "C" void flush_dcache64(addr64_t addr,unsigned count,int phys);
@@ -1309,10 +1686,23 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
         mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
+        // PERIDOT_BATCH2_DFPS_120HZ: switch the panel to 120 Hz VFP once, while the panel is awake and
+        // before the backend starts, any refresh property is published or startVsync() arms the tick.
+        const bool dfpsReady=__atomic_load_n(&native_legacy_panel_off,__ATOMIC_ACQUIRE)==0u && !gPanelBlanked;
+        if(dfpsReady) {
+            nativeLegacyDpuDfpsSwitch120(mdp);
+            if(gDpuActiveHz && gDpuActiveHz!=vsyncHz && vsyncTimer) {
+                nanoseconds_to_absolutetime(1000000000ull/gDpuActiveHz,&vsyncInterval);
+                nanoseconds_to_absolutetime(500000ull,&vsyncPllMaxSlew);
+                if(vsyncInterval && vsyncPllMaxSlew>vsyncInterval/4)vsyncPllMaxSlew=vsyncInterval/4;
+                vsyncHz=gDpuActiveHz;
+            }
+        }
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
         if(ops) {
             uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
-            if(ops->start && ops->start(ops->context,w,h,vsyncHz?vsyncHz:native_legacy_refresh_hz())) {
+            const unsigned effHz=gDpuActiveHz?gDpuActiveHz:(vsyncHz?vsyncHz:native_legacy_refresh_hz());
+            if(ops->start && ops->start(ops->context,w,h,effHz)) {
                 backendActive=true;
             }
         }
@@ -2444,7 +2834,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(timedKickDeferred){timedKickDeferred=false;kickSwapQueue();}
     }
     void startVsync() {
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         if(!hz || hz>240 || !primary || !bootMapping || vsyncTimer)return;
         IOWorkLoop *loop=getWorkLoop();
         if(!loop)return;
@@ -2606,7 +2996,8 @@ public:
         gopLatch2Stage=(gopVsyncPll && latch2Stage!=0);
         unsigned tpMode=0;PE_parse_boot_argn("gop-timed-present",&tpMode,sizeof(tpMode));
         gopTimedPresent=(tpMode!=0);
-        startVsync();startDirect();return true;
+        // Switch DFPS before arming the vsync tick so a failed/unknown switch leaves the tick at 60 Hz.
+        startDirect();startVsync();return true;
     }
     // CoreAnimation reads how many layers the display scans out from IOMFBNumLayers (MaxNumLayers). Without the property it may hand a
     // full-screen layer (an app's Metal layer) to the display as a detached layer of its own, copied through the IOSurfaceAccelerator
@@ -2731,7 +3122,7 @@ public:
         if(enabled!=1)native_legacy_backend_guard(84,this,__builtin_return_address(0));
         // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
         // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when vsync asks for more.
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         if(primary && hz>=5 && hz<=240 && hz!=60)native_legacy_set_refresh_properties(this);
         {
             unsigned blCtrl=1;PE_parse_boot_argn("backlight-control",&blCtrl,sizeof(blCtrl));
@@ -2754,7 +3145,7 @@ public:
     // variable refresh, so vsync-fixed=1 reports the maximum interval equal to the minimum: one fixed rate.
     bool getRefreshAttributes(uint64_t *words,bool fixed) override {
         if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         if(hz<5 || hz>240 || hz==60)return true;
         unsigned locked=1;PE_parse_boot_argn("vsync-fixed",&locked,sizeof(locked));
         const uint64_t interval=(1ull<<32)/hz;
@@ -3900,7 +4291,7 @@ public:
     // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         uint8_t timingData[80]={};
         uint32_t hTotal=width+160,vTotal=height+23;
         auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
@@ -3998,7 +4389,7 @@ public:
         memcpy(edid+25,srgb,10);
         for(unsigned i=38;i<54;++i)edid[i]=0x01;   // no standard timings
         // Detailed timing: the derived reduced-blanking timing of publishDisplayAttributes (blanking 160 x 23, sync 32 x 6, front 48 x 3).
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         const uint32_t hBlank=160,vBlank=23,hFront=48,hSync=32,vFront=3,vSync=6;
         uint64_t clock=(uint64_t)(width+hBlank)*(height+vBlank)*hz/10000;if(clock>0xffff)clock=0xffff;
         uint8_t *d=edid+54;

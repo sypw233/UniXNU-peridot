@@ -55,3 +55,16 @@ native_ufs_store_write_cached(uint64_t block, uint32_t count, const void *source
   // Use that durable path instead of reporting an unsupported write as success.
   return native_ufs_store_write(block, count, source);
 }
+
+__attribute__((weak, visibility("default"))) int
+native_dsi0_tpg_lock(void)
+{
+  // No-op lock when Batch 3+4 (PeridotBacklight) is not linked; return 1 so
+  // NativeLegacyDisplay DFPS proceeds without tripping its 0xD0FE guard.
+  return 1;
+}
+
+__attribute__((weak, visibility("default"))) void
+native_dsi0_tpg_unlock(void)
+{
+}
