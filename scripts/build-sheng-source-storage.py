@@ -190,6 +190,7 @@ def peridot_bounded_log_io(ufs, root_commands):
     if root_commands.count(marker) != 1:
         raise ValueError('Unexpected ShengUfs host lock implementation')
     head = root_commands[:root_commands.index(marker)]
+    tail = root_commands[root_commands.index(marker):]
     forward_poison = re.compile(
         r'(?m)^(?P<indent>[ \t]*)gHost\.poisoned = true;\n'
         r'[ \t]*gHost\.ready = false;$')
@@ -218,92 +219,112 @@ static void hostQuarantine (void)
 }
 
 ''' + transfer, 'host quarantine helper')
-    root_commands = head + '''// Set once by the panic path (native_ufs_log_panic): the CPUs that still run may hold the host lock forever.
-// Normal callers wait without a bound; diagnostic log/export callers pass a finite lock wait and fail their round
-// if the foreground storage path owns the shared UMA/UTRD buffer.  Panic writes retain the historical try-then-unlocked
-// path because they cannot block behind a stopped CPU.
-static bool gHostPanic = false;
+    # ShengUfs d9cdb02c+ uses a multi-slot command pool with streaming PRDTs.
+    # Preserve the entire upstream slot pool and zero-copy read/write paths,
+    # adding only a bounded slot-wait helper and optional timeout parameters
+    # for diagnostic BootLog / export callers.
+    slot_give = 'static void hostSlotGive (const UfsSlot &slot, bool pooled)\n{'
+    tail = once(tail, slot_give, '''enum class HostLockResult : uint8_t { Acquired, PanicUnlocked, Timeout };
 
-enum class HostLockResult : uint8_t { Acquired, PanicUnlocked, Timeout };
-
-static HostLockResult hostLock (uint32_t waitUs = 0)
+static HostLockResult hostSlotTakeWait (uint32_t waitUs, UfsSlot *out, bool *pooled)
 {
-  if (!gHostPanic) {
-    if (!waitUs) {
-      IOLockLock (gHost.lock);
-      return HostLockResult::Acquired;
-    }
-    const uint32_t sleeps = waitUs >= 1000000 ? 1000 : (waitUs + 999) / 1000;
-    for (uint32_t waited = 0; waited < sleeps; waited++) {
-      if (IOLockTryLock (gHost.lock)) return HostLockResult::Acquired;
-      IOSleep (1);
-    }
-    __atomic_fetch_add (&gHostLockWaitTimeouts, 1U, __ATOMIC_RELAXED);
-    return HostLockResult::Timeout;
+  *pooled = false;
+  if (!waitUs || gHostPanic) {
+    *out = hostSlotTake (pooled);
+    return gHostPanic ? HostLockResult::PanicUnlocked : HostLockResult::Acquired;
   }
-  for (unsigned tries = 0; tries < 200000; tries++) {
-    if (IOLockTryLock (gHost.lock)) return HostLockResult::Acquired;
-    IODelay (1);
+  const uint32_t sleeps = waitUs >= 1000000 ? 1000 : (waitUs + 999) / 1000;
+  for (uint32_t waited = 0; waited < sleeps; waited++) {
+    if (IOLockTryLock (gSlotLock)) {
+      if (gSlotFree) {
+        const unsigned index = static_cast<unsigned> (__builtin_ctz (gSlotFree));
+        gSlotFree &= ~(1U << index);
+        const uint32_t busyNow = __atomic_add_fetch (&gSlotsBusy, 1, __ATOMIC_RELAXED);
+        if (busyNow > gSlotsPeak) gSlotsPeak = busyNow;
+        IOLockUnlock (gSlotLock);
+        *pooled = true;
+        *out = ufsSlot (index);
+        return HostLockResult::Acquired;
+      }
+      IOLockUnlock (gSlotLock);
+    }
+    IOSleep (1);
   }
-  return HostLockResult::PanicUnlocked;
+  __atomic_fetch_add (&gHostLockWaitTimeouts, 1U, __ATOMIC_RELAXED);
+  return HostLockResult::Timeout;
 }
 
-static void hostUnlock (HostLockResult held)
-{
-  if (held == HostLockResult::Acquired) IOLockUnlock (gHost.lock);
-}
-
-// WRITE(10) of `blocks` 4096-byte blocks from src to lba on LUN 0; the range must lie inside one open window.
-static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false,
-                             uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 2000000,
-                             bool diagnostic = false)
-{
-  (void)diagnostic;
-  if (!gHost.ready || !src || !blocks || blocks > kDataMax / 4096 || lun != 0 || !hostInWindow (lba, blocks) ||
+''' + slot_give, 'bounded slot wait helper')
+    tail = once(
+        tail,
+        'static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false)',
+        'static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false,\n'
+        '                             uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 15000000,\n'
+        '                             bool diagnostic = false)',
+        'hostWrite4k signature')
+    tail = once(
+        tail,
+        '''  if (!gHost.ready || !src || !blocks || blocks > kXferMax / 4096 || lun != 0 || !hostInWindow (lba, blocks)) {
+    return kIOReturnBadArgument;
+  }''',
+        '''  (void)diagnostic;
+  if (!gHost.ready || !src || !blocks || blocks > kXferMax / 4096 || lun != 0 || !hostInWindow (lba, blocks) ||
       !commandTimeoutUs) {
     return kIOReturnBadArgument;
-  }
-  const HostLockResult held = hostLock (lockWaitUs);
-  if (held == HostLockResult::Timeout) return kIOReturnBusy;
-  // Another transport user can quarantine the shared UMA/UTRD while this
-  // caller waits for the lock.  Recheck before touching DMA so a poisoned
-  // allocation is never overwritten, and release the lock on this path.
-  if (!gHost.ready || gHost.poisoned) {
-    hostUnlock (held);
-    return kIOReturnNotReady;
-  }
-  gRootDiagnostic.lba = lba;
-  memcpy (gHost.virt + kDataOffset, src, blocks * 4096U);
-  uint8_t cdb[10] = { 0x2a, uint8_t (fua ? 0x08 : 0), uint8_t (lba >> 24), uint8_t (lba >> 16), uint8_t (lba >> 8), uint8_t (lba),
-                      0, uint8_t (blocks >> 8), uint8_t (blocks), 0 };
-  uint32_t scsi = 0;
-  IOReturn status = hostScsiDir (0, cdb, 10, 1, blocks * 4096U, commandTimeoutUs, &scsi);
-  hostUnlock (held);
-  return status;
-}
-
-// SYNCHRONIZE CACHE(10) for the whole LUN: everything written so far is on the medium when this returns.
-static IOReturn hostSyncCache (uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 10000000,
+  }''',
+        'hostWrite4k validation')
+    tail = once(
+        tail,
+        '''    const uint64_t curLba = lba + done;
+    bool pooled;
+    const UfsSlot slot = hostSlotTake (&pooled);
+    gRootDiagnostic.lba = curLba;
+    __atomic_fetch_add (prds ? &gDirectCommands : &gStagedCommands, 1, __ATOMIC_RELAXED);
+    if (!prds) memcpy (slot.data, curSrc, chunk * 4096U);''',
+        '''    const uint64_t curLba = lba + done;
+    bool pooled = false;
+    UfsSlot slot = {};
+    if (hostSlotTakeWait (lockWaitUs, &slot, &pooled) == HostLockResult::Timeout) return kIOReturnBusy;
+    if (!gHost.ready || gHost.poisoned) {
+      hostSlotGive (slot, pooled);
+      return kIOReturnNotReady;
+    }
+    gRootDiagnostic.lba = curLba;
+    __atomic_fetch_add (prds ? &gDirectCommands : &gStagedCommands, 1, __ATOMIC_RELAXED);
+    if (!prds) memcpy (slot.data, curSrc, chunk * 4096U);''',
+        'hostWrite4k slot acquire')
+    tail = once(
+        tail,
+        'status = hostScsiDir (slot, 0, cdb, 10, 1, chunk * 4096U, 15000000, &scsi, nullptr, prds, prds ? curSrc : nullptr);',
+        'status = hostScsiDir (slot, 0, cdb, 10, 1, chunk * 4096U, commandTimeoutUs, &scsi, nullptr, prds, prds ? curSrc : nullptr);',
+        'hostWrite4k timeout')
+    tail = once(
+        tail,
+        '''static IOReturn hostSyncCache (void)
+{
+  if (!gHost.ready || (!gStoreOpen && !gLogOpen)) return kIOReturnNotReady;
+  bool pooled;
+  const UfsSlot slot = hostSlotTake (&pooled);''',
+        '''static IOReturn hostSyncCache (uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 10000000,
                                bool diagnostic = false)
 {
   (void)diagnostic;
   if (!gHost.ready || (!gStoreOpen && !gLogOpen) || !commandTimeoutUs) return kIOReturnNotReady;
-  const HostLockResult held = hostLock (lockWaitUs);
-  if (held == HostLockResult::Timeout) return kIOReturnBusy;
-  // A waiter admitted by the pre-lock check may have lost the transport to a
-  // concurrent quarantine.  Do not prepare a command after that transition.
+  bool pooled = false;
+  UfsSlot slot = {};
+  if (hostSlotTakeWait (lockWaitUs, &slot, &pooled) == HostLockResult::Timeout) return kIOReturnBusy;
   if (!gHost.ready || gHost.poisoned) {
-    hostUnlock (held);
+    hostSlotGive (slot, pooled);
     return kIOReturnNotReady;
-  }
-  uint8_t cdb[10] = { 0x35 };
-  uint32_t scsi = 0;
-  IOReturn status = hostScsiDir (0, cdb, 10, 0, 0, commandTimeoutUs, &scsi);
-  hostUnlock (held);
-  return status;
-}
-
-// kIOReturnBusy can mean either a bounded lock timeout (no command was sent)
+  }''',
+        'hostSyncCache slot acquire')
+    tail = once(
+        tail,
+        'status = hostScsiDir (slot, 0, cdb, 10, 0, 0, 10000000, &scsi);',
+        'status = hostScsiDir (slot, 0, cdb, 10, 0, 0, commandTimeoutUs, &scsi);',
+        'hostSyncCache timeout')
+    root_commands = head + tail + '''
+// kIOReturnBusy can mean either a bounded slot-wait timeout (no command was sent)
 // or a busy controller (hostQuarantine already cleared ready/poisoned).  Only
 // the former is safe for BootLog to retry as a transient round.
 static int peridotUfsIoStatus (IOReturn status)
