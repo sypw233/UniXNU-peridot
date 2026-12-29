@@ -564,6 +564,10 @@ class SegmentedEmit(Emit):
         write_len = max(oldsize, len(commands))
         self.data[self.fileoff+32:self.fileoff+32+write_len] = commands + bytes(write_len-len(commands))
         struct.pack_into('<II', self.data, self.fileoff+16, len(rebuilt), len(commands))
+        root_sub, = struct.unpack_from('<I', self.data, 8)
+        member_sub, = struct.unpack_from('<I', self.data, self.fileoff+8)
+        if (root_sub & 0x00ffffff) == (member_sub & 0x00ffffff) == 2:
+            struct.pack_into('<I', self.data, self.fileoff+8, root_sub)
         flags, = struct.unpack_from('<I', self.data, self.fileoff+24)
         struct.pack_into('<I', self.data, self.fileoff+24, flags | MH_DYLIB_IN_CACHE)
         # corecrypto authenticates the relocated __text bytes in a fileset.
