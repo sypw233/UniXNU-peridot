@@ -1,0 +1,49 @@
+--- a/drivers/ArmDTPlatform/ArmDTPlatform.cpp
++++ b/drivers/ArmDTPlatform/ArmDTPlatform.cpp
+@@ -60,6 +60,13 @@
+ extern "C" {
+ extern const char version[];
+ volatile uint64_t armdt_platform_clock_floor = 0;   // the build date found in the version string, for the boot log
++volatile uint32_t armdt_platform_clock_reads = 0;
++volatile uint32_t armdt_platform_clock_sets = 0;
++volatile uint64_t armdt_platform_clock_last_read = 0;
++volatile uint64_t armdt_platform_clock_last_set = 0;
++// Fallback floor (2026-12-07 00:00:00 UTC) when the kernel version string
++// cannot be parsed, keeping TLS certificate dates valid prior to NTP.
++static constexpr uint64_t kArmDTClockFloor = 1796601600ULL;
+ static int (*volatile gClockRead) (uint64_t *);
+ static void (*volatile gClockSet) (uint64_t);
+ void
+@@ -118,23 +125,30 @@
+ long
+ ArmDTPlatform::getGMTTimeOfDay (void)
+ {
++  armdt_platform_clock_reads = armdt_platform_clock_reads + 1;
+   uint64_t built = versionSeconds (version);
+   if (built > 86400) built -= 86400;                // the version's time is local to where it was built
++  if (built < kArmDTClockFloor) built = kArmDTClockFloor;
+   armdt_platform_clock_floor = built;
+   uint64_t now = 0;
+   int (*read) (uint64_t *) = __atomic_load_n (&gClockRead, __ATOMIC_ACQUIRE);
+   if (read != nullptr && read (&now) == 0 && now >= built) {
++    armdt_platform_clock_last_read = now;
+     return (long) now;
+   }
++  armdt_platform_clock_last_read = built;
+   return (long) built;
+ }
+ 
+ void
+ ArmDTPlatform::setGMTTimeOfDay (long secs)
+ {
++  armdt_platform_clock_sets = armdt_platform_clock_sets + 1;
++  const uint64_t u = secs > 0 ? (uint64_t) secs : 0ULL;
++  armdt_platform_clock_last_set = u;
+   void (*set) (uint64_t) = __atomic_load_n (&gClockSet, __ATOMIC_ACQUIRE);
+-  if (set != nullptr && secs > 0) {
+-    set ((uint64_t) secs);
++  if (set != nullptr && u > 0ULL) {
++    set (u);
+   }
+ }
+ 
