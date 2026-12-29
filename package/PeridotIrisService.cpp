@@ -24,7 +24,8 @@ public:
         setName(PERIDOT_IRIS_SERVICE_NAME);
         setProperty("IOClass", PERIDOT_IRIS_SERVICE_NAME);
         setProperty("IOUserClientClass", "PeridotIrisUserClient");
-        setProperty("NativeSandboxGrantProcess", "*");
+        /* Least-privilege multimedia allowlist only (never "*"). */
+        setProperty("NativeSandboxGrantProcess", "mediaserverd,mediaplaybackd,VTDecoderXPCService");
         setProperty("PeridotIrisABI", PERIDOT_IRIS_ABI_VERSION, 32);
         __atomic_store_n(&gPeridotIrisService, this, __ATOMIC_RELEASE);
         registerService();

@@ -3750,8 +3750,8 @@ extern "C" int peridot_iris_step(void) {
 extern "C" void peridot_iris_probe(void) {
     if (__atomic_exchange_n(&gIrisProbed, 1u, __ATOMIC_ACQ_REL) != 0u) return;
 
-    uint32_t enable = 1u;
-    if (PE_parse_boot_argn("peridot-iris", &enable, sizeof(enable)) && enable == 0u) {
+    uint32_t enable = 0u;
+    if (!PE_parse_boot_argn("peridot-iris", &enable, sizeof(enable)) || enable == 0u) {
         return;
     }
 
