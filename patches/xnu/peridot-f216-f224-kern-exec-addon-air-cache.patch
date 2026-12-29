@@ -229,7 +229,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		(void)native_air_cache_mkdir(p, scratch, "/private/var/tmp/NativeAdrenoMetal.cache/air-v3", 01777, 501, 501);
 +		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache", 0755, 501, 501);
 +		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache/air-v3", 01777, 501, 501);
-+		ac_err |= native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache", 01777, 501, 501);
++		ac_err |= native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache", 01777, 0, 0);
 +		ac_err |= native_air_cache_mkdir(p, scratch, bundle_ac_dir, 0755, 0, 0);
 +		native_air_cache_status = mc_err ? mc_err : ac_err;
 +		if (!ac_err) {

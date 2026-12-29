@@ -1,7 +1,7 @@
 diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
 --- a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
 +++ b/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
-@@ -411,6 +411,334 @@
+@@ -411,6 +411,341 @@
  }
  // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
  extern "C" bool native_legacy_set_refresh_properties(void *display);
@@ -131,6 +131,13 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
 +
 +    unsigned wantHz = 0u;
 +    PE_parse_boot_argn("peridot-panel-hz", &wantHz, sizeof(wantHz));
++    /* A requested 120 Hz switch fails safe to 60 Hz: every early return below
++     * (probe error, unknown panel, DCS/flush failure) keeps the panel's 60 Hz
++     * timing, so the vsync tick, IOMFBDisplayRefresh and backend start must
++     * not keep advertising 120 Hz. Success paths set gDpuActiveHz = 120u. */
++    if (wantHz == 120u) {
++        gDpuActiveHz = 60u;
++    }
 +
 +    /* Find active DSI INTF block (SM8635/DPU 10.x: INTF_1=0x35000, INTF_2=0x36000). */
 +    const uint32_t intfCands[2] = {0x35000u, 0x36000u};
@@ -336,20 +343,20 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
  extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
  extern "C" uint64_t mach_continuous_time(void);
  extern "C" void flush_dcache64(addr64_t addr,unsigned count,int phys);
-@@ -1309,10 +1637,23 @@
+@@ -1309,10 +1644,23 @@
              publishOneLayer();removeProperty("IOMFBDisableFlip");return;
          }
          mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
 +        // PERIDOT_BATCH2_DFPS_120HZ: switch the panel to 120 Hz VFP once, while the panel is awake and
-+        // before the backend starts or any refresh property is published.
++        // before the backend starts, any refresh property is published or startVsync() arms the tick.
 +        const bool dfpsReady=__atomic_load_n(&native_legacy_panel_off,__ATOMIC_ACQUIRE)==0u && !gPanelBlanked;
 +        if(dfpsReady) {
 +            nativeLegacyDpuDfpsSwitch120(mdp);
-+            if(gDpuActiveHz==120u && vsyncHz!=120u && vsyncTimer) {
-+                nanoseconds_to_absolutetime(1000000000ull/120u,&vsyncInterval);
++            if(gDpuActiveHz && gDpuActiveHz!=vsyncHz && vsyncTimer) {
++                nanoseconds_to_absolutetime(1000000000ull/gDpuActiveHz,&vsyncInterval);
 +                nanoseconds_to_absolutetime(500000ull,&vsyncPllMaxSlew);
 +                if(vsyncInterval && vsyncPllMaxSlew>vsyncInterval/4)vsyncPllMaxSlew=vsyncInterval/4;
-+                vsyncHz=120u;
++                vsyncHz=gDpuActiveHz;
 +            }
 +        }
          const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
@@ -361,7 +368,7 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
                  backendActive=true;
              }
          }
-@@ -2444,7 +2785,7 @@
+@@ -2444,7 +2792,7 @@
          if(timedKickDeferred){timedKickDeferred=false;kickSwapQueue();}
      }
      void startVsync() {
@@ -370,7 +377,17 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
          if(!hz || hz>240 || !primary || !bootMapping || vsyncTimer)return;
          IOWorkLoop *loop=getWorkLoop();
          if(!loop)return;
-@@ -2731,7 +3072,7 @@
+@@ -2606,7 +2954,8 @@
+         gopLatch2Stage=(gopVsyncPll && latch2Stage!=0);
+         unsigned tpMode=0;PE_parse_boot_argn("gop-timed-present",&tpMode,sizeof(tpMode));
+         gopTimedPresent=(tpMode!=0);
+-        startVsync();startDirect();return true;
++        // Switch DFPS before arming the vsync tick so a failed/unknown switch leaves the tick at 60 Hz.
++        startDirect();startVsync();return true;
+     }
+     // CoreAnimation reads how many layers the display scans out from IOMFBNumLayers (MaxNumLayers). Without the property it may hand a
+     // full-screen layer (an app's Metal layer) to the display as a detached layer of its own, copied through the IOSurfaceAccelerator
+@@ -2731,7 +3080,7 @@
          if(enabled!=1)native_legacy_backend_guard(84,this,__builtin_return_address(0));
          // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
          // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when vsync asks for more.
@@ -379,7 +396,7 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
          if(primary && hz>=5 && hz<=240 && hz!=60)native_legacy_set_refresh_properties(this);
          {
              unsigned blCtrl=1;PE_parse_boot_argn("backlight-control",&blCtrl,sizeof(blCtrl));
-@@ -2754,7 +3095,7 @@
+@@ -2754,7 +3103,7 @@
      // variable refresh, so vsync-fixed=1 reports the maximum interval equal to the minimum: one fixed rate.
      bool getRefreshAttributes(uint64_t *words,bool fixed) override {
          if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;
@@ -388,7 +405,16 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
          if(hz<5 || hz>240 || hz==60)return true;
          unsigned locked=1;PE_parse_boot_argn("vsync-fixed",&locked,sizeof(locked));
          const uint64_t interval=(1ull<<32)/hz;
-@@ -3998,7 +4339,7 @@
+@@ -3900,7 +4249,7 @@
+     // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
+     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
+     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
+-        unsigned hz=native_legacy_refresh_hz();
++        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
+         uint8_t timingData[80]={};
+         uint32_t hTotal=width+160,vTotal=height+23;
+         auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
+@@ -3998,7 +4347,7 @@
          memcpy(edid+25,srgb,10);
          for(unsigned i=38;i<54;++i)edid[i]=0x01;   // no standard timings
          // Detailed timing: the derived reduced-blanking timing of publishDisplayAttributes (blanking 160 x 23, sync 32 x 6, front 48 x 3).

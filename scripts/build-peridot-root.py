@@ -21,7 +21,9 @@ else:
     profile_dir = repo / 'profiles/os' / profile
     members = [('OS', '043-69323-664'), ('SystemOS', '043-70208-711')]
     policy_root = repo / 'scripts/policies' / profile
-root = tomllib.loads((profile_dir / 'profile.toml').read_text())['root']
+profile_data = tomllib.loads((profile_dir / 'profile.toml').read_text())
+root = profile_data['root']
+ipsw_sha256 = profile_data.get('ipsw', {}).get('sha256', {})
 out = repo / 'out'
 # Batch 2B: the App cryptex window joins the SHNGROOT image only when the host
 # holds the pinned 043-69297-793 image, its App policy proof and the [root]
@@ -50,10 +52,22 @@ for name, member in members:
         raise SystemExit(f'{name}: policy mismatch')
     objects.append(f'{name}.vroot=out/{manifest.parent.parent.name}/{name}/manifest.bin')
     sources.append((name, out / 'ipsw/24A446' / (member + '.dmg')))
-# Batch 2B: the signed App trust cache travels as its own 4 KiB-aligned object;
-# the kernel loads it from the SHNGROOT image instead of the boot payload.
-trust = out / 'ipsw/24A446/043-69297-793.dmg.trustcache'
-if any(name == 'App' for name, _ in members) and trust.is_file():
+# Batch 2B: the signed App trust cache travels as its own 4 KiB-aligned object,
+# but only after it matches the [ipsw.sha256] pin in profile.toml; a missing or
+# mismatched object aborts the pack instead of silently dropping the object the
+# volume test expects. The kernel does not load this object directly (see the
+# fail-closed contract in batch2b-owner-app-cryptex.draft.patch); it is reserved
+# for a future loader that verifies the pinned bytes before use.
+if any(name == 'App' for name, _ in members):
+    trust = out / 'ipsw/24A446/043-69297-793.dmg.trustcache'
+    if not trust.is_file():
+        raise SystemExit(f'AppTrustCache: missing {trust}')
+    pinned = ipsw_sha256.get(trust.name)
+    if not pinned:
+        raise SystemExit(f'AppTrustCache: no [ipsw.sha256] pin for {trust.name}')
+    digest = hashlib.sha256(trust.read_bytes()).hexdigest()
+    if digest != pinned:
+        raise SystemExit(f'AppTrustCache: sha256 mismatch for {trust.name}: {digest} != {pinned}')
     objects.append(f'AppTrustCache=out/ipsw/24A446/{trust.name}')
 if Path.cwd() != repo:
     raise SystemExit('Run from the device repository')

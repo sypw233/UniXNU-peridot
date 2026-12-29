@@ -1,7 +1,7 @@
 diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
 --- a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
 +++ b/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
-@@ -411,6 +411,334 @@
+@@ -411,6 +411,341 @@
  extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
  extern "C" uint64_t mach_continuous_time(void);
  extern "C" void flush_dcache64(addr64_t addr,unsigned count,int phys);
@@ -131,6 +131,13 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
 +
 +    unsigned wantHz = 0u;
 +    PE_parse_boot_argn("peridot-panel-hz", &wantHz, sizeof(wantHz));
++    /* A requested 120 Hz switch fails safe to 60 Hz: every early return below
++     * (probe error, unknown panel, DCS/flush failure) keeps the panel's 60 Hz
++     * timing, so the vsync tick, IOMFBDisplayRefresh and backend start must
++     * not keep advertising 120 Hz. Success paths set gDpuActiveHz = 120u. */
++    if (wantHz == 120u) {
++        gDpuActiveHz = 60u;
++    }
 +
 +    /* Find active DSI INTF block (SM8635/DPU 10.x: INTF_1=0x35000, INTF_2=0x36000). */
 +    const uint32_t intfCands[2] = {0x35000u, 0x36000u};
@@ -336,7 +343,7 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
  // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
  // either way (no compression is implemented), so the bytes are the same.
  static inline bool nativeBgra(uint32_t format,uint32_t planes) {
-@@ -1465,14 +1793,25 @@
+@@ -1465,14 +1800,25 @@
              publishOneLayer();removeProperty("IOMFBDisableFlip");return;
          }
          mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
@@ -346,11 +353,11 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
 +                             (!&sheng_display_standby_mmio_ready || sheng_display_standby_mmio_ready());
 +        if(dfpsReady) {
 +            nativeLegacyDpuDfpsSwitch120(mdp);
-+            if(gDpuActiveHz==120u && vsyncHz!=120u && vsyncTimer) {
-+                nanoseconds_to_absolutetime(1000000000ull/120u,&vsyncInterval);
++            if(gDpuActiveHz && gDpuActiveHz!=vsyncHz && vsyncTimer) {
++                nanoseconds_to_absolutetime(1000000000ull/gDpuActiveHz,&vsyncInterval);
 +                nanoseconds_to_absolutetime(500000ull,&vsyncPllMaxSlew);
 +                if(vsyncInterval && vsyncPllMaxSlew>vsyncInterval/4)vsyncPllMaxSlew=vsyncInterval/4;
-+                vsyncHz=120u;
++                vsyncHz=gDpuActiveHz;
 +            }
 +        }
          const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
@@ -367,7 +374,17 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
                  backendActive=true;
              }
          }
-@@ -4395,7 +4734,7 @@
+@@ -3964,7 +4310,8 @@
+         gopLatch2Stage=(gopVsyncPll && latch2Stage!=0);
+         unsigned tpMode=0;PE_parse_boot_argn("gop-timed-present",&tpMode,sizeof(tpMode));
+         gopTimedPresent=(tpMode!=0);
+-        startVsync();startDirect();
++        // Switch DFPS before arming the vsync tick so a failed/unknown switch leaves the tick at 60 Hz.
++        startDirect();startVsync();
+         if(!latchTimer && !wakeTimer) {
+             if(IOWorkLoop *loop=getWorkLoop()) {
+                 if(IOTimerEventSource *wt=IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::wakeFired)) {
+@@ -4395,7 +4742,7 @@
          if(enabled!=1)native_legacy_backend_guard(84,this,__builtin_return_address(0));
          // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
          // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when vsync asks for more.
@@ -376,7 +393,7 @@ diff --git a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp b/drivers/GopFramebu
          if(primary && hz>60 && hz<=240)native_legacy_set_refresh_properties(this);
          {
              unsigned blCtrl=1;PE_parse_boot_argn("backlight-control",&blCtrl,sizeof(blCtrl));
-@@ -4418,7 +4757,7 @@
+@@ -4418,7 +4765,7 @@
      // variable refresh, so vsync-fixed=1 reports the maximum interval equal to the minimum: one fixed rate.
      bool getRefreshAttributes(uint64_t *words,bool fixed) override {
          if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;

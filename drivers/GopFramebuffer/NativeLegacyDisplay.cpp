@@ -537,6 +537,13 @@ static void nativeLegacyDpuDfpsSwitch120(volatile uint32_t *mdp) {
 
     unsigned wantHz = 0u;
     PE_parse_boot_argn("peridot-panel-hz", &wantHz, sizeof(wantHz));
+    /* A requested 120 Hz switch fails safe to 60 Hz: every early return below
+     * (probe error, unknown panel, DCS/flush failure) keeps the panel's 60 Hz
+     * timing, so the vsync tick, IOMFBDisplayRefresh and backend start must
+     * not keep advertising 120 Hz. Success paths set gDpuActiveHz = 120u. */
+    if (wantHz == 120u) {
+        gDpuActiveHz = 60u;
+    }
 
     /* Find active DSI INTF block (SM8635/DPU 10.x: INTF_1=0x35000, INTF_2=0x36000). */
     const uint32_t intfCands[2] = {0x35000u, 0x36000u};
@@ -1638,15 +1645,15 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
         mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
         // PERIDOT_BATCH2_DFPS_120HZ: switch the panel to 120 Hz VFP once, while the panel is awake and
-        // before the backend starts or any refresh property is published.
+        // before the backend starts, any refresh property is published or startVsync() arms the tick.
         const bool dfpsReady=__atomic_load_n(&native_legacy_panel_off,__ATOMIC_ACQUIRE)==0u && !gPanelBlanked;
         if(dfpsReady) {
             nativeLegacyDpuDfpsSwitch120(mdp);
-            if(gDpuActiveHz==120u && vsyncHz!=120u && vsyncTimer) {
-                nanoseconds_to_absolutetime(1000000000ull/120u,&vsyncInterval);
+            if(gDpuActiveHz && gDpuActiveHz!=vsyncHz && vsyncTimer) {
+                nanoseconds_to_absolutetime(1000000000ull/gDpuActiveHz,&vsyncInterval);
                 nanoseconds_to_absolutetime(500000ull,&vsyncPllMaxSlew);
                 if(vsyncInterval && vsyncPllMaxSlew>vsyncInterval/4)vsyncPllMaxSlew=vsyncInterval/4;
-                vsyncHz=120u;
+                vsyncHz=gDpuActiveHz;
             }
         }
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
@@ -2947,7 +2954,8 @@ public:
         gopLatch2Stage=(gopVsyncPll && latch2Stage!=0);
         unsigned tpMode=0;PE_parse_boot_argn("gop-timed-present",&tpMode,sizeof(tpMode));
         gopTimedPresent=(tpMode!=0);
-        startVsync();startDirect();return true;
+        // Switch DFPS before arming the vsync tick so a failed/unknown switch leaves the tick at 60 Hz.
+        startDirect();startVsync();return true;
     }
     // CoreAnimation reads how many layers the display scans out from IOMFBNumLayers (MaxNumLayers). Without the property it may hand a
     // full-screen layer (an app's Metal layer) to the display as a detached layer of its own, copied through the IOSurfaceAccelerator
@@ -4241,7 +4249,7 @@ public:
     // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         uint8_t timingData[80]={};
         uint32_t hTotal=width+160,vTotal=height+23;
         auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
