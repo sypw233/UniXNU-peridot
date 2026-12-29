@@ -12,29 +12,29 @@ status = "implemented"
 components = ["SoftwareAES", "AppleKeyStoreState"]
 paths = ["board.toml", "feeds.toml", "unixnu.lock", "configs/**", "local.toml.example", ".github/**", ".gitignore", ".gitattributes", "AGENTS.md", "LICENSE", "README.md", "docs/**"]
 inputs = [
-  "Xiaomi Poco F6 / Redmi Turbo 3 (peridot) with Qualcomm SM8635 and the D17AP iOS 27.0.1 24A446 arm64e kernel ABI.",
+  "Xiaomi Poco F6 / Redmi Turbo 3 (peridot) with Qualcomm SM8635 and the V57AP (iPhone18,3) iOS 27.0.1 24A446 arm64e 16 KiB kernel ABI.",
   "Official iOS 27.0.1 24A446 IPSW inputs, the standalone SM8635 chip support repository referenced by feeds.toml and board.soc_source, and the component names present in the official UniXNU catalog.",
 ]
 configuration = [
-  "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8635 and board.os_profile = ios-27.0.1-24A446.",
+  "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8635 and board.os_profile = ios-27.0.1-24A446-v57ap.",
   "configs/peridot_defconfig selects source CoreCrypto 14, source libpthread, ArmDTPlatform, ArmCpu, source UFS storage diagnostics, volatile RAM Data, Peridot touch, Native Legacy Display and Native Adreno paths.",
-  "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and Sm8635Platform.",
+  "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno735, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and Sm8635Platform.",
   "peridot board operations are board-kit code under package/, linked as kits/peridot in the assembled tree. SM8635 chip-level GMU, SMMU, LLCC, DTS, config and SoC XNU patches live in the standalone sibling repository UniXNU-sm8635-common; its kits/Sm8635Platform is selected by the Sm8635Platform catalog component.",
 ]
 procedure = [
   "Read https://unixnu.com/porting/device-repository and https://unixnu.com/porting/records before changing the board record.",
   "Run python3 scripts/porting-record.py check --device ../UniXNU-peridot from the paired UniXNU checkout.",
-  "Use the sypw233/UniXNU peridot/ios27 branch at commit 68def626cf189ad04a605302a2a6e4e2bd6ccbc2 for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
+  "Use the sypw233/UniXNU peridot/ios27-mainline branch at commit aa08dbe50cfdbfb965059b2c9fcb5d433d05a778 for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
 ]
 findings = [
   "Tables merge in ARM64, SoC, OS and device order. Arrays replace inherited values, so board.toml lists the complete component, fragment, archive and patch-series selections it needs.",
-  "The board keeps the iOS 27.0.1 24A446 profile explicit because it targets the D17AP arm64e ABI while the hardware device tree remains peridot SM8635.",
-  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at 99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0. The chip repository is published at https://github.com/sypw233/UniXNU-sm8635-common with main pinned at 54435c971e47e7cd53ca4511a7c4a03cae93d5be; the local feed is kept for offline builds. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
+  "The board keeps the iOS 27.0.1 24A446 profile explicit because it targets the V57AP (iPhone18,3) 16 KiB arm64e ABI while the hardware device tree remains peridot SM8635.",
+  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at d9cdb02ce0f9a601224612cbbc791dc71c101801. The chip repository is published at https://github.com/sypw233/UniXNU-sm8635-common with main pinned at 54435c971e47e7cd53ca4511a7c4a03cae93d5be; the local feed is kept for offline builds. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
   "[adt.chosen.bytes] system-volume-auth-blob is the 208-byte payload of the official 24A446 SystemVolume root-hash input and is pinned by SHA-256 aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148.",
   "V57AP migration (2026-12-28): os-profiles/ios-27.0.1-24A446-v57ap provides the iPhone18,3 donor profile and local copies of the D17AP OS patch series/configs because device-local profiles shadow MAIN/profiles/os. board.toml selects it at top level and keeps D17AP-compatible top-level values under [os_overrides.\"ios-27.0.1-24A446-v57ap\"] (chip_id=8150, root UUID A2237493-68A2-454A-BC51-E8F295BE13DF, no offline-mobile-graphics-client=1). The V57AP SystemVolume root_hash Firmware/043-70219-666.dmg.aea.root_hash has 229-byte IM4P container and 208-byte payload SHA-256 7e382d9ae6a4ceb4cf20826ec33e1a2ec3863ef30df2c7c9d25792de6cf2a2d4; SystemOS uses Firmware/043-69319-711.dmg.aea.root_hash payload SHA-256 5862c09657f3ec90cdd633d5609132a76895f3812fc4cde31705750cc1782776. V57AP PMGR layout check (kernelcache 349c4692...) reports ApplePMGR=0x738d8 and ApplePMGRNub=0x740, so PeridotPower's ApplePMGR storage size remains valid.",
   "BNCH is present only as an AppleImage4 structural property. The board does not invent root-snapshot-name, boot-nonce, apfs-preboot-uuid or a static boot-manifest-hash.",
   "GitHub Actions runs the Porting record validation from the pinned sypw233/UniXNU core fork commit 68def626cf189ad04a605302a2a6e4e2bd6ccbc2 because Sm8635Platform is defined only in the fork components.toml, not yet in official UniXNU/UniXNU main. The repository carries the unixnu topic so the catalog can discover the published commit.",
-  "Component snapshots under drivers/ and kits/XnuPrelink/ override the base submodules. XnuPrelink is synced from UniXNU/XnuPrelink 0ac4483f0ae82dda136c6fb831e43ddeb7924c30 with the peridot D17AP 24A446 fixture retained.",
+  "Component snapshots under drivers/ and kits/XnuPrelink/ override the base submodules. XnuPrelink is synced from UniXNU/XnuPrelink 0ac4483f0ae82dda136c6fb831e43ddeb7924c30 with the peridot D17AP and V57AP 24A446 fixtures retained.",
   "board.toml [payload] pmgr_arg = sheng-pmgr tells payload.py which PMGR boot argument the board bridge in package/PeridotPower.cpp reads.",
   "scripts/build-peridot-entry.py now merges the full board ADT, including adt.defaults.u32, into kernel.macho.adt. Extracted ADTs for cb03916513, 137a998af2 and 7646316351 each contain vmm-present=1 and sleep-disabled=1 as 32-bit values.",
   "2026-12-29 M0 baseline: board.toml [payload] size_mib increased from 112 to 124 MiB for the V57AP 16 KiB bring-up payload window; temporary diagnostic patches and unverified Phase 3C AMP/Edge patch were excluded from the clean baseline.",
@@ -44,7 +44,7 @@ completion = [
   "The pinned core branch and device component snapshots reproduce the image, and shared changes are upstreamed before claiming a build from unmodified official main.",
 ]
 limits = [
-  "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at 68def626cf189ad04a605302a2a6e4e2bd6ccbc2, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
+  "The shared ios-27.0.1-24A446 and ios-27.0.1-24A446-v57ap profiles, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27-mainline branch at aa08dbe50cfdbfb965059b2c9fcb5d433d05a778, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
   "The December 26 results apply to the recorded temporary images. Reproduction from a clean checkout requires the matching core and component revisions. The porting record workflow is pinned to core commit 68def62 so the validator catalog knows Sm8635Platform; bump it together with the documented core pin.",
 ]
 next_action = [
@@ -191,7 +191,7 @@ procedure = [
 ]
 findings = [
   "SM8635-specific GPU SMMU and LLCC helpers moved to the standalone UniXNU-sm8635-common Sm8635Platform kit instead of living in the SM8550 kit; package/ retains memory-pool and board policy helpers.",
-  "The payload reserves a 112 MiB FAT volume (board.toml [payload] size_mib = 112) and declares no persistent Data. RAM Data used by the diagnostics is volatile.",
+  "The payload reserves a 124 MiB FAT volume (board.toml [payload] size_mib = 124) and declares no persistent Data. RAM Data used by the diagnostics is volatile.",
   "dts/peridot.dts keeps an empty top-level reserved-memory parent so the bootimg DTB patch can append splash_region under it; this adds no reserved range of its own.",
   "Development notes discuss 43-bit user VA and 4 KiB shared-region patches in the shared iOS profile. Those shared patches are not owned by this repository and are not claimed as verified memory qualification here.",
 ]
@@ -595,15 +595,15 @@ status = "implemented"
 components = ["XnuPrelink"]
 paths = ["kits/XnuPrelink/**", "patches/xnu/series", "patches/xnu/peridot-fcntl-csdiag.patch", "patches/xnu/lastkerneldataconst-pad.patch", "patches/xnu/loader-return.patch", "patches/xnu/peridot-loader-return-43bit.patch", "scripts/package.sh", "scripts/build-peridot-entry.py", "scripts/build-peridot-media.sh", "scripts/build-peridot-wsl.sh", "scripts/build-peridot-root.py", "scripts/build-peridot-kernel-stubs.py", "scripts/peridot-kernel-stubs.c", "scripts/make-peridot-adt.py", "scripts/peridot-caller.S", "scripts/peridot-timer.S", "scripts/patch-xnu-entry-probe.py", "scripts/peridot-stage-symbols.py", "scripts/peridot-startup.py", "scripts/peridot-fileset-report.py", "scripts/peridot_build_gate.py", "scripts/build-fileset-release-reference.py", "scripts/build-xnu-4k-baseline.sh", "scripts/build-arm-driver.py", "tests/peridot/test_build_gate.py", ".github/workflows/package.yml", "docs/device-tests/**"]
 inputs = [
-  "XnuPrelink, XNU source, official 24A446 kernelcache, D17AP ABI inputs, peridot device tree and the local prepared WSL or macOS toolchain.",
+  "XnuPrelink, XNU source, official 24A446 kernelcache, V57AP and D17AP ABI inputs, peridot device tree and the local prepared WSL or macOS toolchain.",
   "Board kernel archives, patch series and diagnostic payload options in board.toml.",
 ]
 configuration = [
-  "board.toml [kernel] lists ordered archives for CoreCrypto, libpthread, ArmDTPlatform, ArmCpu, SoftwareAES, Adreno740, legacy display, source storage, touch, power and the fileset reference kernel.",
+  "board.toml [kernel] lists ordered archives for CoreCrypto, libpthread, ArmDTPlatform, ArmCpu, SoftwareAES, Adreno735 (via build-adreno740-kits.py and build-adreno740-accelerator.py), legacy display, source storage, touch, power and the fileset reference kernel.",
   "The peridot kernel stubs archive supplies weak defaults only for optional providers absent from the pinned component set. File-backed UFS reads fan out through the real single-read implementation, and cached writes use the real forced-write path instead of reporting unsupported persistence as success.",
-  "configs/peridot_defconfig force-loads the source-storage and peridot stub archives. board.toml [arch] declares 4096-byte CPU pages so XnuPrelink emits a 4 KiB-compatible fileset.",
+  "configs/peridot_defconfig force-loads the source-storage and peridot stub archives. board.toml [arch] declares 16384-byte CPU pages (native 16 KiB), so XnuPrelink emits a 16 KiB-page fileset matching the V57AP ABI.",
   "kernel.patch_series applies arch, SoC, OS and device series in that order. patches/xnu/series contains the device series after the shared profiles.",
-  "board.toml [payload] defines a 112 MiB PERIDOTES diagnostic volume (size_mib = 112), panic_screen = false, system-volume-auth inputs and SMP/DPU/GPU/EPSS kernel_args. [bootimg] defines the temporary Android boot image parameters.",
+  "board.toml [payload] defines a 124 MiB PERIDOTES diagnostic volume (size_mib = 124), panic_screen = false, system-volume-auth inputs and SMP/DPU/GPU/EPSS kernel_args. [bootimg] defines the temporary Android boot image parameters.",
   "board.toml [package] points to the sibling UniXNU fork and maps ios-27.0.1-24A446 to peridot_defconfig. scripts/package.sh is copied unchanged from the core template.",
   "scripts/peridot_build_gate.py validates candidate_written, candidate SHA-256 and size, mapping_complete versus missing references, loadable, runtime_qualified, allow_missing, stubbed targets and report statistics before payload or boot image assembly. build-peridot-entry.py requires --allow-unqualified-fileset for a loadable=false diagnostic candidate and copies the true gate state into entry.json; build-peridot-wsl.sh runs the same gate before unixnu payload and bootimg.",
   "scripts/build-peridot-wsl.sh selects a complete CLANGPDB installation whose clang, lld-link, llvm-ar, llvm-lib and llvm-rc resolve to one directory and matching LLVM major release, honors PERIDOT_FIRMWARE_CLANG_BIN or CLANG_BIN, and clears RELEASE_CLANGPDB objects when the SHA-256 toolchain fingerprint changes or is unrecorded.",
@@ -622,7 +622,7 @@ findings = [
   "The legacy WSL script is preserved for a prepared development checkout and is not a standalone command in this repository. The format 2 commands in README are the documented entry point.",
   "The kernel root-auth guard reads UNIXNU_DEVICE/board.toml first, so the target-local XNU build validates the source board instead of searching only the old monorepo ancestry.",
   "The package workflow fixes the personal core branch and Mu-Silicium commit, stages the licensed vendor archive from a repository secret, and uploads only one-day Actions artifacts with contents: read permission.",
-  "The XnuPrelink snapshot was updated to the page-size-aware 0ac4483 implementation while retaining the peridot D17AP 24A446 symbol fixture.",
+  "The XnuPrelink snapshot was updated to the page-size-aware 0ac4483 implementation while retaining the peridot D17AP and V57AP 24A446 symbol fixtures.",
   "An earlier clean RELEASE host package with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 produced boot.img (85,450,752 bytes, SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5), payload.img (83,886,080 bytes, SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38), kernel.macho (78,692,352 bytes, SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3) and package.manifest.json (14,074 bytes, SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865).",
   "The recorded build used UNIXNU_UNIQUE_CHIP_ID=00000001 as a reproducible host packaging placeholder. A device-bound image needs the target device's real 8-hex-digit unique chip ID.",
   "Two 2026-12-23 device attempts with the exact RELEASE boot.img completed live OKAYperidot probes, image downloads and boot requests. Camera exposure -6 and, after setting Android brightness 255 and keeping the screen awake, camera exposure -2 both produced only dark frames and an unchanged BootLog. No XNU execution or desktop result is claimed. Verified non-writing fastboot reboots restored Android slot B.",
