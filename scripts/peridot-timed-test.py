@@ -63,6 +63,9 @@ if not re.fullmatch("[a-zA-Z0-9_-]+", serial) or (
     parser.error("Invalid serial or camera path")
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def adb_listed():
     try:
         adb_devices = subprocess.run(
@@ -72,6 +75,7 @@ def adb_listed():
             text=True,
             timeout=5,
             check=False,
+            creationflags=_NO_WINDOW,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         adb_devices = ""
@@ -92,7 +96,11 @@ def wait_for_fastboot_enumeration():
 
 def adb(*args):
     return subprocess.check_output(
-        ["adb", "-s", serial, *args], timeout=25, text=True, stderr=subprocess.DEVNULL
+        ["adb", "-s", serial, *args],
+        timeout=25,
+        text=True,
+        stderr=subprocess.DEVNULL,
+        creationflags=_NO_WINDOW,
     ).strip()
 
 
@@ -116,6 +124,7 @@ def pull_bootlog(destination, pull_log, *, attempts=1):
                 stderr=subprocess.STDOUT,
                 check=False,
                 timeout=180,
+                creationflags=_NO_WINDOW,
             )
             last_output = pull.stdout
             pull_log.write_text(last_output, encoding="utf-8")

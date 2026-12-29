@@ -69,7 +69,13 @@ def validate_layout(layout, root_report):
 
 def adb(serial, *args, check=True, binary=False, timeout=30):
     command = ['adb', '-s', serial, *args]
-    result = subprocess.run(command, capture_output=True, check=False, timeout=timeout)
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        check=False,
+        timeout=timeout,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    )
     if check and result.returncode:
         raise RuntimeError(
             f"{' '.join(command)} failed ({result.returncode}): "
