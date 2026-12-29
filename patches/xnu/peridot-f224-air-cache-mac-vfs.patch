@@ -101,7 +101,7 @@ diff --git a/security/mac_vfs.c b/security/mac_vfs.c
 +
 +/* Only regular files and subdirectories may be created, up to depth 4; never symlinks/devices. */
 +static bool
-+native_air_cache_allow_create(struct vnode *dvp, struct componentname *cnp, struct vattr *vap)
++native_air_cache_allow_create(struct vnode *dvp, struct componentname *cnp, struct vnode_attr *vap)
 +{
 +	if (native_air_cache_dir_vp == NULLVP || dvp == NULLVP || cnp == NULL ||
 +	    cnp->cn_nameptr == NULL || vap == NULL) {
