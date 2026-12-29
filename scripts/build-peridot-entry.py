@@ -511,7 +511,16 @@ if args.fileset:
             profile_override.get('payload', {}).get('kernel_args')
             or device_config['payload'].get('kernel_args', []),
         )
-    board['payload'].update(size_mib=124, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
+    raw_configured_size_mib = (
+        profile_override.get('payload', {}).get('size_mib')
+        or device_config.get('payload', {}).get('size_mib')
+    )
+    configured_size_mib = int(raw_configured_size_mib) if raw_configured_size_mib is not None else None
+    board['payload'].update(
+        size_mib=configured_size_mib if configured_size_mib is not None else 124,
+        probe_symbols=str(probe_symbols),
+        caller_shift=args.caller_shift,
+    )
     if ufs_probe is not None:
         policies = tree / 'build/sheng-source-storage/root-policies.bin'
         policy_roots = (repo / 'scripts/policies', tree / 'scripts/policies',
@@ -534,8 +543,10 @@ if args.fileset:
         if args.data_ramdisk:
             if args.pmgr_check:
                 board['payload']['kernel_args'].append('peridot-data-check=1')
-            board['payload'].update(size_mib=112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000))
-        if args.gpu_addon:
+            data_needed_mib = 112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000)
+            if configured_size_mib is None:
+                board['payload'].update(size_mib=data_needed_mib)
+        if args.gpu_addon and configured_size_mib is None:
             board['payload']['size_mib'] += 4
         if args.ufs_root:
             board['payload']['kernel_args'].append('sheng-pmgr=2')
