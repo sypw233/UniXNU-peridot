@@ -460,43 +460,59 @@ uint64_t ringNow(void *) {uint64_t us = 0; coldNow(nullptr, &us); return us;}
 volatile bool gIrqAttached;
 volatile uint32_t gIrqCount;
 unsigned gPauseUs = 1000;
+/* Set while gpuRestart rewrites the memptrs page (it zeroes the page and writes fence_[1] under the publish lock): the lock-free
+ * look at the hardware fence word is skipped then, so it cannot race the restart. */
+static volatile uint32_t gRestarting;
 extern NativeAdrenoRing gRing;
 extern bool gPreemptWanted;
 extern "C" {volatile uint64_t native_gpu_idle_sleeps, native_gpu_idle_spins, native_gpu_idle_timeouts;}
 extern "C" int get_preemption_level(void);
 extern "C" kern_return_t clear_wait(thread_t thread, wait_result_t result);
+static inline bool gpuIrqAttached(void) {
+    return __atomic_load_n(&gIrqAttached, __ATOMIC_ACQUIRE);
+}
 extern "C" uint32_t peridot_gpu_irq_seq_snap(void) {
     return __atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE);
+}
+/* The CP's completed fence word (memptrs + 4) read straight through the ring's write-combined mapping, which is not cacheable on
+ * the CPU: no invalidate is run on the kernel alias, so a dirty line left by another path is never dropped, and no preemption
+ * toggle is taken. Skipped while a restart owns the page. */
+static bool gpuFenceRetired(uint32_t want_fence) {
+    if (!want_fence || gPreemptWanted) return false;
+    if (__atomic_load_n(&gRestarting, __ATOMIC_ACQUIRE)) return false;
+    const volatile uint8_t *memptrs = gGpuCpu[2];
+    if (!memptrs) return false;
+    const uint32_t done = *reinterpret_cast<const volatile uint32_t *>(memptrs + 4);
+    return static_cast<int32_t>(done - want_fence) >= 0;
 }
 extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence, uint32_t cap_us) {
     auto done = [&]() -> bool {
         if (__atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE) != seen_seq) return true;
-        if (!gPreemptWanted && want_fence != 0u &&
-            static_cast<int32_t>(gRing.readHardwareRetired() - want_fence) >= 0) {
-            return true;
-        }
-        return false;
+        return gpuFenceRetired(want_fence);
     };
     if (done()) return 0;
-    if (gIrqAttached && ml_get_interrupts_enabled() && !ml_at_interrupt_context() && get_preemption_level() == 0) {
+    if (gpuIrqAttached() && ml_get_interrupts_enabled() && !ml_at_interrupt_context() && get_preemption_level() == 0) {
         for (unsigned spin = 0; spin < 2u; ++spin) {
             if (done()) {
-                native_gpu_idle_spins = native_gpu_idle_spins + 1;
+                __atomic_fetch_add(&native_gpu_idle_spins, 1, __ATOMIC_RELAXED);
                 return 0;
             }
             coldWait(nullptr, 10);
         }
         assert_wait_timeout(event_t(&gIrqCount), THREAD_UNINT, cap_us ? cap_us : gPauseUs, NSEC_PER_USEC);
-        if (done()) {
+        /* Between assert_wait_timeout and thread_block only the interrupt sequence may be looked at: no hardware fence read,
+         * no cache maintenance and no preemption toggle. An interrupt that fired before the wait was asserted is cleared here
+         * with the thread woken, so the pending wait is consumed and the caller re-checks at once. */
+        if (gpuIrqAttached() && __atomic_load_n(&gIrqCount, __ATOMIC_ACQUIRE) != seen_seq) {
             clear_wait(current_thread(), THREAD_AWAKENED);
-            native_gpu_idle_spins = native_gpu_idle_spins + 1;
+            __atomic_fetch_add(&native_gpu_idle_spins, 1, __ATOMIC_RELAXED);
             return 0;
         }
-        if (thread_block(THREAD_CONTINUE_NULL) == THREAD_TIMED_OUT) native_gpu_idle_timeouts = native_gpu_idle_timeouts + 1;
-        native_gpu_idle_sleeps = native_gpu_idle_sleeps + 1;
+        if (thread_block(THREAD_CONTINUE_NULL) == THREAD_TIMED_OUT) __atomic_fetch_add(&native_gpu_idle_timeouts, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&native_gpu_idle_sleeps, 1, __ATOMIC_RELAXED);
     } else {
         coldWait(nullptr, 20);
-        native_gpu_idle_spins = native_gpu_idle_spins + 1;
+        __atomic_fetch_add(&native_gpu_idle_spins, 1, __ATOMIC_RELAXED);
     }
     return 0;
 }
@@ -899,7 +915,7 @@ void irqAndTimer() {
         if (pending) gpuWr(A740_RBBM_INT_CLEAR_CMD, pending);
         IOLog("UKE GPU I2 preclear=%x now=%x\n", pending, gpuRd(A740_RBBM_INT_0_STATUS));
         q[0] = armcpu_spi_attach ? uint32_t(armcpu_spi_attach(332, false, gpuIrq, nullptr, &readback, &router)) : 0xdead;
-        gIrqAttached = q[0] == 0;
+        __atomic_store_n(&gIrqAttached, q[0] == 0, __ATOMIC_RELEASE);
         IOLog("UKE GPU I2 attach=%x readback=%x router=%llx\n", q[0], readback, (unsigned long long)router);
         if (&armcpu_spi_diag) {
             uint32_t diag[8] = {};
@@ -911,7 +927,7 @@ void irqAndTimer() {
         IOLog("UKE GPU I2a irq=%u status=%x\n", gIrqCount, gpuRd(A740_RBBM_INT_0_STATUS));
     } else {
         q[0] = 0xdead;
-        gIrqAttached = false;
+        __atomic_store_n(&gIrqAttached, false, __ATOMIC_RELEASE);
         IOLog("UKE GPU I2 disabled\n");
     }
     q[1] = readback;
@@ -1905,6 +1921,12 @@ IOReturn gpuRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
         PerfEpoch() {if(gLightGpuPerf)__atomic_add_fetch(&gGpuPerfResetEpoch,1,__ATOMIC_ACQ_REL);}
         ~PerfEpoch() {if(gLightGpuPerf)__atomic_add_fetch(&gGpuPerfResetEpoch,1,__ATOMIC_RELEASE);}
     } perfEpoch;
+    /* The memptrs page is rewritten below (ring->restart zeroes it and writes fence_[1] = completed); lock-free waiters skip
+     * their hardware fence look for the whole window. */
+    struct RestartWindow {
+        RestartWindow() {__atomic_store_n(&gRestarting, 1u, __ATOMIC_RELEASE);}
+        ~RestartWindow() {__atomic_store_n(&gRestarting, 0u, __ATOMIC_RELEASE);}
+    } restartWindow;
     uint32_t *r = native_gpu_restart;
     r[0] = r[0] + 1;
     auto fail = [&](uint32_t step, IOReturn status) {r[1] = step; r[2] = uint32_t(status); return status ? status : kIOReturnIOError;};

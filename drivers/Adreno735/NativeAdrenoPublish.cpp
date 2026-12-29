@@ -1210,11 +1210,19 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
                  * lock. With the default gpu-fence-wake=1 this is the only place peridot_gpu_idle_wait is reached, so a
                  * fence call delayed behind the lock no longer keeps the waiter asleep until its deadline. The waiter's own
                  * record stays the second event: it is armed above, and a pass that ran while the interrupt was due
-                 * disarms it, which ends the slice below at once. */
+                 * disarms it, which ends the slice below at once. A pause that ended because the CP wrote the fence or an
+                 * interrupt fired is caught right after it: the fence has passed or the sequence moved on, so the loop
+                 * retires at once with the zero-timeout dispatch instead of sleeping a 20 ms slice with the fence behind it. */
                 const uint64_t slice_cap_us=20000;
                 const uint64_t left=timeout_us-waited;
                 if(left && &peridot_gpu_idle_wait)
                     (void)peridot_gpu_idle_wait(irq_seq,static_cast<uint32_t>(poll.fence),left>slice_cap_us?uint32_t(slice_cap_us):uint32_t(left));
+                /* peridot_gpu_idle_wait returns after its pause even when the fence already passed (the CP wrote it, or the
+                 * GPU interrupt fired before the thread was blocked): re-check before entering IOLockSleepDeadline. A fence
+                 * that has passed, or an interrupt sequence that moved, goes back to the top of the loop where the zero-timeout
+                 * dispatch retires it and returns; only a fence still pending with the sequence unchanged sleeps this slice. */
+                if(!fencePending(poll.fence) ||
+                   ((&peridot_gpu_irq_seq_snap) && peridot_gpu_irq_seq_snap()!=irq_seq))continue;
                 waited=g.clock.now_us(g.clock.cookie)-began;
                 if(waited<timeout_us) {
                     const uint64_t rest=timeout_us-waited;

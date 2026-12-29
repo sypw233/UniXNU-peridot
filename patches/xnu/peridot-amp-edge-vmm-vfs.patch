@@ -10,7 +10,7 @@ diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
  
  /* Translate hypercall error code to syscall error code */
  static int
-@@ -132,6 +134,32 @@ sysctl_get_bootsessionuuid(__unused struct sysctl_oid *oidp,
+@@ -132,6 +134,32 @@
  	return SYSCTL_OUT(req, &uuid, sizeof(uuid));
  }
  
@@ -43,34 +43,16 @@ diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
  static int
  sysctl_vmm_present(__unused struct sysctl_oid *oidp,
      __unused void *arg1, __unused int arg2, struct sysctl_req *req)
-@@ -147,6 +175,38 @@ sysctl_vmm_present(__unused struct sysctl_oid *oidp,
+@@ -147,6 +175,20 @@
  #endif
  
  	vmm_present = !!vmm_present;
 +	if (vmm_present != 0 && req != NULL && req->p != NULL) {
-+		static char vmm_hide[768];
-+		static int vmm_hide_state; /* 0 unread, 1 reading, 2 default, 3 boot-arg */
-+		int state = __atomic_load_n(&vmm_hide_state, __ATOMIC_ACQUIRE);
++		/* Parsed per call into a buffer owned by this frame, so no list pointer outlives its scope. */
++		char vmm_hide[768];
 +		const char *active_list = native_vmm_hide_default;
-+		if (state < 2) {
-+			int expected = 0;
-+			if (__atomic_compare_exchange_n(&vmm_hide_state, &expected, 1, false,
-+			    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-+				bool has_arg = PE_parse_boot_arg_str("vmm-hide", vmm_hide, sizeof(vmm_hide));
-+				vmm_hide[sizeof(vmm_hide) - 1] = '\0';
-+				state = has_arg ? 3 : 2;
-+				__atomic_store_n(&vmm_hide_state, state, __ATOMIC_RELEASE);
-+			} else if (expected < 2) {
-+				char fallback[768];
-+				if (PE_parse_boot_arg_str("vmm-hide", fallback, sizeof(fallback))) {
-+					fallback[sizeof(fallback) - 1] = '\0';
-+					active_list = fallback;
-+				}
-+			} else {
-+				state = expected;
-+			}
-+		}
-+		if (state == 3) {
++		if (PE_parse_boot_arg_str("vmm-hide", vmm_hide, sizeof(vmm_hide))) {
++			vmm_hide[sizeof(vmm_hide) - 1] = '\0';
 +			active_list = vmm_hide;
 +		}
 +		if (active_list != NULL &&
