@@ -37,6 +37,11 @@ extern "C" {
 #include "PeridotAdsp.h"
 
 int adsp_snprintf(char *buf, size_t sz, const char *fmt, ...) __asm("_snprintf");
+/* UFS read-only partition provider: drivers/ShengUfs/NativeUfs.cpp (ShengUfs feed,
+ * libShengSourceStorage.a, force-loaded by the kernel link). Weak imports keep this
+ * object linkable without that feed; peridot_adsp_probe() is fail-closed for
+ * peridot-adsp>=2 if either symbol is missing, while peridot-adsp=1 remains a
+ * read-only survey that never touches UFS. */
 extern int native_ufs_part_find(const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks) __attribute__((weak_import));
 extern int native_ufs_part_read(uint32_t lun, uint64_t lba, uint32_t blocks, void *dst) __attribute__((weak_import));
 }
@@ -897,6 +902,14 @@ extern "C" int peridot_adsp_send(PeridotAdspChannel *c, const void *data, uint32
 extern "C" void peridot_adsp_probe(void) {
     uint32_t mode = 0;
     if (!PE_parse_boot_argn("peridot-adsp", &mode, sizeof(mode)) || !mode || native_adsp_stats[0]) return;
+    /* mode=1 is a read-only survey (no UFS access). Firmware load (mode>=2) needs the
+     * ShengUfs partition provider; fail closed instead of starting a loader that can
+     * never mount modem_a/modem_b. */
+    if (mode >= 2u && (!native_ufs_part_find || !native_ufs_part_read)) {
+        fail(StMapped, -13);
+        IOLog("peridot-adsp: mode=%u requires native_ufs_part_find/read (ShengUfs feed); refusing to start\n", mode);
+        return;
+    }
     gClientLock = IOLockAlloc();
     gSt = reinterpret_cast<AdspState *>(IOMallocData(sizeof(AdspState)));
     if (!gClientLock || !gSt) {

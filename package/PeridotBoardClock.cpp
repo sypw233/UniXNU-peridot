@@ -4,7 +4,9 @@
 //   qcom,spmi@c42d000 (cnfg=0xc42d000, core=0xc400000, chnls=0xc500000, obsrvr=0xc440000, ee=0)
 //   qcom,pmk8550@0: rtc@6100 (PPID 0x061, ctrl 0x46 bit 7, counter 0x48..0x4b)
 //                   sdam@7100 (PPID 0x071, offset cell 0xbc..0xbf LE32)
-// Default mode is 7 (measure | useStored | store); override via boot-arg board-clock=<N>.
+// Default mode is 3 (measure | useStored; read-only). The stored offset cell is read
+// but never written; persisting to PMIC SDAM requires explicit opt-in via boot-arg
+// board-clock=<N> with bit 2 (kStore) set.
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
@@ -21,7 +23,7 @@ uint32_t peridot_board_clock_status_text(char *buf, uint32_t cap);
 
 namespace {
 constexpr uint64_t kSpmiCore = 0xc400000, kSpmiObs = 0xc440000, kSpmiChn = 0xc500000, kSpmiCnfg = 0xc42d000;
-enum : uint32_t { kMeasure = 1, kUseStored = 2, kStore = 4, kDefaultMode = 7 };
+enum : uint32_t { kMeasure = 1, kUseStored = 2, kStore = 4, kDefaultMode = kMeasure | kUseStored };
 enum : uint32_t { kRegistered = 1, kMapped = 2, kAsked = 4, kWasSet = 8, kNoArbiter = 0x10 };
 
 struct Window { IOMemoryMap *map; volatile uint32_t *va; };

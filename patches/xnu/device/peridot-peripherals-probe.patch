@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1333,6 +1333,35 @@
+@@ -1333,6 +1333,38 @@
  		native_touch_probe();
  	}
  #endif
@@ -27,11 +27,14 @@ diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
 +	if (peridot_backlight_probe) {
 +		peridot_backlight_probe();
 +	}
-+	if (peridot_battery_probe) {
-+		peridot_battery_probe();
-+	}
 +	if (peridot_adsp_probe) {
 +		peridot_adsp_probe();
++	}
++	/* ADSP must be probed before Battery: PeridotBattery registers its
++	 * PMIC_RTR_ADSP_APPS GLINK channel at start and must not start a worker
++	 * thread when the ADSP transport has not been brought up. */
++	if (peridot_battery_probe) {
++		peridot_battery_probe();
 +	}
 +#endif
  	return result;

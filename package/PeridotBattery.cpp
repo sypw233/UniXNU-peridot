@@ -680,14 +680,10 @@ public:
         ringLock = IOSimpleLockAlloc();
         if (!ringLock) return false;
 
-        retain(); // held for the lifetime of the worker thread
-        thread_t t = nullptr;
-        if (kernel_thread_start(&PeridotBattery::workerEntry, this, &t) != KERN_SUCCESS || !t) {
-            release();
-            return false;
-        }
-        thread_deallocate(t);
-
+        /* Register the ADSP channel BEFORE starting the worker thread: a channel
+         * failure must not leave a running worker thread behind (PeridotAdspProbe
+         * has no channel unregister API). Callbacks stay inert until the channel
+         * reports up, and ringLock is already valid. */
         native_battery_stats[0] = 2;
         const PeridotAdspClient client = { &PeridotBattery::dspState, &PeridotBattery::dspReceive };
         channel = peridot_adsp_channel("PMIC_RTR_ADSP_APPS", 1024u, 4u, 0, &client, this);
@@ -695,6 +691,16 @@ public:
             native_battery_stats[0] = -3;
             return false;
         }
+
+        retain(); // held for the lifetime of the worker thread (and the registered ADSP client context)
+        thread_t t = nullptr;
+        if (kernel_thread_start(&PeridotBattery::workerEntry, this, &t) != KERN_SUCCESS || !t) {
+            /* The ADSP client table still points at this object; keep the reference so
+             * the (inert) callbacks remain valid even though no worker is running. */
+            native_battery_stats[0] = -4;
+            return false;
+        }
+        thread_deallocate(t);
         return true;
     }
     uint32_t formatVdmStatus(char *buf, uint32_t cap) const {
@@ -720,7 +726,8 @@ extern "C" void peridot_battery_start(void) {
         return;
     }
     if (!battery->startBattery()) {
-        native_battery_stats[0] = (native_battery_stats[0] > 0) ? (-native_battery_stats[0] - 1) : -1;
+        if (native_battery_stats[0] > 0) native_battery_stats[0] = -native_battery_stats[0] - 1;
+        else if (native_battery_stats[0] == 0) native_battery_stats[0] = -1;
         battery->detach(IOService::getPlatform());
         battery->release();
         return;

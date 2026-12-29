@@ -14,6 +14,7 @@
  * smooth 60 Hz linear fades without blocking backboardd setProperties() IPC.
  */
 #include <IOKit/IOLib.h>
+#include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOService.h>
@@ -60,6 +61,11 @@ volatile uint32_t peridot_display_on_count = 0u;
 volatile uint32_t peridot_panel_off_mode = 0u;
 volatile uint32_t peridot_panel_dcs_stats[4] = {}; /* [0]=offOk [1]=onOk [2]=fail [3]=panelOff */
 void peridot_power_on_display_change(uint32_t displayOn) __attribute__((weak_import));
+/* Shared DSI0 TPG CMD-DMA lock: serializes access to the single DSI0 controller
+ * (0x0AE94000) TPG FIFO between PeridotBacklight and NativeLegacyDisplay DFPS
+ * (Batch 2A peridot-panel-hz=120). native_dsi0_tpg_lock() returns 1 when held. */
+int native_dsi0_tpg_lock(void);
+void native_dsi0_tpg_unlock(void);
 }
 
 namespace {
@@ -130,12 +136,22 @@ static void appendDec(char *dst, size_t cap, size_t &at, uint32_t v) {
     while (n > 0 && at + 1 < cap) dst[at++] = tmp[--n];
     if (cap) dst[at] = 0;
 }
+
+/* Single shared IOLock for DSI0 TPG FIFO/CMD-DMA access (lazily allocated). */
+IOLock *gDsi0TpgLock = nullptr;
+
+struct Dsi0TpgGuard {
+    bool held;
+    Dsi0TpgGuard() : held(native_dsi0_tpg_lock() != 0) {}
+    ~Dsi0TpgGuard() { if (held) native_dsi0_tpg_unlock(); }
+    Dsi0TpgGuard(const Dsi0TpgGuard &) = delete;
+    Dsi0TpgGuard &operator=(const Dsi0TpgGuard &) = delete;
+};
 } // namespace
 
 class PeridotBacklightBase : public IOService {
     OSDeclareDefaultStructors(PeridotBacklightBase)
 
-    IOMemoryDescriptor *dsiDesc = nullptr;
     IOMemoryMap *dsiMap = nullptr;
     volatile uint32_t *dsiRegs = nullptr;
 
@@ -178,6 +194,8 @@ class PeridotBacklightBase : public IOService {
 
     bool sendDcs51Once(uint16_t dbv, bool useLp) {
         if (!dsiRegs) return false;
+        const Dsi0TpgGuard tpgGuard;
+        if (!tpgGuard.held) return false;
         const uint32_t ver = rd32(kRegHwVersion);
         const uint32_t ctrl = rd32(kRegCtrl);
         if (ver == 0u || ver == 0xFFFFFFFFu || (ctrl & 0x1u) == 0u) {
@@ -249,6 +267,8 @@ class PeridotBacklightBase : public IOService {
 
     bool sendDcsShort0Once(uint8_t cmd, bool useLp) {
         if (!dsiRegs) return false;
+        const Dsi0TpgGuard tpgGuard;
+        if (!tpgGuard.held) return false;
         const uint32_t ver  = rd32(kRegHwVersion);
         const uint32_t ctrl = rd32(kRegCtrl);
         if (ver == 0u || ver == 0xFFFFFFFFu || (ctrl & 0x1u) == 0u) return false;
@@ -735,14 +755,11 @@ public:
             return false;
         }
 
-        dsiDesc = IOMemoryDescriptor::withPhysicalAddress(kDsi0PhysBase, kDsi0PhysSize, kIODirectionInOut);
-        if (!dsiDesc) {
-            native_backlight_stats[0] = -3;
-            return false;
-        }
-        dsiMap = dsiDesc->map(kIOMapInhibitCache);
+        IODeviceMemory *dsiMem = IODeviceMemory::withRange(kDsi0PhysBase, kDsi0PhysSize);
+        dsiMap = dsiMem ? dsiMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+        if (dsiMem) dsiMem->release();
         if (!dsiMap) {
-            native_backlight_stats[0] = -4;
+            native_backlight_stats[0] = -3;
             return false;
         }
         dsiRegs = reinterpret_cast<volatile uint32_t *>(dsiMap->getVirtualAddress());
@@ -751,13 +768,16 @@ public:
             return false;
         }
 
-        native_backlight_stats[1]  = static_cast<int32_t>(rd32(kRegHwVersion));
-        native_backlight_stats[2]  = static_cast<int32_t>(rd32(kRegCtrl));
-        native_backlight_stats[10] = static_cast<int32_t>(rd32(kRegStatus0));
-        native_backlight_stats[11] = static_cast<int32_t>(rd32(kRegIntrCtrl));
-        native_backlight_stats[12] = static_cast<int32_t>(rd32(kRegTrigCtrl));
-        native_backlight_stats[13] = static_cast<int32_t>(rd32(kRegSchedCtrl));
-        native_backlight_stats[14] = static_cast<int32_t>(rd32(kRegDmaCtrl));
+        {
+            const Dsi0TpgGuard tpgGuard;
+            native_backlight_stats[1]  = static_cast<int32_t>(rd32(kRegHwVersion));
+            native_backlight_stats[2]  = static_cast<int32_t>(rd32(kRegCtrl));
+            native_backlight_stats[10] = static_cast<int32_t>(rd32(kRegStatus0));
+            native_backlight_stats[11] = static_cast<int32_t>(rd32(kRegIntrCtrl));
+            native_backlight_stats[12] = static_cast<int32_t>(rd32(kRegTrigCtrl));
+            native_backlight_stats[13] = static_cast<int32_t>(rd32(kRegSchedCtrl));
+            native_backlight_stats[14] = static_cast<int32_t>(rd32(kRegDmaCtrl));
+        }
         native_backlight_stats[0]  = 1;
 
         retain(); // held for the lifetime of the worker thread
@@ -821,6 +841,29 @@ extern "C" int peridot_backlight_test_step(void) {
     bl->setProperties(dict);
     dict->release();
     return static_cast<int>(dbv);
+}
+
+extern "C" int native_dsi0_tpg_lock(void) {
+    IOLock *lock = __atomic_load_n(&gDsi0TpgLock, __ATOMIC_ACQUIRE);
+    if (!lock) {
+        IOLock *fresh = IOLockAlloc();
+        if (!fresh) return 0;
+        IOLock *expected = nullptr;
+        if (__atomic_compare_exchange_n(&gDsi0TpgLock, &expected, fresh, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            lock = fresh;
+        } else {
+            IOLockFree(fresh);
+            lock = expected;
+        }
+    }
+    IOLockLock(lock);
+    return 1;
+}
+
+extern "C" void native_dsi0_tpg_unlock(void) {
+    IOLock *lock = __atomic_load_n(&gDsi0TpgLock, __ATOMIC_ACQUIRE);
+    if (lock) IOLockUnlock(lock);
 }
 
 extern "C" void peridot_backlight_set_display_power(uint32_t on) {

@@ -24,6 +24,7 @@ extern "C" {
 extern int assert_wait_timeout(void *event, int interruptible, uint32_t interval, uint32_t scale_factor);
 extern int thread_block(void (*continuation)(void *, int));
 extern int thread_wakeup_prim(void *event, int one_thread, int result);
+extern kern_return_t clear_wait(thread_t thread, wait_result_t result);
 int gov_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
 
 /* Telemetry exported for diagnostics / serial console */
@@ -240,8 +241,8 @@ static constexpr uint32_t kStockFmaxCapKHz[3] = { 2016000u, 2611200u, 2803200u }
 static constexpr uint32_t kStockPwrKeyKHz[3]  = { 1804800u, 2572800u, 2457600u };
 static constexpr uint32_t kStockInputBoost[3] = { 1593600u, 1900800u, 2112000u };
 
-static volatile uint32_t g_pm_enabled = 1u;
-static volatile uint32_t g_pm_gpu_enabled = 1u;
+static volatile uint32_t g_pm_enabled = 0u;      /* Opt-in via peridot-pm=1 or peridot-cpufreq=3 */
+static volatile uint32_t g_pm_gpu_enabled = 0u;  /* Opt-in with the governor (peridot-pm-gpu) */
 static volatile uint32_t g_pm_started = 0u;
 static volatile uint32_t g_pm_state = kPmActive;
 static volatile uint32_t g_pm_cpu_state = kPmActive;
@@ -514,6 +515,9 @@ static void pm_worker_thread(void *, wait_result_t) {
             (void)assert_wait_timeout(const_cast<uint32_t *>(&g_pm_wake_seq), 0, 500u, 1000000u);
             if (__atomic_load_n(&g_pm_wake_seq, __ATOMIC_ACQUIRE) == seenWake) {
                 (void)thread_block(nullptr);
+            } else {
+                /* Woken between assert_wait_timeout and the recheck: must clear the waitq. */
+                (void)clear_wait(current_thread(), THREAD_AWAKENED);
             }
             continue;
         }
@@ -714,6 +718,9 @@ static void pm_worker_thread(void *, wait_result_t) {
             (void)assert_wait_timeout(const_cast<uint32_t *>(&g_pm_wake_seq), 0, sleepMs, 1000000u);
             if (__atomic_load_n(&g_pm_wake_seq, __ATOMIC_ACQUIRE) == seenWake) {
                 (void)thread_block(nullptr);
+            } else {
+                /* Woken between assert_wait_timeout and the recheck: must clear the waitq. */
+                (void)clear_wait(current_thread(), THREAD_AWAKENED);
             }
         }
     }
@@ -723,13 +730,34 @@ static void pm_worker_thread(void *, wait_result_t) {
 
 extern "C" void peridot_power_gov_probe(void) {
     if (__atomic_exchange_n(&g_pm_started, 1u, __ATOMIC_ACQ_REL) != 0u) return;
-    uint32_t pmArg = 1u;
-    if (PE_parse_boot_argn("peridot-pm", &pmArg, sizeof(pmArg))) {
-        __atomic_store_n(&g_pm_enabled, pmArg ? 1u : 0u, __ATOMIC_RELEASE);
+
+    /* Default OFF. PeridotPower.cpp owns the EPSS registers whenever
+     * sheng-pmgr=2 with peridot-cpufreq=1/2/<MHz> (mainline board.toml);
+     * this governor must be explicitly opted in and never co-owns EPSS. */
+    uint32_t pmArg = 0u;
+    const bool pmExplicit = PE_parse_boot_argn("peridot-pm", &pmArg, sizeof(pmArg)) != 0;
+    uint32_t cfArg = 0u;
+    const bool cfExplicit = PE_parse_boot_argn("peridot-cpufreq", &cfArg, sizeof(cfArg)) != 0;
+    uint32_t shengPmgr = 0u;
+    const bool shengPmgr2 = PE_parse_boot_argn("sheng-pmgr", &shengPmgr, sizeof(shengPmgr)) != 0 && shengPmgr == 2u;
+    const bool peridotPowerOwnsEpss = shengPmgr2 && cfExplicit && cfArg != 0u && cfArg != 3u;
+    const bool optIn = pmExplicit ? (pmArg != 0u) : (cfExplicit && cfArg == 3u);
+    if (!optIn || peridotPowerOwnsEpss) {
+        __atomic_store_n(&g_pm_enabled, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_pm_gpu_enabled, 0u, __ATOMIC_RELEASE);
+        peridot_pm_stats[0] = 0u;
+        if (optIn && peridotPowerOwnsEpss) {
+            IOLog("peridot-gov: disabled (PeridotPower owns EPSS: sheng-pmgr=2 peridot-cpufreq=%u)\n", cfArg);
+        }
+        return;
     }
+    __atomic_store_n(&g_pm_enabled, 1u, __ATOMIC_RELEASE);
+
     uint32_t pmGpuArg = 1u;
     if (PE_parse_boot_argn("peridot-pm-gpu", &pmGpuArg, sizeof(pmGpuArg))) {
         __atomic_store_n(&g_pm_gpu_enabled, pmGpuArg ? 1u : 0u, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&g_pm_gpu_enabled, 1u, __ATOMIC_RELEASE);
     }
     uint32_t hpArg = 0u; /* Default off until PSCI hotplug is enabled on mainline */
     (void)PE_parse_boot_argn("peridot-cpu-hotplug", &hpArg, sizeof(hpArg));
@@ -746,10 +774,12 @@ extern "C" void peridot_power_gov_probe(void) {
         register uint64_t x1 __asm__("x1") = 0ULL;
         register uint64_t x2 __asm__("x2") = 0ULL;
         register uint64_t x3 __asm__("x3") = 0ULL;
-        __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) :: "x4","x5","x6","x7","memory");
+        __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3)
+                         :: "x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17","memory");
         peridot_psci_info[0] = static_cast<uint32_t>(x0);
         x0 = 0x8400000AULL; x1 = 0xC4000001ULL; x2 = 0ULL; x3 = 0ULL;
-        __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) :: "x4","x5","x6","x7","memory");
+        __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3)
+                         :: "x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17","memory");
         peridot_psci_info[1] = static_cast<uint32_t>(x0);
     }
 
