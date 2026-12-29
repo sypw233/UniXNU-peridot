@@ -421,6 +421,35 @@ extern "C" bool native_legacy_set_refresh_properties(void *display);
  * [10]=dispVStart [11]=dispVEnd [12]=hzBeforeX10 [13]=hzAfterX10 [14]=ctlIntfActive [15]=errDetail */
 extern "C" volatile uint64_t native_legacy_dfps[16];
 volatile uint64_t native_legacy_dfps[16] = {};
+/* Shared DSI0 TPG CMD-DMA lock exported by PeridotBacklight (Batch 3+4).
+ * Weak-imported so Batch 2A remains safe as a no-op when Batch 3+4 is absent;
+ * when present, serialize the active-window wait and full DCS sequence
+ * against backlight DCS writes to the single DSI0 controller (0x0AE94000). */
+extern "C" int native_dsi0_tpg_lock(void) __attribute__((weak_import));
+extern "C" void native_dsi0_tpg_unlock(void) __attribute__((weak_import));
+namespace {
+struct DfpsTpgGuard {
+    bool locked;
+    bool ok;
+    DfpsTpgGuard() : locked(false), ok(true) {
+        if (&native_dsi0_tpg_lock) {
+            if (!&native_dsi0_tpg_unlock) {
+                ok = false;
+            } else {
+                locked = (native_dsi0_tpg_lock() != 0);
+                ok = locked;
+            }
+        }
+    }
+    ~DfpsTpgGuard() {
+        if (locked && &native_dsi0_tpg_unlock) {
+            native_dsi0_tpg_unlock();
+        }
+    }
+    DfpsTpgGuard(const DfpsTpgGuard &) = delete;
+    DfpsTpgGuard &operator=(const DfpsTpgGuard &) = delete;
+};
+} // namespace
 static uint32_t gDpuIntfOff = 0u;
 static uint32_t gDpuActiveVTotal = 0u;
 static uint32_t gDpuActiveHz = 0u;
@@ -664,35 +693,48 @@ static void nativeLegacyDpuDfpsSwitch120(volatile uint32_t *mdp) {
         return;
     }
 
-    /* Wait up to 20ms for safe active scanout window (lines 100..2000) & idle CMD DMA. */
-    for (unsigned i = 0; i < 400u; ++i) {
-        const uint32_t line = mdp[(intfOff + 0x0B0u) / 4u] & 0xFFFFu;
-        if (line >= 100u && line <= 2000u && (dfpsRd32(dsi, 0x008u) & 0x3u) == 0u) {
-            break;
-        }
-        IODelay(50);
-    }
-
-    /* Send panel-specific DCS HS refresh-rate command sequence. */
     bool dcsOk = false;
     uint32_t failStep = 0u;
-    if (panelId == 1ull) {
-        const uint8_t c0[2] = {0x2Fu, 0x00u};
-        dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
-        failStep = 1u;
-    } else if (panelId == 2ull) {
-        const uint8_t c0[3] = {0xF0u, 0x5Au, 0x5Au};
-        const uint8_t c1[2] = {0x60u, 0x00u};
-        const uint8_t c2[2] = {0xF7u, 0x0Fu};
-        const uint8_t c3[3] = {0xF0u, 0xA5u, 0xA5u};
-        dcsOk = dfpsSendDcsHs(dsi, c0, 3u); failStep = 1u;
-        if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c1, 2u); failStep = 2u; }
-        if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c2, 2u); failStep = 3u; }
-        if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c3, 3u); failStep = 4u; }
-    } else {
-        const uint8_t c0[2] = {0x48u, 0x03u}; /* n16t_36_0f_0b (Tianma) */
-        dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
-        failStep = 1u;
+    {
+        /* Hold the shared DSI0 TPG lock across the active-window wait and the
+         * entire DCS sequence so panelId == 2's unlock/switch/lock sequence is
+         * atomic with respect to PeridotBacklight DCS writes. */
+        const DfpsTpgGuard tpgGuard;
+        if (!tpgGuard.ok) {
+            native_legacy_dfps[0] = 6ull; /* dcs_err */
+            native_legacy_dfps[15] = 0xD000u | 0xFEu;
+            dsiMap->release();
+            return;
+        }
+
+        /* Wait up to 20ms for safe active scanout window (lines 100..2000) & idle CMD DMA. */
+        for (unsigned i = 0; i < 400u; ++i) {
+            const uint32_t line = mdp[(intfOff + 0x0B0u) / 4u] & 0xFFFFu;
+            if (line >= 100u && line <= 2000u && (dfpsRd32(dsi, 0x008u) & 0x3u) == 0u) {
+                break;
+            }
+            IODelay(50);
+        }
+
+        /* Send panel-specific DCS HS refresh-rate command sequence. */
+        if (panelId == 1ull) {
+            const uint8_t c0[2] = {0x2Fu, 0x00u};
+            dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
+            failStep = 1u;
+        } else if (panelId == 2ull) {
+            const uint8_t c0[3] = {0xF0u, 0x5Au, 0x5Au};
+            const uint8_t c1[2] = {0x60u, 0x00u};
+            const uint8_t c2[2] = {0xF7u, 0x0Fu};
+            const uint8_t c3[3] = {0xF0u, 0xA5u, 0xA5u};
+            dcsOk = dfpsSendDcsHs(dsi, c0, 3u); failStep = 1u;
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c1, 2u); failStep = 2u; }
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c2, 2u); failStep = 3u; }
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c3, 3u); failStep = 4u; }
+        } else {
+            const uint8_t c0[2] = {0x48u, 0x03u}; /* n16t_36_0f_0b (Tianma) */
+            dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
+            failStep = 1u;
+        }
     }
     if (!dcsOk) {
         native_legacy_dfps[0] = 6ull; /* dcs_err */
