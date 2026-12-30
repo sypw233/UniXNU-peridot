@@ -4,7 +4,7 @@
 
 ## 工作区
 
-- 最终本地布局是并列的 `../UniXNU/`（个人核心 fork）和本目录 `../UniXNU-peridot/`（唯一设备仓库）。
+- 将 `../UniXNU/`（个人核心 fork）、`../UniXNU-sm8635-common/`（SoC 层）和本目录 `../UniXNU-peridot/`（设备层）并列检出。分支和基线见 `docs/upstreaming.md`。
 - 官方 `UniXNU/UniXNU` 只作为个人 fork 的只读 `upstream` remote，不在官方仓库工作树开发。
 - `scripts/package.sh` 必须与核心仓库 `templates/package.sh` 逐字一致。板级差异只写入 `board.toml`。
 - `.github/workflows/package.yml` 只上传短期 Actions artifact，不创建 GitHub Release，不提交 `out/`、`release/` 或 `dist/`。
@@ -38,7 +38,7 @@
 
 ## peridot iOS 27 根认证输入
 
-- `/chosen/system-volume-auth-blob` 必须是 iOS 27.0.1 `24A446` 官方 `SystemVolume` 的 `*.dmg.root_hash` 输入中的 208 字节 payload。当前 OS payload 固定在 `board.toml`，打包前校验 SHA-256。
+- `/chosen/system-volume-auth-blob` 必须是 iOS 27.0.1 `24A446` 官方 `SystemVolume` 的 `*.dmg.root_hash` 输入中的 208 字节 payload。按所选 profile 合并 `board.toml` 后校验 SHA-256。V57AP 从 `os_overrides."ios-27.0.1-24A446-v57ap"` 读取，顶层保留 D17AP 的输入。
 - `SystemOS` 的 root-hash payload 是独立输入，不能替代 OS 的 `system-volume-auth-blob`。
 - 没有可归属的官方 manifest 或设备观测时，不得发明或注入 `root-snapshot-name`、`boot-nonce`、`apfs-preboot-uuid` 或静态 `boot-manifest-hash`。`BNCH` 只是 AppleImage4 的结构属性，不证明个性化或认证完成。
 - 正确来源的 root-hash payload 只是输入检查，不证明密封系统 manifest 传输、个性化 Image4 验证、根卷挂载或桌面启动成功。

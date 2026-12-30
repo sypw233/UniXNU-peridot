@@ -2,7 +2,7 @@
 
 ## Responsibility
 
-Maintain A740 kernel GPU driver.
+Maintain the peridot Adreno 735 kernel GPU driver.
 
 ## Required reading
 
@@ -21,13 +21,16 @@ Select dependencies by interface, hardware scope, OS ABI, and board inputs.
 Keep shared controller operations in their component or SoC repository.
 Keep device configuration in the device repository.
 
-Use `Adreno740` for the repository, catalog ID, checkout, and build references.
+Use `Adreno735` for the catalog ID and `drivers/Adreno735` for the snapshot and build tree.
 Preserve source filenames, runtime classes, bundle names, exported symbols, and
 protocol identifiers recorded in the catalog.
 
 ## Build and verification
 
-Run `build-arm-driver.py Adreno740` from the resolved build tree after kernel preparation.
+Follow the archive order in `board.toml` after kernel preparation. The peridot
+build runs `scripts/build-adreno740-kits.py` and then
+`scripts/build-adreno740-accelerator.py` in the resolved build tree. Check
+`build/adreno735/libAdreno735.a` for the resulting archive.
 Read [building](https://unixnu.com/building) and [bring-up](https://unixnu.com/porting/bring-up).
 Run applicable existing checks and report the commands, results, source
 revisions, and required inputs. Report hardware observations separately from

@@ -4,11 +4,13 @@
 
 Independent UniXNU device repository for the Xiaomi POCO F6 / Redmi Turbo 3 (`peridot`, Qualcomm SM8635). It contains the board configuration, SM8635/Cliffs board code, device patches, modified component snapshots, diagnostic tools and porting records.
 
-SM8635 chip-level support has moved to the standalone [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common) repository (`main` pinned at `54435c971e47e7cd53ca4511a7c4a03cae93d5be`), currently referenced from [feeds.toml](feeds.toml) as the sibling local source `../UniXNU-sm8635-common`. That repository owns `configs/sm8635.config`, `dts/sm8635.dtsi`, the SoC XNU patches and `kits/Sm8635Platform/`; this device repository keeps peridot board configuration, device patches, component snapshots and board code.
+The local SoC feed in [feeds.toml](feeds.toml) reads `../UniXNU-sm8635-common`. Use the [`xnu-43bit` branch](https://github.com/sypw233/UniXNU-sm8635-common/tree/xnu-43bit) with the changes through `78852315103226a5336a27881dbcfe9a038ac07d`. This checkout supplies the SM8635 configuration, DTSI, XNU patches and `Sm8635Platform` kit. Local sources follow the checked-out revision and are omitted from `unixnu.lock`.
 
 Target system: **iOS 27.0.1 (`24A446`)** with the V57AP (`iPhone18,3`) arm64e kernel and ADT ABI, native 16 KiB page tables and the V57AP OS profile (`ios-27.0.1-24A446-v57ap`). The hardware device tree remains peridot.
 
 ## Current status
+
+The table summarizes milestones across device builds. The interaction results from the earlier D17AP runs and the V57AP M0 measurements below apply to their respective test images.
 
 | Area | Status | Details |
 | --- | --- | --- |
@@ -16,12 +18,12 @@ Target system: **iOS 27.0.1 (`24A446`)** with the V57AP (`iPhone18,3`) arm64e ke
 | CPU and interrupts | Working (basic) | Both 7-core timer builds (`cpumask=0xfd`, reserving CPU1 for the watchdog) and 8-core `--panic-only` builds bring all enabled cores online on hardware (`armcpu-spi-ipi=1`, `armcpu-self-ipi=1`, `armcpu-edge=1`) with a verified 600s 8-core run; full multi-core performance and power qualification remain in progress. |
 | Memory and SMMU | In development | Adreno 735 GPU/GMU SMMU and touch SPI `apps_smmu` stream `0xa3` VA64 bypass are verified on device; `owned_memory_size` is raised to 6 GiB (`0x180000000`), while RAM Data remains volatile. |
 | Storage and root | In development | A read-only source root with volatile RAM Data (including Setup-skip Data seeds and 32 GiB Data layout support) reaches the live desktop. Apple root authentication, personalized Image4 validation, persistent Data and a writable root are not yet verified. |
-| Display | Working (basic) | The D17AP 24A446 legacy display path with `CAWindowServer` / Metal composition supports 60 Hz refresh, `fb-bgra=1`, direct DPU scanout (`dpu-scanout=2`, verified on hardware with `copy=0` flips) and wallpaper overlay; sustained UI animation smoothness and backlight control remain open. |
+| Display | Working (basic) | The V57AP configuration at device commit `bec5f60` requests `vsync=60`, `fb-bgra=1` and `dpu-scanout=2`. M0 recorded zero-copy DPU flips. The earlier D17AP tests also covered wallpaper composition. Sustained animation smoothness and backlight control remain open. |
 | Input | Working (basic) | FocalTech FT3683G SPI (`0x5672`, GENI SE_DMA) and the in-kernel `IOHIDEventDriver` path deliver direct touch to `backboardd` (with Goodix Berlin-D fallback). Raising `kEdgeY` to 200 px verified Lock Screen swipe-up unlock and sliding on hardware (`tp:c1 -> hid:tx 1` ~`0.37 ms`); multi-touch and smooth gesture pacing remain pending. |
-| GPU | Working (basic) | Adreno 735 GMU, ZAP, DCVS (13 levels `500–1114 MHz`) and NativeMetal V2 (unstripped build with constant-literal PAC fix) render stably on hardware; single-ring mode (`sheng-gpu-preempt=0`) avoids the dual-ring preemption hang with zero hangs and zero page faults. |
-| Power | In development (diagnostic) | Includes the EPSS/PMGR registration bridge and an opt-in `peridot-cpufreq` EPSS frequency switch (`board.toml` defaults to `2`, voting all enabled domains to max); regulators, dynamic DVFS, battery and sleep/resume are not implemented. |
-| Network and cellular | Planned | Wi-Fi, Bluetooth and modem support are not selected. |
-| Audio | Planned | Audio DSP, codec and routing support are not selected. |
+| GPU | Working (basic) | Adreno 735 GMU, ZAP, DCVS (13 levels `500–1114 MHz`) and NativeMetal V2 (unstripped build with constant-literal PAC fix) render on hardware. V57AP M0 used single-ring mode (`sheng-gpu-preempt=0`) to avoid the dual-ring preemption hang. No GPU hangs or page faults were recorded during that run. |
+| Power | In development (diagnostic) | Includes the EPSS/PMGR registration bridge and a configurable `peridot-cpufreq` EPSS frequency switch (`board.toml` defaults to `2`, voting all enabled domains to max). Regulators, full dynamic DVFS, battery reporting and sleep/resume still need hardware validation. |
+| Network and cellular | Unverified | No device record demonstrates Wi-Fi, Bluetooth or cellular data connectivity. |
+| Audio | Unverified | No device record demonstrates working audio DSP, codec or end-to-end audio routing. |
 | Diagnostics | Implemented | Includes a Fastboot session probe, persistent BootLog collection, camera fallback, in-place boot-args patching, PID1 `fcntl`/spawn/I/O tracing, synthetic touch stress and host tests. |
 
 As of 2026-12-28 (baseline tag `peridot-device-baseline-20261228`, building on `ios27-bootable`), hardware runs have verified 7-core/8-core SMP bring-up and stability, Setup skip to the Lock Screen with swipe-up unlock, an operable Home Screen with icons, direct DPU scanout (`copy=0`), single-ring Adreno 735 Metal rendering (zero hangs), and opt-in EPSS frequency voting. The 2026-12-29 V57AP 16 KiB M0 baseline (capture `20261229-151304-3731f750b8`, 124 MiB payload window, 320 s autoreset) verified persistent BootLog (141 slots, 281 s, 0 errors), live `launchd`/`backboardd`/`SpringBoard`, 4,948 zero-copy DPU flips and 4,965 GPU IBs with zero GPU hangs or faults. Next steps focus on interactive smoothness and frame pacing (`launchd` `/etc/group` hot path and dual-ring preemption recovery), properly signed icon-service caches, persistent Data and remaining peripherals.
@@ -44,6 +46,7 @@ The authoritative subsystem records, evidence and limits are in [porting.toml](p
 | Path | Contents |
 | --- | --- |
 | `board.toml`, `configs/` | Device identity, component selection and kernel options |
+| `os-profiles/ios-27.0.1-24A446-v57ap/` | V57AP OS profile, kernel configuration fragment and OS patch series |
 | `dts/peridot.dts` | peridot board device tree (includes `soc:dts/sm8635.dtsi`) |
 | `package/` | peridot board code, linked as `kits/peridot/` in the build tree |
 | `drivers/`, `kits/XnuPrelink/` | Modified device component snapshots |
@@ -53,7 +56,7 @@ The authoritative subsystem records, evidence and limits are in [porting.toml](p
 
 ## Build
 
-A complete build requires this repository together with the `peridot/ios27-mainline` branch of the companion core repository [sypw233/UniXNU](https://github.com/sypw233/UniXNU), currently pinned at `aa08dbe50cfdbfb965059b2c9fcb5d433d05a778`.
+Build this `donor/v57ap` branch alongside [sypw233/UniXNU](https://github.com/sypw233/UniXNU/tree/peridot/ios27-mainline) (`peridot/ios27-mainline`) and the SoC repository above. [porting.toml](porting.toml) records the core baseline `aa08dbe50cfdbfb965059b2c9fcb5d433d05a778`. The `[package] unixnu` path selects the checkout, so verify its revision separately.
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) is the read-only upstream. Unmodified official `main` cannot build the complete image on its own. Build entry points, shared-change boundaries and component origins are documented in [docs/upstreaming.md](docs/upstreaming.md).
 
@@ -64,9 +67,9 @@ A complete build requires this repository together with the `peridot/ios27-mainl
 | [hoshikv/UniXNU-peridot](https://github.com/hoshikv/UniXNU-peridot) | Base repository for the initial version, starting at `110dfa9a209af3580063e200b94cbe6a485bf5b4`. |
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | Official core upstream for build tools, the component catalog, OS profiles and porting conventions. |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | Upstream-sync branch of the personal core fork. It carries no peridot device customization. |
-| [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27-mainline` | Current mainline branch carrying the OS profiles (including `ios-27.0.1-24A446-v57ap`), shared patches, toolchain adjustments and build hooks required by peridot. |
+| [sypw233/UniXNU](https://github.com/sypw233/UniXNU/tree/peridot/ios27-mainline) `peridot/ios27-mainline` | Core D17AP profile, device profile resolution, V57AP policy and regression inputs, shared patches, toolchain adjustments and build hooks. |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | Earlier D17AP-era peridot branch kept for reference. |
-| [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common) | SM8635 chip support: `configs/sm8635.config`, `dts/sm8635.dtsi`, SoC XNU patches and `kits/Sm8635Platform/` (`main` pinned at `54435c9`). |
+| [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common/tree/xnu-43bit) | SM8635 chip support: `configs/sm8635.config`, `dts/sm8635.dtsi`, SoC XNU patches and `kits/Sm8635Platform/` (`xnu-43bit`, source baseline `7885231`). |
 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI firmware upstream providing the peridotPkg and DarwinBoot environment. |
 
 ## Acknowledgements
