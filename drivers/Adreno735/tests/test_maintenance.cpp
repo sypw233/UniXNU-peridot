@@ -10,7 +10,7 @@
 #define BYTES 0x40000
 #define CB 0x22000
 extern "C" volatile uint32_t native_adreno_io_coherent,native_adreno_coherent_skips[4];
-IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *out)
+IOReturn NativeAdrenoQueryCpuPages(NativeAdrenoCpuState *out)
 {CHECK(out);*out={};return kIOReturnSuccess;}
 /* Maintenance through a kernel mapping, counted for the buffers under test only (a map also cleans its new table pages this way):
  * their number and the operations in order. */
@@ -356,3 +356,7 @@ IOReturn NativeAdrenoMaintainPhysicalPages(uint64_t physical,size_t bytes,Native
 void NativeAdrenoNotePhase(unsigned,size_t) {}
 bool NativeAdrenoPagesUncached(const NativeAdrenoPhysicalSpan *,size_t) {return false;}
 extern "C" unsigned int native_pmap_user_mappings(ppnum_t,void **,uint64_t *,char *) {return 0;}
+
+/* The CPU page size the host doubles serve (4 KiB). Weak, so the binary links whether or not HostKernelHooks.cpp is in it;
+ * a test that wants the 16K/4K hybrid defines a strong one. */
+__attribute__((weak)) size_t NativeAdrenoCpuPageBytes() {return 4096;}

@@ -10,7 +10,7 @@
 extern "C" volatile uint32_t native_adreno_bo_memory[8];
 extern "C" int proc_selfpid() {return 7;}
 static unsigned physical_calls,owned_calls;
-IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *out) {CHECK(out);*out={};return kIOReturnSuccess;}
+IOReturn NativeAdrenoQueryCpuPages(NativeAdrenoCpuState *out) {CHECK(out);*out={};return kIOReturnSuccess;}
 IOReturn NativeAdrenoMaintainOwnedPages(void *,size_t,NativeAdrenoCacheOperation) {++owned_calls;return kIOReturnSuccess;}
 IOReturn NativeAdrenoSetPagesCacheMode(const NativeAdrenoPhysicalSpan *,size_t,bool) {CHECK(false);return kIOReturnSuccess;}
 IOReturn NativeAdrenoReassertWriteCombined(const NativeAdrenoPhysicalSpan *,size_t,uint32_t *) {CHECK(false);return kIOReturnSuccess;}
@@ -84,3 +84,7 @@ int main()
         native_adreno_pool_fallbacks[NativeAdrenoPoolKind],native_adreno_pool_fallbacks[NativeAdrenoPoolExhausted]);
     return 0;
 }
+
+/* The CPU page size the host doubles serve (4 KiB). Weak, so the binary links whether or not HostKernelHooks.cpp is in it;
+ * a test that wants the 16K/4K hybrid defines a strong one. */
+__attribute__((weak)) size_t NativeAdrenoCpuPageBytes() {return 4096;}
