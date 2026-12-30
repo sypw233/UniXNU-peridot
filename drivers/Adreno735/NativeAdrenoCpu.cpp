@@ -37,8 +37,9 @@ bool NativeAdrenoPagesUncached(const NativeAdrenoPhysicalSpan *spans,size_t coun
             const uint64_t page=spans[i].physical+offset;
             /* Outside the kernel's DRAM (device memory such as the firmware framebuffer): never cached. */
             if(!kernelPage(page))continue;
-            /* Write-combined, device, posted and real-time attributes all carry VM_MEM_NOT_CACHEABLE; write-through does not. */
-            if(!(pmap_cache_attributes((ppnum_t)(page>>12))&VM_MEM_NOT_CACHEABLE))return false;
+            /* Write-combined, device, posted and real-time attributes all carry VM_MEM_NOT_CACHEABLE; write-through does not.
+             * The pmap's page number is in CPU pages: a 4 KiB step of a 16 KiB page asks about the CPU page that holds it. */
+            if(!(pmap_cache_attributes((ppnum_t)(page/NativeAdrenoCpuPageBytes()))&VM_MEM_NOT_CACHEABLE))return false;
         }
     return true;
 }
@@ -52,7 +53,11 @@ static void noteMaintenance(uint64_t began,size_t bytes)
     while(ticks>longest && !__atomic_compare_exchange_n(&native_adreno_cache_stats[2],&longest,ticks,true,__ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
 }
 
-IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *out)
+/* The CPU's own granule: 4 KiB or 16 KiB. Every CPU-side operation of the driver (allocations, cache maintenance, cache-mode
+ * changes, ppnum_t conversions) works on it, while the GPU's SMMU tables and the logical spans stay 4 KiB. */
+size_t NativeAdrenoCpuPageBytes() { return PAGE_SIZE; }
+
+IOReturn NativeAdrenoQueryCpuPages(NativeAdrenoCpuState *out)
 {
     if(!out)return kIOReturnBadArgument;
     *out={};
@@ -64,9 +69,7 @@ IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *out)
     out->kernel_page_bytes=page_size;
     out->kernel_map_page_bytes=vm_map_page_size(kernel_map);
     enable_preemption();
-    bool native=PAGE_SIZE==4096 && out->kernel_page_bytes==4096 && out->kernel_map_page_bytes==4096 &&
-        ((out->tcr>>14)&3)==0 && ((out->tcr>>30)&3)==2 &&
-        (out->sctlr&1) && (out->ttbr1&UINT64_C(0x0000fffffffff000));
+    const bool native=NativeAdrenoCpuGeometryMatches(*out,PAGE_SIZE);
     return native?kIOReturnSuccess:kIOReturnUnsupported;
 }
 static IOReturn maintainOwnedPages(void *mapping,size_t bytes,NativeAdrenoCacheOperation op)
@@ -275,31 +278,38 @@ IOReturn NativeAdrenoMaintainPhysicalSpans(const NativeAdrenoPhysicalSpan *spans
  * Before the pages go back to the VM they get the default attribute again. */
 IOReturn NativeAdrenoSetPagesCacheMode(const NativeAdrenoPhysicalSpan *spans,size_t count,bool write_combined)
 {
-    if(!spans || !count)return kIOReturnBadArgument;
+    const size_t cpu=NativeAdrenoCpuPageBytes();
+    if(!spans || !count || (cpu!=4096 && cpu!=16384))return kIOReturnBadArgument;
     uint64_t pages=0;
     for(size_t i=0;i<count;++i) {
         const NativeAdrenoPhysicalSpan &span=spans[i];
-        if(!span.bytes || ((span.physical|span.bytes)&4095) || span.physical>UINT64_MAX-span.bytes ||
-            !kernelPage(span.physical) || !kernelPage(span.physical+span.bytes-4096))return kIOReturnBadArgument;
-        pages+=span.bytes/4096;
+        /* Only an owned BO's CPU backing reaches here, and only whole CPU pages: a 4 KiB piece of a 16 KiB page would change
+         * the attribute of pages this BO does not own. */
+        if(!span.bytes || ((span.physical|span.bytes)&(cpu-1)) || span.physical>UINT64_MAX-span.bytes ||
+            !kernelPage(span.physical) || !kernelPage(span.physical+span.bytes-cpu))return kIOReturnBadArgument;
+        pages+=span.bytes/cpu;
     }
     for(size_t i=0;i<count;++i)
-        for(uint64_t offset=0;offset<spans[i].bytes;offset+=4096)
-            pmap_set_cache_attributes((ppnum_t)((spans[i].physical+offset)>>12),write_combined?VM_WIMG_WCOMB:VM_WIMG_USE_DEFAULT);
+        for(uint64_t offset=0;offset<spans[i].bytes;offset+=cpu)
+            pmap_set_cache_attributes((ppnum_t)((spans[i].physical+offset)/cpu),write_combined?VM_WIMG_WCOMB:VM_WIMG_USE_DEFAULT);
     if(write_combined)__atomic_fetch_add(&native_adreno_cache_stats[4],pages,__ATOMIC_RELAXED);
     else __atomic_fetch_sub(&native_adreno_cache_stats[4],pages,__ATOMIC_RELAXED);
     return kIOReturnSuccess;
 }
 IOReturn NativeAdrenoReassertWriteCombined(const NativeAdrenoPhysicalSpan *spans,size_t count,uint32_t *reset)
 {
-    if(!spans || !count || !reset)return kIOReturnBadArgument;
+    const size_t cpu=NativeAdrenoCpuPageBytes();
+    if(!spans || !count || !reset || (cpu!=4096 && cpu!=16384))return kIOReturnBadArgument;
+    for(size_t i=0;i<count;++i) {
+        const NativeAdrenoPhysicalSpan &span=spans[i];
+        if(!span.bytes || ((span.physical|span.bytes)&(cpu-1)) || span.physical>UINT64_MAX-span.bytes ||
+            !kernelPage(span.physical) || !kernelPage(span.physical+span.bytes-cpu))return kIOReturnBadArgument;
+    }
     const uint64_t began=mach_absolute_time();
     for(size_t i=0;i<count;++i) {
         const NativeAdrenoPhysicalSpan &span=spans[i];
-        if(!span.bytes || ((span.physical|span.bytes)&4095) || span.physical>UINT64_MAX-span.bytes ||
-            !kernelPage(span.physical) || !kernelPage(span.physical+span.bytes-4096))return kIOReturnBadArgument;
-        for(uint64_t offset=0;offset<span.bytes;offset+=4096) {
-            const ppnum_t pn=(ppnum_t)((span.physical+offset)>>12);
+        for(uint64_t offset=0;offset<span.bytes;offset+=cpu) {
+            const ppnum_t pn=(ppnum_t)((span.physical+offset)/cpu);
             /* From the default attribute the pmap also cleans and invalidates the page (pmap_sync_wimg), so lines a cacheable view
              * dirtied reach DRAM before the GPU reads it. */
             if((pmap_cache_attributes(pn)&VM_WIMG_MASK)!=VM_WIMG_WCOMB) {pmap_set_cache_attributes(pn,VM_WIMG_WCOMB);++*reset;}
@@ -313,7 +323,9 @@ IOReturn NativeAdrenoReassertWriteCombined(const NativeAdrenoPhysicalSpan *spans
  * range's "mapping" is the range's physical address, and each scrub maps just the run it fills for the time it takes. */
 void *NativeAdrenoPoolMapRange(uint64_t physical,size_t bytes,void **owner)
 {
-    if(!owner || !physical || !bytes || ((physical|bytes)&4095))return nullptr;
+    /* The legacy pool maps, scrubs and recycles its runs in 4 KiB units: on a 16 KiB CPU page no range is registered, and every
+     * BO takes the descriptor path instead (the pool's own fallbacks count it). */
+    if(NativeAdrenoCpuPageBytes()!=4096 || !owner || !physical || !bytes || ((physical|bytes)&4095))return nullptr;
     *owner=nullptr;
     return reinterpret_cast<void *>(physical);
 }

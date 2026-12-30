@@ -19,6 +19,17 @@ A waiter sleeps until the completion pass finds its fence written on the ring th
 
 The GPU maps its own memory non-cacheable, so it sees what DRAM holds. User BOs are write-combined for the CPU. The GPU context's kernel buffers (SQE, rings, memptrs, preemption records) are declared synchronized (`NativeAdrenoMemory::declareSynchronized`): their users write them through a non-cacheable view or clean what they stored, so map, unmap and submission leave them alone. The first 8 submissions and every 1024th compare the head of each buffer as CPU cache and DRAM hold it; a dirty line ends that trust and restores per-submission cleans. `gpu-maint-all=1` visits every mapping for comparison. Counters: `native_adreno_maint_kind`, `native_adreno_maint_walk`, `native_adreno_sync_audit`, `native_adreno_sync_skips`, `native_adreno_submit_us`. The submission log reads the first IB's words only with `diag=1`.
 
+## CPU page size: 4 KiB or 16 KiB (GPU stays 4 KiB)
+
+The kernel's own granule is read at run time (`NativeAdrenoQueryCpuPages`, `NativeAdrenoCpuPageBytes`, decoder `NativeAdrenoCpuGeometryMatches`): a 4 KiB kernel (TCR TG0=0, TG1=2) and a 16 KiB kernel (TG0=2, TG1=1) are both accepted, a kernel map that disagrees with the compiled page size is not. The GPU side never changes: SMMU tables, logical spans, imports and the VM audit stay 4 KiB-granular.
+
+- **Backing vs logical.** An owned BO's descriptor holds whole CPU pages (`NativeAdrenoMemory::backingAllocationBytes`): a 4 KiB BO on a 16 KiB kernel takes one 16 KiB page and maps its first 4 KiB. `bytes()`/`spans()` are the 4 KiB-granular range the GPU maps; `backingBytes()`/`backingSpans()` are the CPU pages behind it, and every CPU-side operation (zero fill, cache maintenance, cache-mode change, physical descriptors, `ppnum_t` conversion) works on those. Cache-mode changes and `native_pmap_user_mappings` need whole CPU pages, so they are refused for a sub-page span.
+- **SMMU table pages.** Each 4096-byte table is the first part of one complete CPU page that nothing else shares (`NativeAdrenoTablePages::backingBytes`), so a 16 KiB kernel spends 16 KiB per table page; overlap detection covers the whole CPU page.
+- **Mailbox and status page.** Each is one complete CPU page, not a 4 KiB sub-page, so a client can map them on a 16 KiB kernel.
+- **Legacy pool.** `NativeAdrenoPoolMapRange` registers no range on a 16 KiB kernel (its scrub and recycle work in 4 KiB units), so every BO takes the descriptor path; `native_adreno_pool_fallbacks` counts it.
+
+Host regression: `tests/test_hybrid_16k_4k.cpp` (geometry, backing, system BO, import, 16K-backed 4K SMMU tables with 2 MiB/64K/4K mappings), run by `tests/run-core-host.py`.
+
 ## Memory accounting and external DRAM pool
 
 `native_adreno_bo_owners` and `native_adreno_bo_sizes` count system BOs by allocating process and size. `native_adreno_import_memory` and `native_adreno_import_owners` count wired imported memory. `native_adreno_view_owners` counts mapped BO views per process.

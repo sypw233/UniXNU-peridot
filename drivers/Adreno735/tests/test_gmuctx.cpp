@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #define CHECK(x) do {if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);std::exit(1);}}while(0)
-IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *state)
+IOReturn NativeAdrenoQueryCpuPages(NativeAdrenoCpuState *state)
 {CHECK(state);*state={};return kIOReturnSuccess;}
 IOReturn NativeAdrenoMaintainOwnedPages(void *mapping,size_t bytes,NativeAdrenoCacheOperation op)
 {CHECK(mapping && bytes && op<=NativeAdrenoInvalidate);return kIOReturnSuccess;}
@@ -185,3 +185,7 @@ IOReturn NativeAdrenoMaintainPhysicalPages(uint64_t physical,size_t bytes,Native
     if(!physical || !bytes || ((physical|bytes)&4095) || op>NativeAdrenoInvalidate)std::abort();
     ++fixture.physical_calls;fixture.physical_bytes+=bytes;return kIOReturnSuccess;
 }
+
+/* The CPU page size the host doubles serve (4 KiB). Weak, so the binary links whether or not HostKernelHooks.cpp is in it;
+ * a test that wants the 16K/4K hybrid defines a strong one. */
+__attribute__((weak)) size_t NativeAdrenoCpuPageBytes() {return 4096;}

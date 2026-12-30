@@ -3,15 +3,17 @@
 #define NATIVE_ADRENO_SMMU_MEMORY_H
 #include "NativeAdrenoMemory.h"
 #include "ArmSmmu4KLive.h"
-/* The page-table pages of one GPU address space, taken from the system one 4 KiB cacheable page at a time as the kit's walk first needs
+/* The page-table pages of one GPU address space, taken from the system one CPU page at a time as the kit's walk first needs
  * them (ArmSmmu4KTablePages): Linux io-pgtable-arm allocates its tables so (__arm_lpae_alloc_pages), and Apple's pmap its page-table
  * pages. No pool is reserved and no table of the aperture exists before a mapping needs it. Pages stay until release(), which frees
- * them all; a quarantined set keeps them for good (a walk may still reach them). Serialize every call under the driver gate. */
+ * them all; a quarantined set keeps them for good (a walk may still reach them). Serialize every call under the driver gate.
+ * The GPU's tables stay 4096 bytes: each one is the first part of a complete CPU page (4 KiB or 16 KiB), which nothing else shares. */
 class NativeAdrenoTablePages final {
     struct Page {uint64_t physical;volatile uint64_t *mapping;IOBufferMemoryDescriptor *descriptor;};
     Page *pages_=nullptr;   /* sorted by physical address */
     size_t count_=0,capacity_=0;
     uint64_t limit_=0;      /* every page lies below 1 << output_bits */
+    size_t backing_page_bytes_=0,backing_budget_=SIZE_MAX;   /* CPU page size and the CPU memory the set may hold */
     bool quarantined_=false;
     ArmSmmu4KTablePages provider_{};
     size_t lowerBound(uint64_t physical) const;
@@ -23,12 +25,15 @@ public:
     ~NativeAdrenoTablePages()=default;
     NativeAdrenoTablePages(const NativeAdrenoTablePages &)=delete;
     NativeAdrenoTablePages &operator=(const NativeAdrenoTablePages &)=delete;
-    /* Pages from now on lie below 2^output_bits (the context's output size). Only while empty. */
-    IOReturn begin(unsigned output_bits);
+    /* Pages from now on lie below 2^output_bits (the context's output size). Only while empty.
+     * backing_byte_budget limits the CPU memory the set may hold (one CPU page per 4096-byte table page). */
+    IOReturn begin(unsigned output_bits,size_t backing_byte_budget=SIZE_MAX);
     const ArmSmmu4KTablePages *provider() const {return limit_?&provider_:nullptr;}
     bool contains(const volatile void *mapping) const;
     bool overlaps(uint64_t physical,uint64_t bytes) const;
     size_t pageCount() const {return count_;}
+    /* The CPU memory the table pages hold: one complete CPU page each (4 KiB or 16 KiB). */
+    size_t backingBytes() const {return backing_page_bytes_?count_*backing_page_bytes_:0;}
     uint64_t pagePhysical(size_t i) const {return i<count_?pages_[i].physical:0;}
     const volatile uint64_t *pageMapping(size_t i) const {return i<count_?pages_[i].mapping:nullptr;}
     void quarantine() {quarantined_=true;}

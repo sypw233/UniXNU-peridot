@@ -37,7 +37,7 @@ static uint64_t gPhysMaintCalls = 0;
 static std::vector<MaintEvent> gPhysLog;
 static std::vector<MaintEvent> gOwnedLog;
 
-IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *out)
+IOReturn NativeAdrenoQueryCpuPages(NativeAdrenoCpuState *out)
 { CHECK(out); *out = {}; return kIOReturnSuccess; }
 
 IOReturn NativeAdrenoMaintainOwnedPages(void *mapping, size_t bytes, NativeAdrenoCacheOperation op)
@@ -1245,3 +1245,7 @@ int main()
     std::printf("PASS: test_obs3_manifest (OBS-3 ABI/audit + OPT-A1 scoped + zero-cap alias tracker 10a..10d + OPT-E1 surface fence 11a..11d + M4.8 P0-B1 12.1..12.9 + 3D-4 SurfaceGenTable 13 + Wave2 R1-1/R1-2 14)\n");
     return 0;
 }
+
+/* The CPU page size the host doubles serve (4 KiB). Weak, so the binary links whether or not HostKernelHooks.cpp is in it;
+ * a test that wants the 16K/4K hybrid defines a strong one. */
+__attribute__((weak)) size_t NativeAdrenoCpuPageBytes() {return 4096;}
