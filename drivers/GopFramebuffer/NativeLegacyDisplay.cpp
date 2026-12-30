@@ -7,6 +7,7 @@
 #include "OriginalLegacyFramebufferABI.h"
 #include "NativeGOPWire.h"
 #include "NativeHalfCodes.h"
+#include "NativeLatchGuard.h"
 #include "NativeLatchSchedule.h"
 #include "NativeScanReturn.h"
 #include "NativeSnapshotPin.h"
@@ -167,6 +168,101 @@ extern "C" { volatile uint32_t native_legacy_scan_return[3]; }
 extern "C" { volatile uint32_t native_legacy_frame_lag[8]; }
 /* Wave 3 R3-1 (2-stage PLL-aware latchTimer): [0] coarse_sleeps, [1] fine_polls, [2] coarse_overshoots. */
 extern "C" { volatile uint64_t native_legacy_latch_stats[3]; }
+
+namespace {
+// These counters are also written outside the display gate by the XNU timer
+// probe. The probe never dereferences the display owner.
+enum LatchTimerEvent { TimerPosted, TimerEntered, TimerRejected, TimerEventCount };
+struct LatchTimerTrace {
+    const IOTimerEventSource *source;
+    uint32_t count[TimerEventCount];
+};
+LatchTimerTrace gLatchTimerTrace[2]; // KernelHigh primary, WorkLoop guard
+enum LatchStat {
+    Started, PrimaryArmed, PrimaryRearmed, PrimaryErrors, GuardArmed, GuardErrors,
+    Cancelled, Revoked, GuardEntered, GuardChecked, GuardRecovered, HardwareLate,
+    HardwareStuck, OwnerLost, PowerOff, Injected, InjectionRecovered, RealLatch, RecoveryMaxUs, LatchStatCount
+};
+uint32_t gLatchStats[LatchStatCount];
+int gLatchArmFailure[2];
+uint64_t gLatchEpoch, gPrimaryDeadline, gGuardDeadline;
+struct LatchIncident {
+    uint64_t epoch, primaryDue, checkedAt;
+    uint32_t flush, primaryPosted, primaryEntered, primaryRejected;
+};
+LatchIncident gLatchIncident;
+bool gLatchIncidentPublished;
+struct LatchInjection {
+    uint64_t epoch, seq, droppedAt, confirmedAt, retiredAt, successor;
+    uint32_t dropFlush, confirmedFlush, retirements, currentCleared;
+};
+LatchInjection gLatchInjections[3];
+
+uint32_t latchCount(LatchStat stat) { return __atomic_load_n(&gLatchStats[stat], __ATOMIC_RELAXED); }
+void countLatch(LatchStat stat) { __atomic_add_fetch(&gLatchStats[stat], 1, __ATOMIC_RELAXED); }
+uint32_t latchEvents(LatchTimerEvent event, unsigned source = 0) {
+    return __atomic_load_n(&gLatchTimerTrace[source].count[event], __ATOMIC_RELAXED);
+}
+} // namespace
+
+extern "C" void peridot_latch_timer_event(const IOTimerEventSource *source, unsigned event) {
+    if(event>=TimerEventCount)return;
+    for(auto &trace:gLatchTimerTrace) {
+        if(source==__atomic_load_n(&trace.source,__ATOMIC_RELAXED)) {
+            __atomic_add_fetch(&trace.count[event],1,__ATOMIC_RELAXED);
+            return;
+        }
+    }
+}
+
+extern "C" int peridot_latch_timer_report(char *row, size_t capacity) {
+    if(!latchCount(Started))return 0;
+    const bool incident=__atomic_load_n(&gLatchIncidentPublished,__ATOMIC_ACQUIRE);
+    const LatchIncident first=incident?gLatchIncident:LatchIncident{};
+    return snprintf(row,capacity,
+        "[latch timer] epoch=%llu started=%u primary=%u/%u/%u post/gate/reject=%u/%u/%u due=%llu "
+        "guard=%u/%u post/gate=%u/%u due=%llu cancel/revoke=%u/%u "
+        "checked/entered/recovered=%u/%u/%u late/stuck=%u/%u owner/power=%u/%u "
+        "injected=%x/%x real=%u recovery_max_us=%u error_rc=%x/%x "
+        "first=%llu/%llu/%llu flush=%x primary_delta=%u/%u/%u",
+        __atomic_load_n(&gLatchEpoch,__ATOMIC_RELAXED),latchCount(Started),
+        latchCount(PrimaryArmed),latchCount(PrimaryRearmed),latchCount(PrimaryErrors),
+        latchEvents(TimerPosted),latchEvents(TimerEntered),latchEvents(TimerRejected),
+        __atomic_load_n(&gPrimaryDeadline,__ATOMIC_RELAXED),latchCount(GuardArmed),
+        latchCount(GuardErrors),latchEvents(TimerPosted,1),latchEvents(TimerEntered,1),
+        __atomic_load_n(&gGuardDeadline,__ATOMIC_RELAXED),latchCount(Cancelled),latchCount(Revoked),
+        latchCount(GuardChecked),latchCount(GuardEntered),latchCount(GuardRecovered),
+        latchCount(HardwareLate),latchCount(HardwareStuck),latchCount(OwnerLost),latchCount(PowerOff),
+        latchCount(Injected),latchCount(InjectionRecovered),latchCount(RealLatch),latchCount(RecoveryMaxUs),
+        unsigned(__atomic_load_n(&gLatchArmFailure[0],__ATOMIC_RELAXED)),
+        unsigned(__atomic_load_n(&gLatchArmFailure[1],__ATOMIC_RELAXED)),
+        first.epoch,first.primaryDue,first.checkedAt,first.flush,
+        first.primaryPosted,first.primaryEntered,first.primaryRejected);
+}
+
+extern "C" int peridot_latch_injection_report(char *row,size_t capacity) {
+    if(!latchCount(Injected))return 0;
+    size_t used=0;
+    for(unsigned i=0;i<3;++i) {
+        const auto &fault=gLatchInjections[i];
+        const uint64_t epoch=__atomic_load_n(&fault.epoch,__ATOMIC_ACQUIRE);
+        if(!epoch)continue;
+        const int n=snprintf(row+used,capacity-used,
+            "%s[latch injection] test=%u epoch=%llu seq=%llu drop=%llu flush=%x "
+            "checked=%llu flush=%x retire=%llu/%u clear=%u next=%llu",
+            used?"\n":"",i+1,epoch,fault.seq,fault.droppedAt,fault.dropFlush,
+            __atomic_load_n(&fault.confirmedAt,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.confirmedFlush,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.retiredAt,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.retirements,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.currentCleared,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.successor,__ATOMIC_RELAXED));
+        if(n<0)return n;
+        if(size_t(n)>=capacity-used)return int(capacity-1);
+        used+=size_t(n);
+    }
+    return int(used);
+}
 
 static inline uint16_t obs5Crc12(uint64_t top36) {
     uint16_t crc = 0;
@@ -1415,6 +1511,13 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     volatile uint32_t *mdp=nullptr;
     uint64_t *directPages=nullptr;
     IOTimerEventSource *latchTimer=nullptr;
+    // IOKit zero-allocates the display. Keep initialization out of the
+    // constructor so the original framebuffer binding still fits its window.
+    IOTimerEventSource *latchGuardTimer;
+    native_latch::Guard latchGuard;
+    uint32_t latchPrimaryBaseline[TimerEventCount];
+    unsigned latchDropTest,latchDropped;
+    bool displayStopping,latchPowerOff,latchLateRecorded,latchGuardArmed;
     const OriginalLegacySwapRequest *latchRequest=nullptr;
     uint64_t latchStart=0,directClock=0,lastConfirmedLatchUs=0,obsValidatedUs=0;
     uint64_t pendingFlipSubmitUs=0,pendingContentHash=0,prevConfirmedHash=0;
@@ -1575,6 +1678,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         static_cast<NativeLegacyDisplay *>(owner)->hwVblankTick();
     }
     void hwVblankTick() {
+        if(displayStopping)return;
         const uint64_t hwTs=(&sheng_dpu_vblank_last_abs)?sheng_dpu_vblank_last_abs():0;
         const uint64_t now=hwTs?hwTs:mach_absolute_time();
         if(gopVsyncPll)vsyncPllAnchor=now;
@@ -1676,13 +1780,17 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(memory)memory->release();
         IOWorkLoop *loop=getWorkLoop();
         latchTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::latchFired):nullptr;
+        latchGuardTimer=loop?IOTimerEventSource::timerEventSource(kIOTimerEventSourceOptionsPriorityWorkLoop,
+                                                               this,&NativeLegacyDisplay::latchGuardFired):nullptr;
         fenceTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;
         const bool addedFence=fenceTimer && loop && loop->addEventSource(fenceTimer)==kIOReturnSuccess;
         const bool addedLatch=addedFence && latchTimer && loop->addEventSource(latchTimer)==kIOReturnSuccess;
-        if(!mdpMap || !addedLatch) {
+        const bool addedGuard=addedLatch && latchGuardTimer && loop->addEventSource(latchGuardTimer)==kIOReturnSuccess;
+        if(!mdpMap || !addedGuard) {
+            if(addedGuard)loop->removeEventSource(latchGuardTimer);
             if(addedLatch)loop->removeEventSource(latchTimer);
             if(addedFence)loop->removeEventSource(fenceTimer);
-            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
+            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchGuardTimer);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
         mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
@@ -1719,9 +1827,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(!directPages) {
             if(backendActive && ops && ops->stop)ops->stop(ops->context);
             backendActive=false;
+            loop->removeEventSource(latchGuardTimer);
             loop->removeEventSource(latchTimer);
             loop->removeEventSource(fenceTimer);
-            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
+            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchGuardTimer);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
             mdp=nullptr;
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
@@ -1751,6 +1860,11 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             }
         } else {
             publishOneLayer();removeProperty("IOMFBDisableFlip");
+        }
+        if(!ml && !backendActive) {
+            __atomic_store_n(&gLatchTimerTrace[0].source,latchTimer,__ATOMIC_RELAXED);
+            __atomic_store_n(&gLatchTimerTrace[1].source,latchGuardTimer,__ATOMIC_RELAXED);
+            PE_parse_boot_argn("gop-latch-drop",&latchDropTest,sizeof(latchDropTest));
         }
         unsigned sfMode=1;PE_parse_boot_argn("gop-surface-fence",&sfMode,sizeof(sfMode));
         gopSurfaceFence=(sfMode!=0);
@@ -2430,6 +2544,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick(false);}
     void fenceTick(bool fromIrq=false) {
+        if(displayStopping)return;
         if(!fenceFor && !stagedRequest && !transferred)return;
         if(fromIrq) {
             if(fenceTimer)fenceTimer->cancelTimeout();
@@ -2472,6 +2587,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         clearStaged();
         native_legacy_swap_stage(1);
         flip(directSlots[slot].iova,stride,&directSlots[slot]);directBoot=false;
+        latchStart=mach_absolute_time();
         native_legacy_direct[0]=native_legacy_direct[0]+1;countFormat(5);
         if(phase1) {
             Phase1Write update;
@@ -2485,7 +2601,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
         stat(9);note(4,slot,request);noteFlipDelay(request);
         shadowValid=false;pendingSlot=slot;latchRequest=request;transferred=true;
-        latchStart=mach_absolute_time();armLatchTimer(true);
+        armLatchTimer(true);
         if(gopDirectPipeline)tryStageNext();
     }
     void advanceStagedFence() {
@@ -2539,43 +2655,156 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         noteScanTaken(next,directSlots[slot].memory);
         advanceStagedFence();
     }
-    void armLatchTimer(bool initial) {
-        if(!latchTimer)return;
-        if(!gopVsyncPll) {
-            latchCoarseWake=false;
-            latchTimer->setTimeoutUS(500);
-            return;
+    static uint64_t latchDelay(unsigned us) {
+        uint64_t abs=0;nanoseconds_to_absolutetime(uint64_t(us)*1000,&abs);
+        return abs;
+    }
+    bool armLatchSource(IOTimerEventSource *timer,uint64_t deadline,unsigned source) {
+        const IOReturn rc=timer->isEnabled()?timer->wakeAtTime(deadline):kIOReturnNotReady;
+        if(rc==kIOReturnSuccess)return true;
+        __atomic_store_n(&gLatchArmFailure[source],rc,__ATOMIC_RELAXED);
+        return false;
+    }
+    void armLatchGuard(uint64_t deadline) {
+        latchGuard.due=deadline;
+        __atomic_store_n(&gGuardDeadline,deadline,__ATOMIC_RELAXED);
+        latchGuardArmed=armLatchSource(latchGuardTimer,deadline,1);
+        countLatch(latchGuardArmed?GuardArmed:GuardErrors);
+    }
+    void cancelLatchTimers(bool retired=false) {
+        if(latchGuard.active) {
+            latchGuard.revoke();
+            latchGuardArmed=false;
+            __atomic_store_n(&gPrimaryDeadline,0,__ATOMIC_RELAXED);
+            __atomic_store_n(&gGuardDeadline,0,__ATOMIC_RELAXED);
+            countLatch(retired?Cancelled:Revoked);
+            latchGuardTimer->cancelTimeout();
         }
+        if(latchTimer)latchTimer->cancelTimeout();
+    }
+    LatchInjection &currentLatchInjection() { return gLatchInjections[__builtin_ctz(latchDropped)]; }
+    bool latchDrop(unsigned phase,uint32_t flush=UINT32_MAX) {
+        // Diagnostic boot only. Drop one initial arm, one action, and one
+        // fine rearm on different flips so the guard handles each independently.
+        const unsigned targets[]={54,55,267};
+        const unsigned bit=1u<<phase;
+        if(!(latchDropTest&bit) || latchGuard.epoch!=targets[phase])return false;
+        latchDropTest&=~bit;
+        latchDropped=bit;
+        auto &fault=currentLatchInjection();
+        fault.seq=seqOf(latchRequest);
+        fault.dropFlush=flush;
+        fault.droppedAt=mach_absolute_time();
+        __atomic_store_n(&fault.epoch,latchGuard.epoch,__ATOMIC_RELEASE);
+        __atomic_fetch_or(&gLatchStats[Injected],bit,__ATOMIC_RELAXED);
+        return true;
+    }
+    void armLatchTimer(bool initial,uint32_t pendingFlush=UINT32_MAX) {
+        if(!latchTimer || displayStopping)return;
         const uint64_t now=mach_absolute_time();
+        if(initial && !ml && !backendActive) {
+            const unsigned hz=vsyncHz?vsyncHz:native_legacy_refresh_hz();
+            latchGuard.begin(latchStart+latchDelay(hz>=100?20000:40000));
+            if(latchDropped && currentLatchInjection().retirements)
+                __atomic_store_n(&currentLatchInjection().successor,latchGuard.epoch,__ATOMIC_RELAXED);
+            latchLateRecorded=false;
+            latchDropped=0;
+            countLatch(Started);
+            __atomic_store_n(&gLatchEpoch,latchGuard.epoch,__ATOMIC_RELAXED);
+            armLatchGuard(latchGuard.due);
+        }
         const native_latch::Config cfg={gopVsyncPll,gopLatch2Stage,vsyncInterval,latchLeadAbs,latchPollAbs};
-        const native_latch::Plan plan=native_latch::planArm(cfg,vsyncPllAnchor,now,initial);
+        // On the fine-rearm test flip, start with a fine poll to sample the
+        // hardware before the next boundary where possible.
+        const bool earlyTestPoll=initial && (latchDropTest&4u) && latchGuard.epoch==267;
+        const native_latch::Plan plan=native_latch::planArm(cfg,vsyncPllAnchor,now,initial && !earlyTestPoll);
+        uint64_t deadline=plan.deadline;
         latchCoarseWake=plan.coarseWake;
         switch(plan.mode) {
         case native_latch::Mode::LegacyTimeout500US:
-            latchTimer->setTimeoutUS(500);
+            deadline=now+latchDelay(500);
             break;
         case native_latch::Mode::CoarseWakeAt:
             ++latchCoarseSleeps;
             __atomic_store_n(&native_legacy_latch_stats[0],latchCoarseSleeps,__ATOMIC_RELAXED);
-            latchTimer->wakeAtTime(plan.deadline);
             break;
         case native_latch::Mode::FineWakeAt:
-            ++latchFinePolls;
-            __atomic_store_n(&native_legacy_latch_stats[1],latchFinePolls,__ATOMIC_RELAXED);
-            latchTimer->wakeAtTime(plan.deadline);
-            break;
         case native_latch::Mode::FineTimeout150US:
             ++latchFinePolls;
             __atomic_store_n(&native_legacy_latch_stats[1],latchFinePolls,__ATOMIC_RELAXED);
-            latchTimer->setTimeoutUS(150);
+            if(!deadline)deadline=now+latchDelay(150);
             break;
         }
+        if(!latchGuard.active) {
+            latchTimer->wakeAtTime(deadline);
+            return;
+        }
+        latchGuard.primaryDue=deadline;
+        __atomic_store_n(&gPrimaryDeadline,deadline,__ATOMIC_RELAXED);
+        // Baselines identify the post/gate/reject counts for the last arm,
+        // rather than folding earlier fine polls into the failure record.
+        for(unsigned i=0;i<TimerEventCount;++i)latchPrimaryBaseline[i]=latchEvents(LatchTimerEvent(i));
+        if(latchDrop(initial?0:2,pendingFlush))return;
+        if(armLatchSource(latchTimer,deadline,0)) {
+            countLatch(initial?PrimaryArmed:PrimaryRearmed);
+            if(!latchGuardArmed)armLatchGuard(latchGuard.due);
+        } else {
+            countLatch(PrimaryErrors);
+            const uint64_t retry=now+latchDelay(1000);
+            if(!latchGuardArmed || retry<latchGuard.due)armLatchGuard(retry);
+        }
     }
-    static void latchFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->latchTick();}
-    void latchTick() {
-        if(!latchRequest)return;
+    static void latchFired(OSObject *owner,IOTimerEventSource *) {
+        auto *d=static_cast<NativeLegacyDisplay *>(owner);
+        if(d->latchGuard.active) {
+            const uint64_t due=d->latchGuard.primaryDue;
+            if(!due)return;
+            if(mach_absolute_time()<due) {
+                countLatch(d->armLatchSource(d->latchTimer,due,0)?PrimaryRearmed:PrimaryErrors);
+                return;
+            }
+            if(d->latchDrop(1))return;
+        }
+        d->latchTick();
+    }
+    static void latchGuardFired(OSObject *owner,IOTimerEventSource *) {
+        auto *d=static_cast<NativeLegacyDisplay *>(owner);
+        countLatch(GuardEntered);
+        if(!d->latchGuard.active || !d->latchGuard.due || d->displayStopping)return;
+        if(!d->latchGuard.ready(mach_absolute_time())) {
+            d->armLatchGuard(d->latchGuard.due);
+            return;
+        }
+        d->latchGuardArmed=false;
+        d->latchTimer->cancelTimeout();
+        d->latchCoarseWake=false;
+        d->vsyncPllAnchor=0;
+        d->latchTick(true);
+    }
+    void latchTick(bool fromGuard=false) {
+        if(displayStopping || !latchRequest)return;
         const uint64_t latchNow=mach_absolute_time();
         uint64_t ns=0;absolutetime_to_nanoseconds(latchNow-latchStart,&ns);
+        const bool guarded=latchGuard.active;
+        if(!guarded && !ml && !backendActive)return;
+        if(guarded) {
+            if(!directOn || !mdp || directBoot || !transferred ||
+               pendingSlot<0 || pendingSlot>=int(kDirectSlots) || !directSlots[pendingSlot].memory ||
+               !seqOf(latchRequest) || pendingSwapRequest()!=latchRequest) {
+                countLatch(OwnerLost);
+                cancelLatchTimers();
+                return;
+            }
+            // Validation of a queued blank sets gPanelBlanked before the old
+            // head retires. Only the actual power transition blocks MMIO.
+            if(__atomic_load_n(&latchPowerOff,__ATOMIC_ACQUIRE)) {
+                if(fromGuard) {
+                    countLatch(PowerOff);
+                    armLatchGuard(latchNow+latchDelay(20000));
+                }
+                return;
+            }
+        }
         const uint32_t flush=mdp[kCtlFlush/4];
         bool pending=(flush&0x3)!=0;
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
@@ -2594,15 +2823,65 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
         gpuTraceEvent(GpuTraceDisplayLatch,0,traceId(latchRequest),flush,ns,shownSlot,pendingSlot);
         const bool late=ns>=50000000ull;
-        if(pending && !late){armLatchTimer(false);return;}
-        if(native_latch::finishLatch(gopVsyncPll,pending,late,latchNow,vsyncPllAnchor,latchCoarseWake)==native_latch::LatchOutcome::CoarseOvershoot) {
+        if(fromGuard) {
+            countLatch(GuardChecked);
+            if(!__atomic_load_n(&gLatchIncidentPublished,__ATOMIC_RELAXED)) {
+                gLatchIncident={latchGuard.epoch,latchGuard.primaryDue,latchNow,flush,
+                    latchEvents(TimerPosted)-latchPrimaryBaseline[TimerPosted],
+                    latchEvents(TimerEntered)-latchPrimaryBaseline[TimerEntered],
+                    latchEvents(TimerRejected)-latchPrimaryBaseline[TimerRejected]};
+                __atomic_store_n(&gLatchIncidentPublished,true,__ATOMIC_RELEASE);
+            }
+            latchGuard.primaryDue=0;
+            __atomic_store_n(&gPrimaryDeadline,0,__ATOMIC_RELAXED);
+        }
+        if(guarded) {
+            const auto poll=native_latch::guardPoll(pending,ns);
+            if(late && pending && !latchLateRecorded) {
+                latchLateRecorded=true;
+                countLatch(HardwareLate);
+                native_legacy_direct[3]=native_legacy_direct[3]+1;
+            }
+            if(poll==native_latch::GuardPoll::Stop) {
+                // The controller still owns a buffer. Keep ownership and
+                // let the family or device stop path handle cancellation.
+                countLatch(HardwareStuck);
+                latchGuard.due=0;
+                if(latchGuardArmed)latchGuardTimer->cancelTimeout();
+                latchGuardArmed=false;
+                __atomic_store_n(&gGuardDeadline,0,__ATOMIC_RELAXED);
+                return;
+            }
+            if(pending) {
+                if(fromGuard)armLatchGuard(latchNow+latchDelay(late?20000:5000));
+                if(!late)armLatchTimer(false,flush);
+                else if(!latchGuardArmed)armLatchGuard(latchNow+latchDelay(20000));
+                return;
+            }
+            countLatch(RealLatch);
+            if(fromGuard) {
+                countLatch(GuardRecovered);
+                if(latchDropped) {
+                    auto &fault=currentLatchInjection();
+                    __atomic_store_n(&fault.confirmedFlush,flush,__ATOMIC_RELAXED);
+                    __atomic_store_n(&fault.confirmedAt,latchNow,__ATOMIC_RELEASE);
+                }
+                const uint32_t us=uint32_t(ns/1000);
+                if(us>latchCount(RecoveryMaxUs))__atomic_store_n(&gLatchStats[RecoveryMaxUs],us,__ATOMIC_RELAXED);
+            }
+            cancelLatchTimers(true);
+        } else if(pending && !late) {
+            armLatchTimer(false);
+            return;
+        }
+        if(native_latch::finishLatch(gopVsyncPll && !fromGuard,pending,late,latchNow,vsyncPllAnchor,latchCoarseWake)==native_latch::LatchOutcome::CoarseOvershoot) {
             ++latchCoarseOvershoots;
             __atomic_store_n(&native_legacy_latch_stats[2],latchCoarseOvershoots,__ATOMIC_RELAXED);
         }
-        if(late)native_legacy_direct[3]=native_legacy_direct[3]+1;
+        if(late && (!guarded || !latchLateRecorded))native_legacy_direct[3]=native_legacy_direct[3]+1;
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
         if(!pending) {
-            if(!late && vsyncInterval) {
+            if(!fromGuard && !late && vsyncInterval) {
                 if(periodEst.observe(latchNow,lastConfirmedLatchAbs,vsyncInterval)) {
                     measuredPeriod=periodEst.measured;
                 }
@@ -2755,8 +3034,8 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     // Back to the boot loader's memory (the blank frame and the copy are drawn there).
     void directToBoot() {
         latchCoarseWake=false;
+        cancelLatchTimers();
         if(!directOn || directBoot)return;
-        if(latchTimer)latchTimer->cancelTimeout();
         vsyncPllAnchor=0;
         if(phase1)lastConfirmedLatchUs=0;
         uint32_t bootIova=kBootIova;
@@ -2805,7 +3084,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     static void vsyncFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->vsyncTick();}
     void vsyncTick() {
         vsyncArmed=false;
-        if(!vsyncTimer)return;
+        if(displayStopping || !vsyncTimer)return;
         if(!vsyncWanted()){native_legacy_vsync_observed(2,vsyncHz);return;}
         const uint64_t now=mach_absolute_time();
         native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);
@@ -2869,12 +3148,23 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     void stopVsync() {
         if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(false);
-        if(latchTimer)latchTimer->cancelTimeout();
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
         if(!vsyncTimer)return;
         vsyncTimer->cancelTimeout();
         if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(vsyncTimer);
         OSSafeReleaseNULL(vsyncTimer);vsyncArmed=false;
+    }
+    void removeLatchTimers() {
+        IOWorkLoop *loop=getWorkLoop();
+        IOTimerEventSource **const timers[]={&latchTimer,&latchGuardTimer};
+        for(unsigned i=0;i<2;++i) {
+            IOTimerEventSource *&timer=*timers[i];
+            if(!timer)continue;
+            const IOTimerEventSource *expected=timer;
+            __atomic_compare_exchange_n(&gLatchTimerTrace[i].source,&expected,nullptr,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED);
+            if(loop)loop->removeEventSource(timer);
+            OSSafeReleaseNULL(timer);
+        }
     }
 public:
     // Called by the GPU client's completion (any thread): the swap is finished on the framebuffer's work loop.
@@ -2887,6 +3177,20 @@ public:
         if(loop)loop->runAction(action,this,&args);else finishGpuSwap(status);
     }
     void free() override {
+        // stop() normally detaches the timers. Handle a partially started
+        // service before destroying the owner or the MMIO map.
+        if(latchTimer || latchGuardTimer) {
+            auto revoke=[](OSObject *owner,void *,void *,void *,void *)->IOReturn {
+                auto *d=static_cast<NativeLegacyDisplay *>(owner);
+                d->displayStopping=true;
+                d->cancelLatchTimers();
+                d->latchRequest=nullptr;
+                return kIOReturnSuccess;
+            };
+            if(auto *loop=getWorkLoop())loop->runAction(revoke,this);
+            else revoke(this,nullptr,nullptr,nullptr,nullptr);
+            removeLatchTimers();
+        }
         stopVsync();
         if(directPages){IOFreeData(directPages,size_t(directPagesCap?directPagesCap:8192u)*sizeof(uint64_t));directPages=nullptr;directPagesCap=0;}
         if(ml) {
@@ -2898,16 +3202,17 @@ public:
         primary=false;OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();
     }
     void stop(IOService *provider) override {
-        stopVsync();
-        transferred=false;for(unsigned i=0;i<8;++i){validated[i]=nullptr;validatedAt[i]=0;validatedAtMach[i]=0;traceRequestIds[i]=0;}
-        gpuRequest=nullptr;gpuRetired=false;
         // The timer and cancellation must take ownership of a request on the same work loop.
         auto revoke=[](OSObject *owner,void *,void *,void *,void *)->IOReturn {
             auto *d=static_cast<NativeLegacyDisplay *>(owner);
+            d->displayStopping=true;
             d->disarmFenceWatch();
             d->directToBoot();
             if(d->latchRequest && d->phase1){Phase1Write update;obsInc(4);}
             d->latchRequest=nullptr;d->pendingSlot=-1;d->pendingE1={};
+            d->transferred=false;
+            for(unsigned i=0;i<8;++i){d->validated[i]=nullptr;d->validatedAt[i]=0;d->validatedAtMach[i]=0;d->traceRequestIds[i]=0;}
+            d->gpuRequest=nullptr;d->gpuRetired=false;
             d->vsyncPllAnchor=0;d->latchCoarseWake=false;
             d->clearStaged();
             for(auto &tk:d->takenSwaps)tk={};
@@ -2959,10 +3264,11 @@ public:
         }
         if(auto *loop=getWorkLoop())loop->runAction(revoke,this);
         else revoke(this,nullptr,nullptr,nullptr,nullptr);
+        stopVsync();
         if(&native_adreno_register_display_wake)native_adreno_register_display_wake(nullptr,nullptr);
         if(fenceWakeSource){fenceWakeSource->disable();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceWakeSource);OSSafeReleaseNULL(fenceWakeSource);}
         if(fenceTimer){fenceTimer->cancelTimeout();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);}
-        if(latchTimer){latchTimer->cancelTimeout();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(latchTimer);OSSafeReleaseNULL(latchTimer);}
+        removeLatchTimers();
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
         directOn=false;gPanelBlanked=false;
         if(logicalPM){PMstop();logicalPM=false;}
@@ -3110,6 +3416,7 @@ public:
         native_legacy_pm_observed(3,kIOReturnSuccess,ordinal);
         IOReturn status=IOMobileFramebufferLegacy::setPowerState(ordinal,device);
         if(status==kIOReturnSuccess) {
+            __atomic_store_n(&latchPowerOff,ordinal==0,__ATOMIC_RELEASE);
             if(ordinal==0){__atomic_store_n(&native_legacy_panel_off,1u,__ATOMIC_RELEASE);if(&sheng_display_standby_notify)sheng_display_standby_notify(true);}
             else if(ordinal==1 && !gPanelBlanked){__atomic_store_n(&native_legacy_panel_off,0u,__ATOMIC_RELEASE);if(&sheng_display_standby_notify)sheng_display_standby_notify(false);}
         }
@@ -3160,6 +3467,7 @@ public:
     // previous frame until the user touched it again). A retirement inside a kick only asks the running kick to loop.
     bool kicking=false,rekick=false;
     void kickSwapQueue() override {
+        if(displayStopping)return;
         armVsync();
         if(kicking){rekick=true;return;}
         kicking=true;
@@ -3533,6 +3841,7 @@ public:
                 native_legacy_swap_stage(1);
                 if(&sheng_display_standby_wait_awake)sheng_display_standby_wait_awake();
                 flip(directSlots[slot].iova,uint32_t(sourceStride),&directSlots[slot]);directBoot=false;
+                latchStart=mach_absolute_time();
                 native_legacy_direct[0]=native_legacy_direct[0]+1;countFormat(5);
                 if(phase1) {
                     Phase1Write update;
@@ -3542,7 +3851,7 @@ public:
                 }
                 stat(9);note(4,slot,request);noteFlipDelay(request);
                 shadowValid=false;pendingSlot=slot;latchRequest=request;transferred=true;
-                latchStart=mach_absolute_time();armLatchTimer(true);
+                armLatchTimer(true);
                 if(gopDirectPipeline)tryStageNext();
                 return;
             }
@@ -3715,6 +4024,11 @@ public:
     bool retireSwap(const OriginalLegacySwapRequest *request,bool force,uint64_t confirmedTime=0) {
         if(!retirementEnabled(force))return false;
         if(!activateOnlyPendingSwap(request))return false;
+        LatchInjection *fault=nullptr;
+        const unsigned injection=latchDropped;
+        if(injection && currentLatchInjection().seq==seqOf(request) &&
+           confirmedTime && currentLatchInjection().confirmedAt==confirmedTime)
+            fault=&currentLatchInjection();
         scanReturnRetired(request);
         stat(11);note(6,-1,request);
         removeValidated(request);
@@ -3735,6 +4049,13 @@ public:
         pendingSwapTime=confirmedTime;
 #endif
         IOMobileFramebufferLegacy::completeCurrentSwap();
+        if(fault) {
+            const bool cleared=activeSwapRequest()==nullptr;
+            __atomic_store_n(&fault->currentCleared,unsigned(cleared),__ATOMIC_RELAXED);
+            __atomic_store_n(&fault->retiredAt,mach_absolute_time(),__ATOMIC_RELAXED);
+            __atomic_add_fetch(&fault->retirements,1,__ATOMIC_RELEASE);
+            if(cleared)__atomic_fetch_or(&gLatchStats[InjectionRecovered],injection,__ATOMIC_RELAXED);
+        }
         pendingSwapTime=0;
         pendingSwapAbsTime=0;
         if(ml && validatedCount()>8u)mlPruneStaleValidated();
@@ -3768,7 +4089,7 @@ public:
         native_legacy_swap_timeouts=native_legacy_swap_timeouts+1;
         disarmFenceWatch();
         if(fenceTimer)fenceTimer->cancelTimeout();
-        if(latchTimer)latchTimer->cancelTimeout();
+        cancelLatchTimers();
         if(latchRequest && phase1){Phase1Write update;obsInc(4);}
         latchRequest=nullptr;pendingSlot=-1;pendingE1={};
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
@@ -3801,7 +4122,7 @@ public:
         native_legacy_swap_timeouts=native_legacy_swap_timeouts+1;
         disarmFenceWatch();
         if(fenceTimer)fenceTimer->cancelTimeout();
-        if(latchTimer)latchTimer->cancelTimeout();
+        cancelLatchTimers();
         if(latchRequest && phase1){Phase1Write update;obsInc(4);}
         latchRequest=nullptr;pendingSlot=-1;pendingE1={};
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;

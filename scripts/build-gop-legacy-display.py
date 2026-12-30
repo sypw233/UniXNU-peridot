@@ -157,6 +157,10 @@ public:
   const OriginalLegacySwapRequest *request=nullptr;
   memcpy(&request,reinterpret_cast<const unsigned char *>(this)+{D['head']},sizeof(request));return request;
  }}
+ const OriginalLegacySwapRequest *activeSwapRequest() const {{
+  const OriginalLegacySwapRequest *request=nullptr;
+  memcpy(&request,reinterpret_cast<const unsigned char *>(this)+{D['current']},sizeof(request));return request;
+ }}
  const OriginalLegacySwapRequest *queuedAfter(const OriginalLegacySwapRequest *request) const {{
   const OriginalLegacySwapRequest *next=nullptr;
   if(!request)return nullptr;
@@ -514,6 +518,7 @@ else:
     manifest_path.write_text(manifest + chr(10))
     print(f'Archived {archive.name} ({cpp_cached} compile_cpp hits cached)')
 sources = [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
+           ROOT / 'drivers/GopFramebuffer/NativeLatchGuard.h',
            ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp', ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
            ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h', ABI_PATH,
            ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', ROOT / 'kits/peridot/LegacyDisplaySupport27.cpp',

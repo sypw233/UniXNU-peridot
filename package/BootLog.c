@@ -161,6 +161,8 @@ extern volatile uint32_t native_dpu_more[40] __attribute__((weak_import));
 extern volatile uint32_t native_ufs_dpu_smmu[24] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_surfaces[14] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
+extern int peridot_latch_timer_report(char *, size_t) __attribute__((weak_import));
+extern int peridot_latch_injection_report(char *, size_t) __attribute__((weak_import));
 extern volatile uint32_t native_adreno_tl_count __attribute__((weak_import));
 extern volatile uint32_t native_adreno_stall_log_count __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_log_count __attribute__((weak_import));
@@ -1695,6 +1697,13 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              &native_gop_wait_reasons ? native_gop_wait_reasons[0] : 0, &native_gop_wait_reasons ? native_gop_wait_reasons[1] : 0,
              &native_gop_wait_reasons ? native_gop_wait_reasons[2] : 0, &native_gop_wait_reasons ? native_gop_wait_reasons[3] : 0);
     at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_group_enabled(LogDisplay) && peridot_latch_timer_report) {
+    char row[640];
+    if (peridot_latch_timer_report(row, sizeof row) > 0)
+      at = put(out, at, cap, row, sizeof row);
+    if (peridot_latch_injection_report && peridot_latch_injection_report(row, sizeof row) > 0)
+      at = put(out, at, cap, row, sizeof row);
   }
   // The display streams in the apps SMMU as the boot loader left them (NativeUfs, sheng-dpu=2): per stream group|bank, SMR, S2CR, CBAR,
   // CBA2R, SCTLR, TTBR0, TCR, FSR.

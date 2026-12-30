@@ -289,6 +289,7 @@ configuration = [
   "configs/peridot_defconfig selects XNU_NATIVE_LEGACY_DISPLAY and keeps the peridot board kit display sources enabled.",
   "scripts/legacy-display-d17ap-24A446.json pins the observed D17AP 24A446 class slots, caller diversity and kernelcache digest used by build-gop-legacy-display.py.",
   "package/LegacyDisplayProbe.cpp and LegacyDisplaySupport27.cpp provide the board display probe and support code.",
+  "Single-layer MMIO scanout uses a second IOTimerEventSource on the display work loop to confirm CTL_FLUSH after a missing primary callback. Both paths require actual hardware confirmation before retiring the swap.",
 ]
 procedure = [
   "Run scripts/check-legacy-display-abi.py before rebuilding the display archive after an OS or component update.",

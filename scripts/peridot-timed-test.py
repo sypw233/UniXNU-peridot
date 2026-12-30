@@ -331,6 +331,7 @@ insert_optional_kernel_arg("log-power", r"log-power=1", "log-gpu=1")
 insert_optional_kernel_arg("log", r"log=[01]", "sheng-log=1")
 insert_optional_kernel_arg("boot-ui-trace", r"boot-ui-trace=1", "sheng-diag=1")
 insert_optional_kernel_arg("ca-free-wakeup", r"ca-free-wakeup=0", "log-gpu=1")
+insert_optional_kernel_arg("gop-latch-drop", r"gop-latch-drop=7", "dpu-scanout=2")
 insert_optional_kernel_arg(
     "peridot-panel-hz",
     r"peridot-panel-hz=(?:60|120)",

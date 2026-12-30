@@ -69,6 +69,6 @@ extern "C" void sheng_display_standby_notify(bool) {}
 extern "C" void sheng_display_standby_wait_awake(uint32_t) {}
 extern "C" void sheng_dpu_vblank_arm(bool) {}
 extern "C" uint64_t sheng_dpu_vblank_last_abs(void) {return 0;}
-extern "C" bool sheng_dpu_vblank_register(void *,void *) {return false;}
+extern "C" int sheng_dpu_vblank_register(void (*)(void *), void *) {return -1;}
 extern "C" void sheng_gpu_note_display_wait(uint32_t) {}
 extern "C" bool sheng_sched_has_active_gpu_render(void) {return false;}

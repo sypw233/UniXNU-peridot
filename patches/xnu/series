@@ -46,3 +46,4 @@ peridot-audio-hal-kobj.patch
 device/peridot-sensors-probe.patch
 # Batch 7: Iris VPU30/33 H.264 decoder probe hook (package/PeridotIris.cpp).
 device/peridot-iris-probe.patch
+device/peridot-latch-timer-trace.patch
