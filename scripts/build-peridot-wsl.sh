@@ -28,7 +28,7 @@ cp -a "$repo_dir/board.toml" "$repo_dir/components.toml" "$repo_dir/devices.toml
 for directory in configs profiles dts scripts patches tests package; do
     cp -a "$repo_dir/$directory/." "$build_dir/$directory/"
 done
-for driver in Adreno740 AdrenoMetal GopFramebuffer; do
+for driver in Adreno735 AdrenoMetal GopFramebuffer; do
     cp -a "$repo_dir/drivers/$driver/." "$build_dir/drivers/$driver/"
 done
 for kit in peridot AdrenoFirmware AdrenoPM4 ArmSmmu4K AirNir; do
@@ -38,6 +38,7 @@ mkdir -p "$build_dir/.cache/firmware/peridot-gpu"
 cp -a "$repo_dir/.cache/firmware/peridot-gpu/." "$build_dir/.cache/firmware/peridot-gpu/"
 cp "$repo_dir/kits/XnuPrelink/fileset_shape.py" "$build_dir/kits/XnuPrelink/"
 cp "$repo_dir/kits/XnuPrelink/fixtures/fileset-d17ap-24A446-symbols.json" "$build_dir/kits/XnuPrelink/fixtures/"
+cp "$repo_dir/kits/XnuPrelink/fixtures/fileset-24A446-v57ap-symbols.json" "$build_dir/kits/XnuPrelink/fixtures/"
 cp "$repo_dir/kits/XnuPrelink/fileset_match.py" "$build_dir/kits/XnuPrelink/fileset_match.py"
 cp "$repo_dir/kits/XnuPrelink/fileset_layout.py" "$build_dir/kits/XnuPrelink/fileset_layout.py"
 cp "$repo_dir/kits/XnuPrelink/fileset_segmented.py" "$build_dir/kits/XnuPrelink/fileset_segmented.py"

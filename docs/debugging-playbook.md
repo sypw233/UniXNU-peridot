@@ -1,15 +1,15 @@
 # peridot UniXNU iOS 27 最优化调试与修改手册
 
-本文档是持续演进的操作手册, 记录经真机与主机构建验证的高效定位, 修改, 构建与验证路径. 只要发现更优路径, 随时更新本文档.
+当前默认组合为 `donor/v57ap`、V57AP `24A446` 和 16 KiB CPU 页。构建前按[配套仓库说明](upstreaming.md)核对三仓版本。下文的耗时、地址和配对数量只适用于记录它们的镜像。
 
 ## 1. 安全边界与真机会话铁律
 
 - **仅临时启动**: 始终只用 `fastboot boot`, 严禁 `fastboot flash`, 不改动 `super`, `userdata`, `vbmeta` 或永久启动分区.
 - **唯一入口**: 所有真机测试统一通过 `scripts/peridot-timed-test.py` (工作目录必须是 `UniXNU-peridot` 根目录, 否则相对路径 `out/logs/unixnu-install.log` 会找不到).
-- **串号与摄像头**: `peridot` 串号 `cbaedb69`; 连接摄像头时附带 `--camera scripts\peridot-gridcam-hd.py --persistent-report`, 保留每轮完整帧与持久 BootLog, 绝不合并两者的投票.
+- **串号与摄像头**。按本轮实际设备传入 `--serial`，用 `--boot` 指定临时镜像的完整 SHA-256，`--artifact-dir` 指向镜像及配套 `entry.json` 所在目录。摄像头可选，用 `--camera scripts/peridot-gridcam-hd.py` 指定。`--persistent-report` 默认开启，保留完整帧和持久 BootLog，两种来源独立判读。
 - **判断硬复位 vs 菜单冻结**:
-  - BootLog 未变化只说明 XNU 尚未到达 `sheng-log` 写入阶段, 不代表设备没重启.
-  - 摄像头里残留的 UniXNU 菜单是旧 framebuffer 内容, 不是菜单冻结.
+  - BootLog 未变化时无法归属本轮启动。需核对基线、启动 ID、窗口头、解析结果和回收过程，再查摄像头等独立证据。
+  - 摄像头里的 UniXNU 菜单可能是旧 framebuffer 内容，单帧不能证明菜单冻结。
   - 通过 `adb shell getprop persist.sys.boot.reason.history` (出现 `bootloader,<ts>`) 与 `vendor.minidump.crash_reason` (`other_hardreset`) 判断是否真正发生过内核启动与复位.
 
 ## 2. 快速定位早期内核挂点 (二分法)
@@ -17,30 +17,34 @@
 当新镜像在写入持久 BootLog 之前就触发看门狗复位 (例如 `wd90/120` 下约 150s 回到 Android, 其中 120s 为 CPU1 绝对看门狗 + ~30s Android 启动):
 
 1. **利用 `--reset-symbol` 做函数级二分**:
-   - `scripts/build-peridot-entry.py` 支持 `--reset-symbol <sym> --reset-symbol-in <caller>` (不带前导下划线), 在 `<caller>` 调用 `<sym>` 返回后立刻触发 PSCI `SYSTEM_RESET`.
+   - 在 `scripts/build-peridot-entry.py` 的定时 fileset 探针中使用 `--reset-symbol <sym> --reset-symbol-in <caller>`，符号名不带前导下划线。该模式要求 `--fileset --timer --ipsw-trust --cpu-init 3 --progress-grid --checkpoint unmappedPanic --ufs-root`，启用 SMP 时另按第 10 节限定 CPU。复位点位于 `<caller>` 调用 `<sym>` 返回之后。
    - 正常到达并复位的轮次约 **53-57s** 回到 Android (`~20s` bootloader/内核前期 + `3s` 延迟 + `~30s` Android 启动); 未到达则在 **150s** 左右由 120s 绝对看门狗拉回.
    - 关键里程碑链: `mmu_enable` -> `arm_init` -> `PE_init_platform` -> `cpu_init` -> `processor_bootstrap` -> `arm_vm_init` (`vm_set_page_size` -> `arm_vm_prot_init` -> `set_mmu_ttb_alternate` -> `set_mmu_ttb` -> `pmap_bootstrap`) -> `kptimer_curcpu_up` -> `PE_init_cpu` -> `machine_startup`.
    - 注意调用顺序: 不要先测靠后的调用点再误判前置函数正常, 先用 `llvm-nm` + 直接解码 `bl` 指令列出函数内完整调用序列再二分.
 
 2. **排查 DEVELOPMENT vs RELEASE 差异**:
-   - 所有正常进入桌面的 UniXNU OS profile (`ipados-27.0.1-24A446`, `macos-27.3-26C5035r`, `ipados-26.5.2-23F84`, `ipados-17.7.11-21H461`) 均以 `DEVELOPMENT` (`build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf`) 作为 `kernel.prelink.kernel`, 而 `fileset-reference/mach.release.bcm2837.unstripped.noctf` 只用于 `--fileset-reference` 符号对齐.
+   - 对照所选 `profile.toml` 的 `[kernel.prelink] kernel`。当前 V57AP 选择 `build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf`，配对和符号对齐另用 `build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf`。
    - **已知致命陷阱**: 若误将 `kernel.prelink.kernel` 指向 `RELEASE` 内核, `osfmk/arm64/arm_vm_init.c` 的 `arm_vm_prot_init()` 会激活 `#if !(DEVELOPMENT || DEBUG)` 分支, 因 `DarwinBoot` 的 `PlaceImage()` 将 `TrustCache` 放在内核之后 (`trustCacheRegion > segLOWEST`), 触发无条件 `panic("TrustCache region is in an unexpected place")`, 并在 `_panic` 挂钩里静默等待 120s 看门狗.
 
 ## 3. WSL 构建与 Pairing-Pin 最优化流程
 
 - **避免 PowerShell -> WSL 引号破坏**: Windows PowerShell 传给 `wsl -e bash -lc '...'` 的多行脚本若含双引号/heredoc 会被 CreateProcess 吞引号. 复杂 WSL 命令一律写成 `.sh` / `.py` 脚本文件再 `wsl -e bash /mnt/...` 执行.
-- **保持两份源码同步**: 修改 `UniXNU` (如 `profiles/`, `patches/`, `scripts/`) 或 `UniXNU-peridot` (`scripts/patch-xnu-entry-probe.py`, `scripts/build-peridot-entry.py`) 后, 必须同步复制到 WSL 缓存树 `/home/sypw/.cache/peridot27/port/` 与 `/home/sypw/.cache/peridot27/helpers/aligned-pack/entry-root/pack/`.
-- **Pairing-Pin 快速 Rebase (避免重跑掉配对与 ApplePMGR 被 stub)**:
-  1. 重建 native 内核后, 先跑一次 Pass 1 `unixnu prelink` 生成新鲜 `kernel.map.json` (供共有函数获取最新 native 地址).
-  2. 以同 flavor (`DEVELOPMENT`) 的旧 pin (`aligned-kernel.map.json`) 为基底, 共有 key 取新鲜 native 地址, pin 独有 key 用 `llvm-nm-18` 在新 native 里唯一解析, 同时更新 `inputs.native_sha256` 与 **`reference_sha256`** (注意: 若漏更新 `reference_sha256`, `emit_prelink.py` 会直接丢弃缓存 map 并退回 ~427 stubbed!).
-  3. 同步写入 `aligned-kernel.map.json`, `kernel/kernel.map.json` 和 artifact map 后再跑 Pass 2 `unixnu prelink`, 验证 `unresolved closure references: 0; stubbed functions: ~92`.
+- 分开维护核心、SoC 和设备检出。改动组装树使用的源码后，从核心目录执行 `./unixnu tree -D ../UniXNU-peridot`，再核对 `status --json` 的 `output` 和 `profiles`。`scripts/build-peridot-wsl.sh` 用于旧的合并仓库，不能用来同步当前的三个仓库。
+- 预链接前，`board.toml` 的 `[kernel.prelink] pairing_pin_script` 调用 `scripts/ensure-pairing-pin.py`。V57AP 可以显式指定 `PERIDOT_PIN_DIR` 和 `PERIDOT_HELPER_MAP`，确认 pin、native 内核、kernelcache、reference 和 work map 属于同一次配套构建。没有 V57AP 专用目录时脚本会回退到默认 pin 目录。
+- 输入变化时按第 8 节核对 `scripts/repair-pairing-map.py` 的结果。只用符号名和旧 addend 重建 pin 可能错绑内部地址。检查碰撞、`inputs.native_sha256`、`inputs.kernelcache_sha256` 和 `reference_sha256`，另查预链接实际采用的 map。`--allow-mismatch` 允许继续使用工作 map，单凭进程返回成功无法确认 pin 已装入。
 
 ## 4. 真机迭代节奏优化
 
-- **快速验证轮 (默认)**: 打包时设 `PROBE_SHENG_AUTORESET=80 PROBE_WD_IDLE=90 PROBE_WD_MAX=120`, 兼顾 65s 诊断导出 (`sheng-diag-export=65`), 完整持久 BootLog 刷盘与 80s 自动回 Android, 单轮闭环 ~2 分钟.
-- **长程桌面/图形轮**: 确认早期启动与核心守护进程稳定后再放宽到 `sheng-autoreset=300` / `wd420/600` 观察 SpringBoard 与桌面交互.
+- `build-peridot-entry.py` 直接读取命令行选项。启用 `--sheng-log` 且未指定 `--sheng-autoreset` 时，默认 90 秒自动复位。旧脚本中的 `PROBE_*` 变量只有在调用方把它们展开为参数时才有效。
+- 调整前核对 `entry.json` 和第 10 节的约束。先验证持久日志归属，再延长桌面和图形观察窗口。
 - **优先参考已完成移植的 OS profile**: 遇到 iOS 27 用户态/AMFI/dyld/APFS/图形问题, 先对比 `../UniXNU/profiles/os/ipados-27.0.1-24A446/` 与 `macos-27.3-26C5035r/` 的补丁与配置, 复用上游已验证方案, 减少重复试错.
 
+
+### 120 Hz 单层直出停帧
+
+- 在新鲜 BootLog 中按连续槽核对 `[swap stats]`、`[latch timer]` 和队列头。屏幕静止时可以没有新 flip。队列一直有同一帧在途，且 flip、真实 latch 和退役计数都停滞，才是进度故障。
+- `primary post/gate/reject` 依次统计主定时器到期、拿到 gate 和被拒绝的投递。对照当前截止时间、取消计数和首次复查记录来区分丢投递、等 gate、旧代次以及 CTL_FLUSH 仍待硬件处理。独立定时器用同一个 gate，无法替持锁者解除阻塞。
+- `gop-latch-drop=7` 仅用于另打包的诊断轮，依次跳过第 54 次直出的初次 arm、第 55 次的主回调和第 267 次的细轮询重臂。通过条件是 `injected=7/7`、复查实读确认后退役，并继续翻帧。正常验收轮使用相同无注入镜像，保留两个各 320 秒的 120 Hz 连续抓包。
 
 ## 5. 致命异常与跨设备 ABI 快速排错
 
@@ -66,6 +70,8 @@
   - 通过 `apfs-fuse-local` 挂载 `043-70208-711.dmg` 后 (注意 DSC 路径带 `root/` 前缀), 用 `ipsw dyld a2s` 定位符号, 用 `ipsw dyld extract` 提取对应 dylib 再用 `kxbuild` 的 `llvm-objdump -d` 反汇编.
 
 ## 7. iOS 27 Hello、触控与无网格验证
+
+当前构建由 `scripts/peridot_donor.py` 读取 `PERIDOT_DONOR` 或 `UNIXNU_OS_PROFILE`。V57AP 对应 `scripts/hid-device-24A446-v57ap.json` 和 `scripts/legacy-display-24A446-v57ap.json`，未识别到配置时默认回退到 D17AP。以下地址、4 KiB 对齐和 HID 槽位来自 D17AP 记录，切换 donor 后应重新核对。
 
 1. **检查最终 ADT。** `build-peridot-entry.py` 应合并整个 `adt`，只取 `adt.chosen` 会漏掉 `adt.defaults.u32`。从镜像提取 `kernel.macho.adt`，逐项确认 `vmm-present` 和 `sleep-disabled` 都是 32 位整数 1。三份归档镜像 `cb03916513`、`137a998af2`、`7646316351` 均通过此检查。
 2. **核对可执行段边界。** 24A446 的 `__TEXT_EXEC` 从 `0xfffffff007310000` 重定位到 `0xfffffff00a17c000`，长度 `0xa20000`，按 4 KiB 对齐。触控与 HID 使用 `-Os` 控制体积。当前 51 条无名 `__TEXT,__cstring` 映射中，45 条在两端 NUL 边界完整匹配，其中 44 条在目标范围内唯一。另 6 条需逐项复查，重复字符串需结合上下文定位。
@@ -131,8 +137,10 @@ new_native = new_nm_symbol + (old_pin_native - old_nm_symbol)
 
 ## 10. 无人值守轮次参数建议（含自动复位）
 
+以下是 `scripts/build-peridot-entry.py` 的参数片段。定时轮以 `--fileset --ipsw-trust --cpu-init 3 --progress-grid --checkpoint unmappedPanic --ufs-root --sheng-log --sheng-diag` 为前提。`--sheng-autoreset` 必须小于 `--watchdog-idle`，非默认 `--sheng-diag-export` 要求开启 `--sheng-diag`。
+
 - **短诊断轮**（验证是否越过早期挂死）：`--timer --watchdog-idle 240 --watchdog-max 270 --watchdog-grace 15 --sheng-autoreset 220 --sheng-diag-export 180 --kernel-arg cpumask=0xfd`，约 4–5 分钟自动回到 fastboot/Android 并拉持久日志。
-- **长桌面轮**（验证桌面/图标/壁纸）：`--timer --watchdog-idle 430 --watchdog-max 460 --watchdog-grace 15 --sheng-autoreset 415 --sheng-diag-export 350 --kernel-arg cpumask=0xfd`，约 7–8 分钟自动复位；即使内核在任意早期位置挂死，CPU1 计时器在 kernel entry 已启动，460s 绝对看门狗会兜底拉回。
-- **8 核无看门狗轮**：仅在上面的 7 核 timer 轮已证明内核到达 SpringBoard 后再使用（`--panic-only`、无 `cpumask`，args 983 字节）；该轮若中途卡死无自动复位，需人工重启。
+- **长桌面轮**（验证桌面/图标/壁纸）：`--timer --watchdog-idle 430 --watchdog-max 460 --watchdog-grace 15 --sheng-autoreset 415 --sheng-diag-export 350 --kernel-arg cpumask=0xfd`，约 7–8 分钟自动复位。看门狗能否复位取决于是否已执行入口并成功启动计时器。
+- **8 核无 CPU1 看门狗轮**。仅在 7 核计时轮已证明内核到达 SpringBoard 后再使用 `--panic-only`，去掉 `--timer` 和 `cpumask`。若未到达软件自动复位路径，可能需要人工恢复。
 - **不要缩短 autoreset/export 间隔**：2026-12-28 探针轮把参数改成 `--sheng-diag-export 200 --sheng-autoreset 260` 后，200s 的 full-vfs 诊断导出改写 GPT 计数，`BootLog.c` 的 `h.gpt_last != h.gpt_open` 分支直接 `return`，跳过了 260s 的 autoreset，设备停在 Settings 无法自动回到 fastboot。已修复为“日志停止后仍等待并执行 sheng-autoreset”；在真机复验前，无人值守轮仍沿用已验证的 `415/350`（至少预留 60s 导出收尾），不要使用 260/200 这类紧缩组合。
 - 所有 timer 轮必须在 `board.toml`/`--kernel-arg` 显式带 `cpumask=0xfd`；已删除废弃的自动 `smp-skip-cpu=1` 兜底，缺少 `cpumask=`/`cpus=` 时 builder 直接报错，避免生成从未启动逻辑 CPU 的无效镜像。

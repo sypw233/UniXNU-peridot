@@ -21,21 +21,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-PIN_DIR = Path('/home/sypw/.cache/peridot27/helpers/pairing-pin')
-HELPER_MAP = Path('/home/sypw/.cache/peridot27/helpers/aligned-kernel.map.json')
+PIN_DIR = Path.home() / '.cache/peridot27/helpers/pairing-pin'
+V57AP_PIN_DIR = Path.home() / '.cache/peridot27/helpers/pairing-pin-v57ap'
+V57AP_KC_SHA256 = '349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3'
+HELPER_MAP = Path.home() / '.cache/peridot27/helpers/aligned-kernel.map.json'
+V57AP_HELPER_MAP = Path.home() / '.cache/peridot27/helpers/aligned-kernel-v57ap.map.json'
 DEFAULT_WORK_MAP = Path(
-    '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json'
+    Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json'
 )
 DEFAULT_NATIVE = Path(
-    '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
+    Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
     'ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
 )
-DEFAULT_KC = Path('/home/sypw/.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed')
-DEVICE_ART = Path(
-    '/mnt/f/other_project/UniXNU-peridot/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
-)
+DEFAULT_KC = Path.home() / '.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed'
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEVICE_ART = REPO_ROOT / 'out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 PORT_ART = Path(
-    '/home/sypw/.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
+    Path.home() / '.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 )
 
 
@@ -43,12 +45,12 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def pin_map_path() -> Path:
+def pin_map_path(pin_dir: Path) -> Path:
     for name in ('aligned-kernel.map.json', 'artifact-peridot-ios27-kernel.map.json'):
-        candidate = PIN_DIR / name
+        candidate = pin_dir / name
         if candidate.is_file():
             return candidate
-    raise SystemExit(f'pin map missing under {PIN_DIR}')
+    raise SystemExit(f'pin map missing under {pin_dir}')
 
 
 def main() -> int:
@@ -56,13 +58,28 @@ def main() -> int:
     parser.add_argument('--work-map', type=Path, default=DEFAULT_WORK_MAP)
     parser.add_argument('--native', type=Path, default=DEFAULT_NATIVE)
     parser.add_argument('--kernelcache', type=Path, default=DEFAULT_KC)
+    parser.add_argument('--pin-dir', type=Path,
+                        default=Path(os.environ['PERIDOT_PIN_DIR']) if os.environ.get('PERIDOT_PIN_DIR') else None)
+    parser.add_argument('--helper-map', type=Path,
+                        default=Path(os.environ['PERIDOT_HELPER_MAP']) if os.environ.get('PERIDOT_HELPER_MAP') else None)
     parser.add_argument('--allow-mismatch', action='store_true',
                         help='leave the work map alone when pin inputs do not match')
     parser.add_argument('--check-only', action='store_true',
                         help='report status without writing')
     args = parser.parse_args()
 
-    src = pin_map_path()
+    if not args.native.is_file():
+        raise SystemExit(f'native kernel missing: {args.native}')
+    if not args.kernelcache.is_file():
+        raise SystemExit(f'kernelcache missing: {args.kernelcache}')
+    kc_digest = sha256(args.kernelcache)
+    is_v57ap = kc_digest == V57AP_KC_SHA256 or 'v57ap' in str(args.work_map).lower()
+    if args.pin_dir is None:
+        args.pin_dir = V57AP_PIN_DIR if is_v57ap and V57AP_PIN_DIR.is_dir() else PIN_DIR
+    if args.helper_map is None:
+        args.helper_map = V57AP_HELPER_MAP if is_v57ap else HELPER_MAP
+
+    src = pin_map_path(args.pin_dir)
     payload = json.loads(src.read_text())
     inputs = payload.get('inputs') or {}
     if not args.native.is_file():
@@ -85,7 +102,7 @@ def main() -> int:
 
     if inputs != expected:
         print('pin inputs changed; rebasing pin from current fresh work map')
-        repair = Path('/mnt/f/other_project/UniXNU-peridot/scripts/repair-pairing-map.py')
+        repair = Path(__file__).resolve().parent / 'repair-pairing-map.py'
         tree = args.native.parents[4]
         reference = tree / 'build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf'
         matcher = tree / 'kits/XnuPrelink/fileset_match.py'
@@ -145,7 +162,7 @@ def main() -> int:
 
     args.work_map.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, args.work_map)
-    shutil.copy2(src, HELPER_MAP)
+    shutil.copy2(src, args.helper_map)
     for art in (DEVICE_ART, PORT_ART):
         art.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, art)

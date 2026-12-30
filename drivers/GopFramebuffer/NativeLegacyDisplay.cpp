@@ -7,6 +7,7 @@
 #include "OriginalLegacyFramebufferABI.h"
 #include "NativeGOPWire.h"
 #include "NativeHalfCodes.h"
+#include "NativeLatchGuard.h"
 #include "NativeLatchSchedule.h"
 #include "NativeScanReturn.h"
 #include "NativeSnapshotPin.h"
@@ -21,6 +22,7 @@
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IODeviceMemory.h>
 #include <kern/clock.h>
+#include <mach/vm_param.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
 #include <libkern/c++/OSData.h>
@@ -167,6 +169,101 @@ extern "C" { volatile uint32_t native_legacy_scan_return[3]; }
 extern "C" { volatile uint32_t native_legacy_frame_lag[8]; }
 /* Wave 3 R3-1 (2-stage PLL-aware latchTimer): [0] coarse_sleeps, [1] fine_polls, [2] coarse_overshoots. */
 extern "C" { volatile uint64_t native_legacy_latch_stats[3]; }
+
+namespace {
+// These counters are also written outside the display gate by the XNU timer
+// probe. The probe never dereferences the display owner.
+enum LatchTimerEvent { TimerPosted, TimerEntered, TimerRejected, TimerEventCount };
+struct LatchTimerTrace {
+    const IOTimerEventSource *source;
+    uint32_t count[TimerEventCount];
+};
+LatchTimerTrace gLatchTimerTrace[2]; // KernelHigh primary, WorkLoop guard
+enum LatchStat {
+    Started, PrimaryArmed, PrimaryRearmed, PrimaryErrors, GuardArmed, GuardErrors,
+    Cancelled, Revoked, GuardEntered, GuardChecked, GuardRecovered, HardwareLate,
+    HardwareStuck, OwnerLost, PowerOff, Injected, InjectionRecovered, RealLatch, RecoveryMaxUs, LatchStatCount
+};
+uint32_t gLatchStats[LatchStatCount];
+int gLatchArmFailure[2];
+uint64_t gLatchEpoch, gPrimaryDeadline, gGuardDeadline;
+struct LatchIncident {
+    uint64_t epoch, primaryDue, checkedAt;
+    uint32_t flush, primaryPosted, primaryEntered, primaryRejected;
+};
+LatchIncident gLatchIncident;
+bool gLatchIncidentPublished;
+struct LatchInjection {
+    uint64_t epoch, seq, droppedAt, confirmedAt, retiredAt, successor;
+    uint32_t dropFlush, confirmedFlush, retirements, currentCleared;
+};
+LatchInjection gLatchInjections[3];
+
+uint32_t latchCount(LatchStat stat) { return __atomic_load_n(&gLatchStats[stat], __ATOMIC_RELAXED); }
+void countLatch(LatchStat stat) { __atomic_add_fetch(&gLatchStats[stat], 1, __ATOMIC_RELAXED); }
+uint32_t latchEvents(LatchTimerEvent event, unsigned source = 0) {
+    return __atomic_load_n(&gLatchTimerTrace[source].count[event], __ATOMIC_RELAXED);
+}
+} // namespace
+
+extern "C" void peridot_latch_timer_event(const IOTimerEventSource *source, unsigned event) {
+    if(event>=TimerEventCount)return;
+    for(auto &trace:gLatchTimerTrace) {
+        if(source==__atomic_load_n(&trace.source,__ATOMIC_RELAXED)) {
+            __atomic_add_fetch(&trace.count[event],1,__ATOMIC_RELAXED);
+            return;
+        }
+    }
+}
+
+extern "C" int peridot_latch_timer_report(char *row, size_t capacity) {
+    if(!latchCount(Started))return 0;
+    const bool incident=__atomic_load_n(&gLatchIncidentPublished,__ATOMIC_ACQUIRE);
+    const LatchIncident first=incident?gLatchIncident:LatchIncident{};
+    return snprintf(row,capacity,
+        "[latch timer] epoch=%llu started=%u primary=%u/%u/%u post/gate/reject=%u/%u/%u due=%llu "
+        "guard=%u/%u post/gate=%u/%u due=%llu cancel/revoke=%u/%u "
+        "checked/entered/recovered=%u/%u/%u late/stuck=%u/%u owner/power=%u/%u "
+        "injected=%x/%x real=%u recovery_max_us=%u error_rc=%x/%x "
+        "first=%llu/%llu/%llu flush=%x primary_delta=%u/%u/%u",
+        __atomic_load_n(&gLatchEpoch,__ATOMIC_RELAXED),latchCount(Started),
+        latchCount(PrimaryArmed),latchCount(PrimaryRearmed),latchCount(PrimaryErrors),
+        latchEvents(TimerPosted),latchEvents(TimerEntered),latchEvents(TimerRejected),
+        __atomic_load_n(&gPrimaryDeadline,__ATOMIC_RELAXED),latchCount(GuardArmed),
+        latchCount(GuardErrors),latchEvents(TimerPosted,1),latchEvents(TimerEntered,1),
+        __atomic_load_n(&gGuardDeadline,__ATOMIC_RELAXED),latchCount(Cancelled),latchCount(Revoked),
+        latchCount(GuardChecked),latchCount(GuardEntered),latchCount(GuardRecovered),
+        latchCount(HardwareLate),latchCount(HardwareStuck),latchCount(OwnerLost),latchCount(PowerOff),
+        latchCount(Injected),latchCount(InjectionRecovered),latchCount(RealLatch),latchCount(RecoveryMaxUs),
+        unsigned(__atomic_load_n(&gLatchArmFailure[0],__ATOMIC_RELAXED)),
+        unsigned(__atomic_load_n(&gLatchArmFailure[1],__ATOMIC_RELAXED)),
+        first.epoch,first.primaryDue,first.checkedAt,first.flush,
+        first.primaryPosted,first.primaryEntered,first.primaryRejected);
+}
+
+extern "C" int peridot_latch_injection_report(char *row,size_t capacity) {
+    if(!latchCount(Injected))return 0;
+    size_t used=0;
+    for(unsigned i=0;i<3;++i) {
+        const auto &fault=gLatchInjections[i];
+        const uint64_t epoch=__atomic_load_n(&fault.epoch,__ATOMIC_ACQUIRE);
+        if(!epoch)continue;
+        const int n=snprintf(row+used,capacity-used,
+            "%s[latch injection] test=%u epoch=%llu seq=%llu drop=%llu flush=%x "
+            "checked=%llu flush=%x retire=%llu/%u clear=%u next=%llu",
+            used?"\n":"",i+1,epoch,fault.seq,fault.droppedAt,fault.dropFlush,
+            __atomic_load_n(&fault.confirmedAt,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.confirmedFlush,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.retiredAt,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.retirements,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.currentCleared,__ATOMIC_RELAXED),
+            __atomic_load_n(&fault.successor,__ATOMIC_RELAXED));
+        if(n<0)return n;
+        if(size_t(n)>=capacity-used)return int(capacity-1);
+        used+=size_t(n);
+    }
+    return int(used);
+}
 
 static inline uint16_t obs5Crc12(uint64_t top36) {
     uint16_t crc = 0;
@@ -411,6 +508,383 @@ extern "C" __attribute__((weak)) unsigned native_legacy_refresh_hz(void) {
 }
 // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
 extern "C" bool native_legacy_set_refresh_properties(void *display);
+/* PERIDOT_BATCH2_DFPS_120HZ: hardware DFPS VFP 120 Hz switch (boot-arg peridot-panel-hz=120).
+ * Ported from CheeseMashiro-UniXNU-peridot (6ccd308) without touching NativeDpuBackend zero-copy
+ * direct scanout, NativeLatchSchedule.h, NativeTimedPresent.h, or introducing CPU-copy DPU_DB.
+ * All state is file-scope static -> zero class layout, sizeof, C2 ctor, or vtable change.
+ * [0]=status(0=off,1=probe_only,2=already_120,3=unknown_panel,4=switch_ok,5=switch_err,6=dcs_err,7=flush_tmo)
+ * [1]=panelId(1=n16t_42_02_0a,2=n16t_42_0a_0c,3=n16t_36_0f_0b) [2]=intfOff [3]=dsiTotalBefore [4]=dsiTotalAfter
+ * [5]=hsyncCtl [6]=vsyncPerBefore [7]=vsyncPerAfter [8]=pfBefore [9]=pfAfter
+ * [10]=dispVStart [11]=dispVEnd [12]=hzBeforeX10 [13]=hzAfterX10 [14]=ctlIntfActive [15]=errDetail */
+extern "C" volatile uint64_t native_legacy_dfps[16];
+volatile uint64_t native_legacy_dfps[16] = {};
+/* Shared DSI0 TPG CMD-DMA lock exported by PeridotBacklight (Batch 3+4).
+ * Weak-imported so Batch 2A remains safe as a no-op when Batch 3+4 is absent;
+ * when present, serialize the active-window wait and full DCS sequence
+ * against backlight DCS writes to the single DSI0 controller (0x0AE94000). */
+extern "C" int native_dsi0_tpg_lock(void) __attribute__((weak_import));
+extern "C" void native_dsi0_tpg_unlock(void) __attribute__((weak_import));
+namespace {
+struct DfpsTpgGuard {
+    bool locked;
+    bool ok;
+    DfpsTpgGuard() : locked(false), ok(true) {
+        if (&native_dsi0_tpg_lock) {
+            if (!&native_dsi0_tpg_unlock) {
+                ok = false;
+            } else {
+                locked = (native_dsi0_tpg_lock() != 0);
+                ok = locked;
+            }
+        }
+    }
+    ~DfpsTpgGuard() {
+        if (locked && &native_dsi0_tpg_unlock) {
+            native_dsi0_tpg_unlock();
+        }
+    }
+    DfpsTpgGuard(const DfpsTpgGuard &) = delete;
+    DfpsTpgGuard &operator=(const DfpsTpgGuard &) = delete;
+};
+} // namespace
+static uint32_t gDpuIntfOff = 0u;
+static uint32_t gDpuActiveVTotal = 0u;
+static uint32_t gDpuActiveHz = 0u;
+static bool gDpuDfpsDone = false;
+
+static inline uint64_t dfpsNowUs() {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000ull;
+}
+
+static bool dfpsWaitFlushClearFine(volatile uint32_t *mdp, uint32_t ctlOff, uint32_t mask, uint32_t maxMs, uint64_t *outUs) {
+    const uint64_t t0 = dfpsNowUs();
+    for (unsigned i = 0; i < 10u; ++i) {
+        if ((mdp[(ctlOff + 0x18u) / 4u] & mask) == 0u) {
+            if (outUs) *outUs = dfpsNowUs() - t0;
+            return true;
+        }
+        IODelay(150);
+    }
+    for (unsigned ms = 0; ms < maxMs; ++ms) {
+        if ((mdp[(ctlOff + 0x18u) / 4u] & mask) == 0u) {
+            if (outUs) *outUs = dfpsNowUs() - t0;
+            return true;
+        }
+        IOSleep(1);
+    }
+    if ((mdp[(ctlOff + 0x18u) / 4u] & mask) == 0u) {
+        if (outUs) *outUs = dfpsNowUs() - t0;
+        return true;
+    }
+    if (outUs) *outUs = dfpsNowUs() - t0;
+    return false;
+}
+
+static inline uint32_t dfpsRd32(volatile uint32_t *base, uint32_t off) {
+    const uint32_t v = base[off / 4u];
+    __asm__ volatile("dsb ld" ::: "memory");
+    return v;
+}
+
+static inline void dfpsWr32(volatile uint32_t *base, uint32_t off, uint32_t val) {
+    __asm__ volatile("dsb st" ::: "memory");
+    base[off / 4u] = val;
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static bool dfpsSendDcsHs(volatile uint32_t *dsi, const uint8_t *payload, uint32_t wc) {
+    if (!dsi || !payload || wc == 0u || wc > 4u) return false;
+    bool idle = false;
+    for (uint32_t i = 0; i < 400u; ++i) {
+        if ((dfpsRd32(dsi, 0x008u) & 0x3u) == 0u) { idle = true; break; }
+        IODelay(50);
+    }
+    if (!idle) return false;
+    const uint32_t ctrl = dfpsRd32(dsi, 0x004u);
+    if ((ctrl & 0x1u) == 0u) return false;
+    if ((ctrl & 0x4u) == 0u) dfpsWr32(dsi, 0x004u, ctrl | 0x4u);
+    const uint32_t trig = dfpsRd32(dsi, 0x084u);
+    if ((trig & 0xFu) != 0x4u) dfpsWr32(dsi, 0x084u, (trig & ~0xFu) | 0x4u);
+
+    constexpr uint32_t kIntrMaskBits = 0x02220202u;
+    constexpr uint32_t kTpgFifoBits  = 0x00030006u;
+    const uint32_t intr0 = dfpsRd32(dsi, 0x110u);
+    dfpsWr32(dsi, 0x110u, (intr0 & kIntrMaskBits) | 0x1u);
+    dfpsWr32(dsi, 0x03Cu, 0x10000000u); /* Embedded HS */
+    dfpsWr32(dsi, 0x04Cu, 8u);          /* 8-byte embedded TPG packet */
+
+    const uint32_t tpg0 = dfpsRd32(dsi, 0x15Cu);
+    if ((tpg0 & kTpgFifoBits) != 0u) dfpsWr32(dsi, 0x15Cu, tpg0 & ~kTpgFifoBits);
+    dfpsWr32(dsi, 0x15Cu, (tpg0 & ~kTpgFifoBits) | kTpgFifoBits);
+
+    uint32_t w1 = 0u;
+    for (uint32_t i = 0; i < wc; ++i) {
+        w1 |= (static_cast<uint32_t>(payload[i]) << (i * 8u));
+    }
+    const uint32_t w0 = 0xC0390000u | wc;
+    dfpsWr32(dsi, 0x17Cu, w0);
+    dfpsWr32(dsi, 0x17Cu, w1);
+    dfpsWr32(dsi, 0x090u, 1u); /* TRIG_DMA */
+
+    bool done = false;
+    for (uint32_t i = 0; i < 250u; ++i) {
+        if ((dfpsRd32(dsi, 0x110u) & 0x1u) != 0u) {
+            done = true;
+            break;
+        }
+        IODelay(100);
+    }
+    const uint32_t intr1 = dfpsRd32(dsi, 0x110u);
+    if (done) dfpsWr32(dsi, 0x110u, (intr1 & kIntrMaskBits) | 0x1u);
+    dfpsWr32(dsi, 0x15Cu, dfpsRd32(dsi, 0x15Cu) & ~kTpgFifoBits);
+    return done;
+}
+
+static uint64_t dfpsMeasureHzX10(volatile uint32_t *mdp, uint32_t intfOff, uint32_t ms) {
+    if (!mdp || intfOff == 0u || ms == 0u) return 0ull;
+    if ((mdp[(intfOff + 0x0A8u) / 4u] & 0x3u) == 0u) {
+        mdp[(intfOff + 0x0A8u) / 4u] = 0x3u;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    const uint32_t f0 = mdp[(intfOff + 0x0ACu) / 4u];
+    const uint64_t t0 = dfpsNowUs();
+    IOSleep(ms);
+    const uint32_t f1 = mdp[(intfOff + 0x0ACu) / 4u];
+    const uint64_t dt = dfpsNowUs() - t0;
+    if (dt == 0ull || f1 <= f0) return 0ull;
+    return (static_cast<uint64_t>(f1 - f0) * 10000000ull) / dt;
+}
+
+static void nativeLegacyDpuDfpsSwitch120(volatile uint32_t *mdp) {
+    if (gDpuDfpsDone || !mdp) return;
+    gDpuDfpsDone = true;
+
+    unsigned wantHz = 0u;
+    PE_parse_boot_argn("peridot-panel-hz", &wantHz, sizeof(wantHz));
+    /* A requested 120 Hz switch fails safe to 60 Hz: every early return below
+     * (probe error, unknown panel, DCS/flush failure) keeps the panel's 60 Hz
+     * timing, so the vsync tick, IOMFBDisplayRefresh and backend start must
+     * not keep advertising 120 Hz. Success paths set gDpuActiveHz = 120u. */
+    if (wantHz == 120u) {
+        gDpuActiveHz = 60u;
+    }
+
+    /* Find active DSI INTF block (SM8635/DPU 10.x: INTF_1=0x35000, INTF_2=0x36000). */
+    const uint32_t intfCands[2] = {0x35000u, 0x36000u};
+    const uint32_t intfBits[2]  = {1u << 1, 1u << 2};
+    uint32_t intfOff = 0u;
+    uint32_t intfBit = 0u;
+    for (unsigned i = 0; i < 2u; ++i) {
+        if ((mdp[(intfCands[i] + 0x000u) / 4u] & 1u) != 0u) {
+            intfOff = intfCands[i];
+            intfBit = intfBits[i];
+            break;
+        }
+    }
+    native_legacy_dfps[2] = intfOff;
+    if (intfOff == 0u) {
+        native_legacy_dfps[0] = 5ull;
+        native_legacy_dfps[15] = 0x01ull;
+        return;
+    }
+    gDpuIntfOff = intfOff;
+
+    /* Match active CTL block (default CTL_0=0x15000) driving this INTF. */
+    uint32_t ctlOff = 0x15000u;
+    const uint32_t ctlCands[3] = {0x15000u, 0x16000u, 0x17000u};
+    for (unsigned i = 0; i < 3u; ++i) {
+        if ((mdp[(ctlCands[i] + 0x0F4u) / 4u] & intfBit) != 0u) {
+            ctlOff = ctlCands[i];
+            break;
+        }
+    }
+
+    IODeviceMemory *dsiMem = IODeviceMemory::withRange(0x0AE94000ull, 0x1000ull);
+    IOMemoryMap *dsiMap = dsiMem ? dsiMem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (dsiMem) dsiMem->release();
+    if (!dsiMap || !dsiMap->getVirtualAddress()) {
+        OSSafeReleaseNULL(dsiMap);
+        native_legacy_dfps[0] = 5ull;
+        native_legacy_dfps[15] = 0x02ull;
+        return;
+    }
+    volatile uint32_t *dsi = reinterpret_cast<volatile uint32_t *>(dsiMap->getVirtualAddress());
+    const uint32_t dsiVer = dfpsRd32(dsi, 0x000u);
+    const uint32_t dsiCtrl = dfpsRd32(dsi, 0x004u);
+    if ((dsiVer & 0xFFFF0000u) != 0x20080000u || (dsiCtrl & 0x3u) != 0x3u) {
+        native_legacy_dfps[0] = 5ull;
+        native_legacy_dfps[15] = (static_cast<uint64_t>(dsiVer) << 32) | dsiCtrl;
+        dsiMap->release();
+        return;
+    }
+
+    const uint32_t dsiTotal = dfpsRd32(dsi, 0x02Cu); /* DSI_VIDEO_MODE_TOTAL: ((v_total-1)<<16)|(h_total-1) */
+    const uint32_t rawVTotal = (dsiTotal >> 16) & 0xFFFFu;
+    const uint32_t curVTotal = rawVTotal + 1u;
+    const uint32_t curHTotal = dsiTotal & 0xFFFFu;
+    const uint32_t intfCfg = mdp[(intfOff + 0x004u) / 4u];
+    const uint32_t hsyncCtl = mdp[(intfOff + 0x008u) / 4u];
+    const uint32_t hsyncPer = hsyncCtl >> 16;
+    const uint32_t vsyncPer0 = mdp[(intfOff + 0x00Cu) / 4u];
+    const uint32_t dispVStart = mdp[(intfOff + 0x01Cu) / 4u];
+    const uint32_t dispVEnd = mdp[(intfOff + 0x024u) / 4u];
+    const uint32_t pfStart0 = mdp[(intfOff + 0x170u) / 4u];
+    const uint32_t ctlIntfActive = mdp[(ctlOff + 0x0F4u) / 4u];
+
+    native_legacy_dfps[3] = dsiTotal;
+    native_legacy_dfps[4] = dsiTotal;
+    native_legacy_dfps[5] = hsyncCtl;
+    native_legacy_dfps[6] = vsyncPer0;
+    native_legacy_dfps[7] = vsyncPer0;
+    native_legacy_dfps[8] = pfStart0;
+    native_legacy_dfps[9] = pfStart0;
+    native_legacy_dfps[10] = dispVStart;
+    native_legacy_dfps[11] = dispVEnd;
+    native_legacy_dfps[14] = ctlIntfActive;
+
+    gDpuActiveVTotal = curVTotal;
+    native_legacy_dfps[12] = dfpsMeasureHzX10(mdp, intfOff, 50u);
+    native_legacy_dfps[13] = native_legacy_dfps[12];
+
+    if (wantHz != 120u) {
+        native_legacy_dfps[0] = 1ull; /* probe-only */
+        dsiMap->release();
+        return;
+    }
+
+    uint64_t panelId = 0ull;
+    uint32_t newVTotal = 0u;
+    if (curVTotal == 5568u) {
+        panelId = 1ull; newVTotal = 2784u; /* n16t_42_02_0a */
+    } else if (curVTotal == 5600u) {
+        panelId = 2ull; newVTotal = 2800u; /* n16t_42_0a_0c */
+    } else if (curVTotal == 5632u) {
+        panelId = 3ull; newVTotal = 2816u; /* n16t_36_0f_0b (Tianma) */
+    } else if (curVTotal == 2784u || curVTotal == 2800u || curVTotal == 2816u) {
+        panelId = (curVTotal == 2784u) ? 1ull : ((curVTotal == 2800u) ? 2ull : 3ull);
+        gDpuActiveHz = 120u;
+        native_legacy_dfps[1] = panelId;
+        native_legacy_dfps[0] = 2ull; /* already 120Hz */
+        dsiMap->release();
+        return;
+    } else {
+        native_legacy_dfps[0] = 3ull; /* unknown panel */
+        native_legacy_dfps[15] = 0x30ull | (static_cast<uint64_t>(curVTotal) << 16);
+        dsiMap->release();
+        return;
+    }
+    native_legacy_dfps[1] = panelId;
+
+    if (hsyncPer == 0u) {
+        native_legacy_dfps[0] = 3ull;
+        native_legacy_dfps[15] = 0x10ull;
+        dsiMap->release();
+        return;
+    }
+    if (vsyncPer0 != curVTotal * hsyncPer) {
+        native_legacy_dfps[0] = 3ull;
+        native_legacy_dfps[15] = 0x20ull;
+        dsiMap->release();
+        return;
+    }
+
+    bool dcsOk = false;
+    uint32_t failStep = 0u;
+    {
+        /* Hold the shared DSI0 TPG lock across the active-window wait and the
+         * entire DCS sequence so panelId == 2's unlock/switch/lock sequence is
+         * atomic with respect to PeridotBacklight DCS writes. */
+        const DfpsTpgGuard tpgGuard;
+        if (!tpgGuard.ok) {
+            native_legacy_dfps[0] = 6ull; /* dcs_err */
+            native_legacy_dfps[15] = 0xD000u | 0xFEu;
+            dsiMap->release();
+            return;
+        }
+
+        /* Wait up to 20ms for safe active scanout window (lines 100..2000) & idle CMD DMA. */
+        for (unsigned i = 0; i < 400u; ++i) {
+            const uint32_t line = mdp[(intfOff + 0x0B0u) / 4u] & 0xFFFFu;
+            if (line >= 100u && line <= 2000u && (dfpsRd32(dsi, 0x008u) & 0x3u) == 0u) {
+                break;
+            }
+            IODelay(50);
+        }
+
+        /* Send panel-specific DCS HS refresh-rate command sequence. */
+        if (panelId == 1ull) {
+            const uint8_t c0[2] = {0x2Fu, 0x00u};
+            dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
+            failStep = 1u;
+        } else if (panelId == 2ull) {
+            const uint8_t c0[3] = {0xF0u, 0x5Au, 0x5Au};
+            const uint8_t c1[2] = {0x60u, 0x00u};
+            const uint8_t c2[2] = {0xF7u, 0x0Fu};
+            const uint8_t c3[3] = {0xF0u, 0xA5u, 0xA5u};
+            dcsOk = dfpsSendDcsHs(dsi, c0, 3u); failStep = 1u;
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c1, 2u); failStep = 2u; }
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c2, 2u); failStep = 3u; }
+            if (dcsOk) { dcsOk = dfpsSendDcsHs(dsi, c3, 3u); failStep = 4u; }
+        } else {
+            const uint8_t c0[2] = {0x48u, 0x03u}; /* n16t_36_0f_0b (Tianma) */
+            dcsOk = dfpsSendDcsHs(dsi, c0, 2u);
+            failStep = 1u;
+        }
+    }
+    if (!dcsOk) {
+        native_legacy_dfps[0] = 6ull; /* dcs_err */
+        native_legacy_dfps[15] = 0xD000u | failStep;
+        dsiMap->release();
+        return;
+    }
+
+    /* Update DSI0 video-mode total (double-buffered; register stores (v_total - 1)). */
+    const uint32_t newDsiTotal = ((newVTotal - 1u) << 16) | curHTotal;
+    dfpsWr32(dsi, 0x1E8u, 1u);          /* DSI_DSI_TIMING_DB_MODE */
+    dfpsWr32(dsi, 0x02Cu, newDsiTotal); /* DSI_VIDEO_MODE_TOTAL */
+    dfpsWr32(dsi, 0x1E4u, 1u);          /* DSI_DSI_TIMING_FLUSH */
+
+    /* Update DPU INTF timing + programmable fetch start only if out of 120Hz range. */
+    const uint32_t newVsyncPer = newVTotal * hsyncPer;
+    mdp[(intfOff + 0x00Cu) / 4u] = newVsyncPer;
+    uint32_t newPf = pfStart0;
+    if ((intfCfg & (1u << 31)) != 0u && pfStart0 > 0u) {
+        if (pfStart0 <= dispVEnd || pfStart0 + 2u * hsyncPer >= newVsyncPer) {
+            const uint32_t oldPfLine = pfStart0 / hsyncPer;
+            const uint32_t oldPfLines = (oldPfLine < curVTotal) ? (curVTotal - oldPfLine) : 16u;
+            const uint32_t activeEndLine = (dispVEnd + 1u) / hsyncPer;
+            const uint32_t newVfp = (newVTotal > activeEndLine) ? (newVTotal - activeEndLine) : 4u;
+            const uint32_t maxPf = (newVfp > 4u) ? (newVfp - 2u) : 2u;
+            const uint32_t pfLines = (oldPfLines < maxPf) ? oldPfLines : maxPf;
+            newPf = (newVTotal - pfLines) * hsyncPer + 1u;
+            if (newPf <= dispVEnd + hsyncPer) {
+                newPf = dispVEnd + hsyncPer + 1u;
+            }
+            mdp[(intfOff + 0x170u) / 4u] = newPf;
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    mdp[(ctlOff + 0x110u) / 4u] = intfBit; /* CTL_INTF_FLUSH */
+    __asm__ volatile("dsb sy" ::: "memory");
+    mdp[(ctlOff + 0x018u) / 4u] = (1u << 31); /* CTL_FLUSH INTF_IDX */
+    __asm__ volatile("dsb sy" ::: "memory");
+
+    const bool flushOk = dfpsWaitFlushClearFine(mdp, ctlOff, (1u << 31), 35u, nullptr);
+    dfpsWr32(dsi, 0x1E8u, 0u);          /* Clear DSI_DSI_TIMING_DB_MODE */
+    IOSleep(20);
+    const uint64_t hzAfterX10 = dfpsMeasureHzX10(mdp, intfOff, 50u);
+
+    native_legacy_dfps[4] = dfpsRd32(dsi, 0x02Cu);
+    native_legacy_dfps[7] = mdp[(intfOff + 0x00Cu) / 4u];
+    native_legacy_dfps[9] = newPf;
+    native_legacy_dfps[13] = hzAfterX10;
+    gDpuActiveVTotal = (flushOk && hzAfterX10 >= 1000ull) ? newVTotal : curVTotal;
+    gDpuActiveHz = (flushOk && hzAfterX10 >= 1000ull) ? 120u : 60u;
+    native_legacy_dfps[0] = flushOk ? 4ull : 7ull;
+    dsiMap->release();
+}
 extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
 extern "C" uint64_t mach_continuous_time(void);
 extern "C" void flush_dcache64(addr64_t addr,unsigned count,int phys);
@@ -1038,6 +1512,13 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     volatile uint32_t *mdp=nullptr;
     uint64_t *directPages=nullptr;
     IOTimerEventSource *latchTimer=nullptr;
+    // IOKit zero-allocates the display. Keep initialization out of the
+    // constructor so the original framebuffer binding still fits its window.
+    IOTimerEventSource *latchGuardTimer;
+    native_latch::Guard latchGuard;
+    uint32_t latchPrimaryBaseline[TimerEventCount];
+    unsigned latchDropTest,latchDropped;
+    bool displayStopping,latchPowerOff,latchLateRecorded,latchGuardArmed;
     const OriginalLegacySwapRequest *latchRequest=nullptr;
     uint64_t latchStart=0,directClock=0,lastConfirmedLatchUs=0,obsValidatedUs=0;
     uint64_t pendingFlipSubmitUs=0,pendingContentHash=0,prevConfirmedHash=0;
@@ -1198,6 +1679,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         static_cast<NativeLegacyDisplay *>(owner)->hwVblankTick();
     }
     void hwVblankTick() {
+        if(displayStopping)return;
         const uint64_t hwTs=(&sheng_dpu_vblank_last_abs)?sheng_dpu_vblank_last_abs():0;
         const uint64_t now=hwTs?hwTs:mach_absolute_time();
         if(gopVsyncPll)vsyncPllAnchor=now;
@@ -1250,10 +1732,12 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         return false;
 #endif
     }
+    // The current Adreno backend needs 4 KiB CPU pages. On 16 KiB use the
+    // single-layer GOP copy path for synchronous software-rendered surfaces.
     uint32_t desiredDirectLayers(const NativeDpuBackendOps **outOps=nullptr) const {
         if(outOps)*outOps=nullptr;
         unsigned mode=2;nativeLegacyBootArg("dpu-scanout","sheng-dpu-scanout",&mode,sizeof(mode));
-        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return 1u;
+        if(page_size==16384 || mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return 1u;
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
         if(!ops || !(ops->capabilities & native_dpu::kCapMultiLayer))return 1u;
         unsigned dpuLayers=0;
@@ -1291,7 +1775,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     void startDirect() {
         unsigned mode=2;nativeLegacyBootArg("dpu-scanout","sheng-dpu-scanout",&mode,sizeof(mode));
-        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
+        if(page_size==16384 || mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
         IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);
@@ -1299,20 +1783,37 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(memory)memory->release();
         IOWorkLoop *loop=getWorkLoop();
         latchTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::latchFired):nullptr;
+        latchGuardTimer=loop?IOTimerEventSource::timerEventSource(kIOTimerEventSourceOptionsPriorityWorkLoop,
+                                                               this,&NativeLegacyDisplay::latchGuardFired):nullptr;
         fenceTimer=loop?IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired):nullptr;
         const bool addedFence=fenceTimer && loop && loop->addEventSource(fenceTimer)==kIOReturnSuccess;
         const bool addedLatch=addedFence && latchTimer && loop->addEventSource(latchTimer)==kIOReturnSuccess;
-        if(!mdpMap || !addedLatch) {
+        const bool addedGuard=addedLatch && latchGuardTimer && loop->addEventSource(latchGuardTimer)==kIOReturnSuccess;
+        if(!mdpMap || !addedGuard) {
+            if(addedGuard)loop->removeEventSource(latchGuardTimer);
             if(addedLatch)loop->removeEventSource(latchTimer);
             if(addedFence)loop->removeEventSource(fenceTimer);
-            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
+            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchGuardTimer);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
         mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
+        // PERIDOT_BATCH2_DFPS_120HZ: switch the panel to 120 Hz VFP once, while the panel is awake and
+        // before the backend starts, any refresh property is published or startVsync() arms the tick.
+        const bool dfpsReady=__atomic_load_n(&native_legacy_panel_off,__ATOMIC_ACQUIRE)==0u && !gPanelBlanked;
+        if(dfpsReady) {
+            nativeLegacyDpuDfpsSwitch120(mdp);
+            if(gDpuActiveHz && gDpuActiveHz!=vsyncHz && vsyncTimer) {
+                nanoseconds_to_absolutetime(1000000000ull/gDpuActiveHz,&vsyncInterval);
+                nanoseconds_to_absolutetime(500000ull,&vsyncPllMaxSlew);
+                if(vsyncInterval && vsyncPllMaxSlew>vsyncInterval/4)vsyncPllMaxSlew=vsyncInterval/4;
+                vsyncHz=gDpuActiveHz;
+            }
+        }
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
         if(ops) {
             uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
-            if(ops->start && ops->start(ops->context,w,h,vsyncHz?vsyncHz:native_legacy_refresh_hz())) {
+            const unsigned effHz=gDpuActiveHz?gDpuActiveHz:(vsyncHz?vsyncHz:native_legacy_refresh_hz());
+            if(ops->start && ops->start(ops->context,w,h,effHz)) {
                 backendActive=true;
             }
         }
@@ -1329,9 +1830,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(!directPages) {
             if(backendActive && ops && ops->stop)ops->stop(ops->context);
             backendActive=false;
+            loop->removeEventSource(latchGuardTimer);
             loop->removeEventSource(latchTimer);
             loop->removeEventSource(fenceTimer);
-            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
+            OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchGuardTimer);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
             mdp=nullptr;
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
@@ -1361,6 +1863,11 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             }
         } else {
             publishOneLayer();removeProperty("IOMFBDisableFlip");
+        }
+        if(!ml && !backendActive) {
+            __atomic_store_n(&gLatchTimerTrace[0].source,latchTimer,__ATOMIC_RELAXED);
+            __atomic_store_n(&gLatchTimerTrace[1].source,latchGuardTimer,__ATOMIC_RELAXED);
+            PE_parse_boot_argn("gop-latch-drop",&latchDropTest,sizeof(latchDropTest));
         }
         unsigned sfMode=1;PE_parse_boot_argn("gop-surface-fence",&sfMode,sizeof(sfMode));
         gopSurfaceFence=(sfMode!=0);
@@ -2040,6 +2547,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick(false);}
     void fenceTick(bool fromIrq=false) {
+        if(displayStopping)return;
         if(!fenceFor && !stagedRequest && !transferred)return;
         if(fromIrq) {
             if(fenceTimer)fenceTimer->cancelTimeout();
@@ -2082,6 +2590,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         clearStaged();
         native_legacy_swap_stage(1);
         flip(directSlots[slot].iova,stride,&directSlots[slot]);directBoot=false;
+        latchStart=mach_absolute_time();
         native_legacy_direct[0]=native_legacy_direct[0]+1;countFormat(5);
         if(phase1) {
             Phase1Write update;
@@ -2095,7 +2604,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
         stat(9);note(4,slot,request);noteFlipDelay(request);
         shadowValid=false;pendingSlot=slot;latchRequest=request;transferred=true;
-        latchStart=mach_absolute_time();armLatchTimer(true);
+        armLatchTimer(true);
         if(gopDirectPipeline)tryStageNext();
     }
     void advanceStagedFence() {
@@ -2149,43 +2658,156 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         noteScanTaken(next,directSlots[slot].memory);
         advanceStagedFence();
     }
-    void armLatchTimer(bool initial) {
-        if(!latchTimer)return;
-        if(!gopVsyncPll) {
-            latchCoarseWake=false;
-            latchTimer->setTimeoutUS(500);
-            return;
+    static uint64_t latchDelay(unsigned us) {
+        uint64_t abs=0;nanoseconds_to_absolutetime(uint64_t(us)*1000,&abs);
+        return abs;
+    }
+    bool armLatchSource(IOTimerEventSource *timer,uint64_t deadline,unsigned source) {
+        const IOReturn rc=timer->isEnabled()?timer->wakeAtTime(deadline):kIOReturnNotReady;
+        if(rc==kIOReturnSuccess)return true;
+        __atomic_store_n(&gLatchArmFailure[source],rc,__ATOMIC_RELAXED);
+        return false;
+    }
+    void armLatchGuard(uint64_t deadline) {
+        latchGuard.due=deadline;
+        __atomic_store_n(&gGuardDeadline,deadline,__ATOMIC_RELAXED);
+        latchGuardArmed=armLatchSource(latchGuardTimer,deadline,1);
+        countLatch(latchGuardArmed?GuardArmed:GuardErrors);
+    }
+    void cancelLatchTimers(bool retired=false) {
+        if(latchGuard.active) {
+            latchGuard.revoke();
+            latchGuardArmed=false;
+            __atomic_store_n(&gPrimaryDeadline,0,__ATOMIC_RELAXED);
+            __atomic_store_n(&gGuardDeadline,0,__ATOMIC_RELAXED);
+            countLatch(retired?Cancelled:Revoked);
+            latchGuardTimer->cancelTimeout();
         }
+        if(latchTimer)latchTimer->cancelTimeout();
+    }
+    LatchInjection &currentLatchInjection() { return gLatchInjections[__builtin_ctz(latchDropped)]; }
+    bool latchDrop(unsigned phase,uint32_t flush=UINT32_MAX) {
+        // Diagnostic boot only. Drop one initial arm, one action, and one
+        // fine rearm on different flips so the guard handles each independently.
+        const unsigned targets[]={54,55,267};
+        const unsigned bit=1u<<phase;
+        if(!(latchDropTest&bit) || latchGuard.epoch!=targets[phase])return false;
+        latchDropTest&=~bit;
+        latchDropped=bit;
+        auto &fault=currentLatchInjection();
+        fault.seq=seqOf(latchRequest);
+        fault.dropFlush=flush;
+        fault.droppedAt=mach_absolute_time();
+        __atomic_store_n(&fault.epoch,latchGuard.epoch,__ATOMIC_RELEASE);
+        __atomic_fetch_or(&gLatchStats[Injected],bit,__ATOMIC_RELAXED);
+        return true;
+    }
+    void armLatchTimer(bool initial,uint32_t pendingFlush=UINT32_MAX) {
+        if(!latchTimer || displayStopping)return;
         const uint64_t now=mach_absolute_time();
+        if(initial && !ml && !backendActive) {
+            const unsigned hz=vsyncHz?vsyncHz:native_legacy_refresh_hz();
+            latchGuard.begin(latchStart+latchDelay(hz>=100?20000:40000));
+            if(latchDropped && currentLatchInjection().retirements)
+                __atomic_store_n(&currentLatchInjection().successor,latchGuard.epoch,__ATOMIC_RELAXED);
+            latchLateRecorded=false;
+            latchDropped=0;
+            countLatch(Started);
+            __atomic_store_n(&gLatchEpoch,latchGuard.epoch,__ATOMIC_RELAXED);
+            armLatchGuard(latchGuard.due);
+        }
         const native_latch::Config cfg={gopVsyncPll,gopLatch2Stage,vsyncInterval,latchLeadAbs,latchPollAbs};
-        const native_latch::Plan plan=native_latch::planArm(cfg,vsyncPllAnchor,now,initial);
+        // On the fine-rearm test flip, start with a fine poll to sample the
+        // hardware before the next boundary where possible.
+        const bool earlyTestPoll=initial && (latchDropTest&4u) && latchGuard.epoch==267;
+        const native_latch::Plan plan=native_latch::planArm(cfg,vsyncPllAnchor,now,initial && !earlyTestPoll);
+        uint64_t deadline=plan.deadline;
         latchCoarseWake=plan.coarseWake;
         switch(plan.mode) {
         case native_latch::Mode::LegacyTimeout500US:
-            latchTimer->setTimeoutUS(500);
+            deadline=now+latchDelay(500);
             break;
         case native_latch::Mode::CoarseWakeAt:
             ++latchCoarseSleeps;
             __atomic_store_n(&native_legacy_latch_stats[0],latchCoarseSleeps,__ATOMIC_RELAXED);
-            latchTimer->wakeAtTime(plan.deadline);
             break;
         case native_latch::Mode::FineWakeAt:
-            ++latchFinePolls;
-            __atomic_store_n(&native_legacy_latch_stats[1],latchFinePolls,__ATOMIC_RELAXED);
-            latchTimer->wakeAtTime(plan.deadline);
-            break;
         case native_latch::Mode::FineTimeout150US:
             ++latchFinePolls;
             __atomic_store_n(&native_legacy_latch_stats[1],latchFinePolls,__ATOMIC_RELAXED);
-            latchTimer->setTimeoutUS(150);
+            if(!deadline)deadline=now+latchDelay(150);
             break;
         }
+        if(!latchGuard.active) {
+            latchTimer->wakeAtTime(deadline);
+            return;
+        }
+        latchGuard.primaryDue=deadline;
+        __atomic_store_n(&gPrimaryDeadline,deadline,__ATOMIC_RELAXED);
+        // Baselines identify the post/gate/reject counts for the last arm,
+        // rather than folding earlier fine polls into the failure record.
+        for(unsigned i=0;i<TimerEventCount;++i)latchPrimaryBaseline[i]=latchEvents(LatchTimerEvent(i));
+        if(latchDrop(initial?0:2,pendingFlush))return;
+        if(armLatchSource(latchTimer,deadline,0)) {
+            countLatch(initial?PrimaryArmed:PrimaryRearmed);
+            if(!latchGuardArmed)armLatchGuard(latchGuard.due);
+        } else {
+            countLatch(PrimaryErrors);
+            const uint64_t retry=now+latchDelay(1000);
+            if(!latchGuardArmed || retry<latchGuard.due)armLatchGuard(retry);
+        }
     }
-    static void latchFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->latchTick();}
-    void latchTick() {
-        if(!latchRequest)return;
+    static void latchFired(OSObject *owner,IOTimerEventSource *) {
+        auto *d=static_cast<NativeLegacyDisplay *>(owner);
+        if(d->latchGuard.active) {
+            const uint64_t due=d->latchGuard.primaryDue;
+            if(!due)return;
+            if(mach_absolute_time()<due) {
+                countLatch(d->armLatchSource(d->latchTimer,due,0)?PrimaryRearmed:PrimaryErrors);
+                return;
+            }
+            if(d->latchDrop(1))return;
+        }
+        d->latchTick();
+    }
+    static void latchGuardFired(OSObject *owner,IOTimerEventSource *) {
+        auto *d=static_cast<NativeLegacyDisplay *>(owner);
+        countLatch(GuardEntered);
+        if(!d->latchGuard.active || !d->latchGuard.due || d->displayStopping)return;
+        if(!d->latchGuard.ready(mach_absolute_time())) {
+            d->armLatchGuard(d->latchGuard.due);
+            return;
+        }
+        d->latchGuardArmed=false;
+        d->latchTimer->cancelTimeout();
+        d->latchCoarseWake=false;
+        d->vsyncPllAnchor=0;
+        d->latchTick(true);
+    }
+    void latchTick(bool fromGuard=false) {
+        if(displayStopping || !latchRequest)return;
         const uint64_t latchNow=mach_absolute_time();
         uint64_t ns=0;absolutetime_to_nanoseconds(latchNow-latchStart,&ns);
+        const bool guarded=latchGuard.active;
+        if(!guarded && !ml && !backendActive)return;
+        if(guarded) {
+            if(!directOn || !mdp || directBoot || !transferred ||
+               pendingSlot<0 || pendingSlot>=int(kDirectSlots) || !directSlots[pendingSlot].memory ||
+               !seqOf(latchRequest) || pendingSwapRequest()!=latchRequest) {
+                countLatch(OwnerLost);
+                cancelLatchTimers();
+                return;
+            }
+            // Validation of a queued blank sets gPanelBlanked before the old
+            // head retires. Only the actual power transition blocks MMIO.
+            if(__atomic_load_n(&latchPowerOff,__ATOMIC_ACQUIRE)) {
+                if(fromGuard) {
+                    countLatch(PowerOff);
+                    armLatchGuard(latchNow+latchDelay(20000));
+                }
+                return;
+            }
+        }
         const uint32_t flush=mdp[kCtlFlush/4];
         bool pending=(flush&0x3)!=0;
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
@@ -2204,15 +2826,65 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
         gpuTraceEvent(GpuTraceDisplayLatch,0,traceId(latchRequest),flush,ns,shownSlot,pendingSlot);
         const bool late=ns>=50000000ull;
-        if(pending && !late){armLatchTimer(false);return;}
-        if(native_latch::finishLatch(gopVsyncPll,pending,late,latchNow,vsyncPllAnchor,latchCoarseWake)==native_latch::LatchOutcome::CoarseOvershoot) {
+        if(fromGuard) {
+            countLatch(GuardChecked);
+            if(!__atomic_load_n(&gLatchIncidentPublished,__ATOMIC_RELAXED)) {
+                gLatchIncident={latchGuard.epoch,latchGuard.primaryDue,latchNow,flush,
+                    latchEvents(TimerPosted)-latchPrimaryBaseline[TimerPosted],
+                    latchEvents(TimerEntered)-latchPrimaryBaseline[TimerEntered],
+                    latchEvents(TimerRejected)-latchPrimaryBaseline[TimerRejected]};
+                __atomic_store_n(&gLatchIncidentPublished,true,__ATOMIC_RELEASE);
+            }
+            latchGuard.primaryDue=0;
+            __atomic_store_n(&gPrimaryDeadline,0,__ATOMIC_RELAXED);
+        }
+        if(guarded) {
+            const auto poll=native_latch::guardPoll(pending,ns);
+            if(late && pending && !latchLateRecorded) {
+                latchLateRecorded=true;
+                countLatch(HardwareLate);
+                native_legacy_direct[3]=native_legacy_direct[3]+1;
+            }
+            if(poll==native_latch::GuardPoll::Stop) {
+                // The controller still owns a buffer. Keep ownership and
+                // let the family or device stop path handle cancellation.
+                countLatch(HardwareStuck);
+                latchGuard.due=0;
+                if(latchGuardArmed)latchGuardTimer->cancelTimeout();
+                latchGuardArmed=false;
+                __atomic_store_n(&gGuardDeadline,0,__ATOMIC_RELAXED);
+                return;
+            }
+            if(pending) {
+                if(fromGuard)armLatchGuard(latchNow+latchDelay(late?20000:5000));
+                if(!late)armLatchTimer(false,flush);
+                else if(!latchGuardArmed)armLatchGuard(latchNow+latchDelay(20000));
+                return;
+            }
+            countLatch(RealLatch);
+            if(fromGuard) {
+                countLatch(GuardRecovered);
+                if(latchDropped) {
+                    auto &fault=currentLatchInjection();
+                    __atomic_store_n(&fault.confirmedFlush,flush,__ATOMIC_RELAXED);
+                    __atomic_store_n(&fault.confirmedAt,latchNow,__ATOMIC_RELEASE);
+                }
+                const uint32_t us=uint32_t(ns/1000);
+                if(us>latchCount(RecoveryMaxUs))__atomic_store_n(&gLatchStats[RecoveryMaxUs],us,__ATOMIC_RELAXED);
+            }
+            cancelLatchTimers(true);
+        } else if(pending && !late) {
+            armLatchTimer(false);
+            return;
+        }
+        if(native_latch::finishLatch(gopVsyncPll && !fromGuard,pending,late,latchNow,vsyncPllAnchor,latchCoarseWake)==native_latch::LatchOutcome::CoarseOvershoot) {
             ++latchCoarseOvershoots;
             __atomic_store_n(&native_legacy_latch_stats[2],latchCoarseOvershoots,__ATOMIC_RELAXED);
         }
-        if(late)native_legacy_direct[3]=native_legacy_direct[3]+1;
+        if(late && (!guarded || !latchLateRecorded))native_legacy_direct[3]=native_legacy_direct[3]+1;
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
         if(!pending) {
-            if(!late && vsyncInterval) {
+            if(!fromGuard && !late && vsyncInterval) {
                 if(periodEst.observe(latchNow,lastConfirmedLatchAbs,vsyncInterval)) {
                     measuredPeriod=periodEst.measured;
                 }
@@ -2365,8 +3037,8 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     // Back to the boot loader's memory (the blank frame and the copy are drawn there).
     void directToBoot() {
         latchCoarseWake=false;
+        cancelLatchTimers();
         if(!directOn || directBoot)return;
-        if(latchTimer)latchTimer->cancelTimeout();
         vsyncPllAnchor=0;
         if(phase1)lastConfirmedLatchUs=0;
         uint32_t bootIova=kBootIova;
@@ -2415,7 +3087,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     static void vsyncFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->vsyncTick();}
     void vsyncTick() {
         vsyncArmed=false;
-        if(!vsyncTimer)return;
+        if(displayStopping || !vsyncTimer)return;
         if(!vsyncWanted()){native_legacy_vsync_observed(2,vsyncHz);return;}
         const uint64_t now=mach_absolute_time();
         native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);
@@ -2444,7 +3116,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(timedKickDeferred){timedKickDeferred=false;kickSwapQueue();}
     }
     void startVsync() {
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         if(!hz || hz>240 || !primary || !bootMapping || vsyncTimer)return;
         IOWorkLoop *loop=getWorkLoop();
         if(!loop)return;
@@ -2479,12 +3151,23 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     void stopVsync() {
         if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(false);
-        if(latchTimer)latchTimer->cancelTimeout();
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
         if(!vsyncTimer)return;
         vsyncTimer->cancelTimeout();
         if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(vsyncTimer);
         OSSafeReleaseNULL(vsyncTimer);vsyncArmed=false;
+    }
+    void removeLatchTimers() {
+        IOWorkLoop *loop=getWorkLoop();
+        IOTimerEventSource **const timers[]={&latchTimer,&latchGuardTimer};
+        for(unsigned i=0;i<2;++i) {
+            IOTimerEventSource *&timer=*timers[i];
+            if(!timer)continue;
+            const IOTimerEventSource *expected=timer;
+            __atomic_compare_exchange_n(&gLatchTimerTrace[i].source,&expected,nullptr,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED);
+            if(loop)loop->removeEventSource(timer);
+            OSSafeReleaseNULL(timer);
+        }
     }
 public:
     // Called by the GPU client's completion (any thread): the swap is finished on the framebuffer's work loop.
@@ -2497,6 +3180,20 @@ public:
         if(loop)loop->runAction(action,this,&args);else finishGpuSwap(status);
     }
     void free() override {
+        // stop() normally detaches the timers. Handle a partially started
+        // service before destroying the owner or the MMIO map.
+        if(latchTimer || latchGuardTimer) {
+            auto revoke=[](OSObject *owner,void *,void *,void *,void *)->IOReturn {
+                auto *d=static_cast<NativeLegacyDisplay *>(owner);
+                d->displayStopping=true;
+                d->cancelLatchTimers();
+                d->latchRequest=nullptr;
+                return kIOReturnSuccess;
+            };
+            if(auto *loop=getWorkLoop())loop->runAction(revoke,this);
+            else revoke(this,nullptr,nullptr,nullptr,nullptr);
+            removeLatchTimers();
+        }
         stopVsync();
         if(directPages){IOFreeData(directPages,size_t(directPagesCap?directPagesCap:8192u)*sizeof(uint64_t));directPages=nullptr;directPagesCap=0;}
         if(ml) {
@@ -2508,16 +3205,17 @@ public:
         primary=false;OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();
     }
     void stop(IOService *provider) override {
-        stopVsync();
-        transferred=false;for(unsigned i=0;i<8;++i){validated[i]=nullptr;validatedAt[i]=0;validatedAtMach[i]=0;traceRequestIds[i]=0;}
-        gpuRequest=nullptr;gpuRetired=false;
         // The timer and cancellation must take ownership of a request on the same work loop.
         auto revoke=[](OSObject *owner,void *,void *,void *,void *)->IOReturn {
             auto *d=static_cast<NativeLegacyDisplay *>(owner);
+            d->displayStopping=true;
             d->disarmFenceWatch();
             d->directToBoot();
             if(d->latchRequest && d->phase1){Phase1Write update;obsInc(4);}
             d->latchRequest=nullptr;d->pendingSlot=-1;d->pendingE1={};
+            d->transferred=false;
+            for(unsigned i=0;i<8;++i){d->validated[i]=nullptr;d->validatedAt[i]=0;d->validatedAtMach[i]=0;d->traceRequestIds[i]=0;}
+            d->gpuRequest=nullptr;d->gpuRetired=false;
             d->vsyncPllAnchor=0;d->latchCoarseWake=false;
             d->clearStaged();
             for(auto &tk:d->takenSwaps)tk={};
@@ -2569,10 +3267,11 @@ public:
         }
         if(auto *loop=getWorkLoop())loop->runAction(revoke,this);
         else revoke(this,nullptr,nullptr,nullptr,nullptr);
+        stopVsync();
         if(&native_adreno_register_display_wake)native_adreno_register_display_wake(nullptr,nullptr);
         if(fenceWakeSource){fenceWakeSource->disable();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceWakeSource);OSSafeReleaseNULL(fenceWakeSource);}
         if(fenceTimer){fenceTimer->cancelTimeout();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);}
-        if(latchTimer){latchTimer->cancelTimeout();if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(latchTimer);OSSafeReleaseNULL(latchTimer);}
+        removeLatchTimers();
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
         directOn=false;gPanelBlanked=false;
         if(logicalPM){PMstop();logicalPM=false;}
@@ -2606,7 +3305,8 @@ public:
         gopLatch2Stage=(gopVsyncPll && latch2Stage!=0);
         unsigned tpMode=0;PE_parse_boot_argn("gop-timed-present",&tpMode,sizeof(tpMode));
         gopTimedPresent=(tpMode!=0);
-        startVsync();startDirect();return true;
+        // Switch DFPS before arming the vsync tick so a failed/unknown switch leaves the tick at 60 Hz.
+        startDirect();startVsync();return true;
     }
     // CoreAnimation reads how many layers the display scans out from IOMFBNumLayers (MaxNumLayers). Without the property it may hand a
     // full-screen layer (an app's Metal layer) to the display as a detached layer of its own, copied through the IOSurfaceAccelerator
@@ -2719,6 +3419,7 @@ public:
         native_legacy_pm_observed(3,kIOReturnSuccess,ordinal);
         IOReturn status=IOMobileFramebufferLegacy::setPowerState(ordinal,device);
         if(status==kIOReturnSuccess) {
+            __atomic_store_n(&latchPowerOff,ordinal==0,__ATOMIC_RELEASE);
             if(ordinal==0){__atomic_store_n(&native_legacy_panel_off,1u,__ATOMIC_RELEASE);if(&sheng_display_standby_notify)sheng_display_standby_notify(true);}
             else if(ordinal==1 && !gPanelBlanked){__atomic_store_n(&native_legacy_panel_off,0u,__ATOMIC_RELEASE);if(&sheng_display_standby_notify)sheng_display_standby_notify(false);}
         }
@@ -2731,7 +3432,7 @@ public:
         if(enabled!=1)native_legacy_backend_guard(84,this,__builtin_return_address(0));
         // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
         // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when vsync asks for more.
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         if(primary && hz>=5 && hz<=240 && hz!=60)native_legacy_set_refresh_properties(this);
         {
             unsigned blCtrl=1;PE_parse_boot_argn("backlight-control",&blCtrl,sizeof(blCtrl));
@@ -2754,7 +3455,7 @@ public:
     // variable refresh, so vsync-fixed=1 reports the maximum interval equal to the minimum: one fixed rate.
     bool getRefreshAttributes(uint64_t *words,bool fixed) override {
         if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         if(hz<5 || hz>240 || hz==60)return true;
         unsigned locked=1;PE_parse_boot_argn("vsync-fixed",&locked,sizeof(locked));
         const uint64_t interval=(1ull<<32)/hz;
@@ -2769,6 +3470,7 @@ public:
     // previous frame until the user touched it again). A retirement inside a kick only asks the running kick to loop.
     bool kicking=false,rekick=false;
     void kickSwapQueue() override {
+        if(displayStopping)return;
         armVsync();
         if(kicking){rekick=true;return;}
         kicking=true;
@@ -3142,6 +3844,7 @@ public:
                 native_legacy_swap_stage(1);
                 if(&sheng_display_standby_wait_awake)sheng_display_standby_wait_awake();
                 flip(directSlots[slot].iova,uint32_t(sourceStride),&directSlots[slot]);directBoot=false;
+                latchStart=mach_absolute_time();
                 native_legacy_direct[0]=native_legacy_direct[0]+1;countFormat(5);
                 if(phase1) {
                     Phase1Write update;
@@ -3151,7 +3854,7 @@ public:
                 }
                 stat(9);note(4,slot,request);noteFlipDelay(request);
                 shadowValid=false;pendingSlot=slot;latchRequest=request;transferred=true;
-                latchStart=mach_absolute_time();armLatchTimer(true);
+                armLatchTimer(true);
                 if(gopDirectPipeline)tryStageNext();
                 return;
             }
@@ -3324,6 +4027,11 @@ public:
     bool retireSwap(const OriginalLegacySwapRequest *request,bool force,uint64_t confirmedTime=0) {
         if(!retirementEnabled(force))return false;
         if(!activateOnlyPendingSwap(request))return false;
+        LatchInjection *fault=nullptr;
+        const unsigned injection=latchDropped;
+        if(injection && currentLatchInjection().seq==seqOf(request) &&
+           confirmedTime && currentLatchInjection().confirmedAt==confirmedTime)
+            fault=&currentLatchInjection();
         scanReturnRetired(request);
         stat(11);note(6,-1,request);
         removeValidated(request);
@@ -3344,6 +4052,13 @@ public:
         pendingSwapTime=confirmedTime;
 #endif
         IOMobileFramebufferLegacy::completeCurrentSwap();
+        if(fault) {
+            const bool cleared=activeSwapRequest()==nullptr;
+            __atomic_store_n(&fault->currentCleared,unsigned(cleared),__ATOMIC_RELAXED);
+            __atomic_store_n(&fault->retiredAt,mach_absolute_time(),__ATOMIC_RELAXED);
+            __atomic_add_fetch(&fault->retirements,1,__ATOMIC_RELEASE);
+            if(cleared)__atomic_fetch_or(&gLatchStats[InjectionRecovered],injection,__ATOMIC_RELAXED);
+        }
         pendingSwapTime=0;
         pendingSwapAbsTime=0;
         if(ml && validatedCount()>8u)mlPruneStaleValidated();
@@ -3377,7 +4092,7 @@ public:
         native_legacy_swap_timeouts=native_legacy_swap_timeouts+1;
         disarmFenceWatch();
         if(fenceTimer)fenceTimer->cancelTimeout();
-        if(latchTimer)latchTimer->cancelTimeout();
+        cancelLatchTimers();
         if(latchRequest && phase1){Phase1Write update;obsInc(4);}
         latchRequest=nullptr;pendingSlot=-1;pendingE1={};
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
@@ -3410,7 +4125,7 @@ public:
         native_legacy_swap_timeouts=native_legacy_swap_timeouts+1;
         disarmFenceWatch();
         if(fenceTimer)fenceTimer->cancelTimeout();
-        if(latchTimer)latchTimer->cancelTimeout();
+        cancelLatchTimers();
         if(latchRequest && phase1){Phase1Write update;obsInc(4);}
         latchRequest=nullptr;pendingSlot=-1;pendingE1={};
         vsyncPllAnchor=0;latchCoarseWake=false;periodEst.reset();measuredPeriod=0;lastConfirmedLatchAbs=0;
@@ -3900,7 +4615,7 @@ public:
     // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
     // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
     bool publishDisplayAttributes(uint32_t width,uint32_t height) {
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         uint8_t timingData[80]={};
         uint32_t hTotal=width+160,vTotal=height+23;
         auto word=[&](unsigned offset,uint32_t value){memcpy(timingData+offset,&value,4);};
@@ -3998,7 +4713,7 @@ public:
         memcpy(edid+25,srgb,10);
         for(unsigned i=38;i<54;++i)edid[i]=0x01;   // no standard timings
         // Detailed timing: the derived reduced-blanking timing of publishDisplayAttributes (blanking 160 x 23, sync 32 x 6, front 48 x 3).
-        unsigned hz=native_legacy_refresh_hz();
+        unsigned hz=gDpuActiveHz?gDpuActiveHz:native_legacy_refresh_hz();
         const uint32_t hBlank=160,vBlank=23,hFront=48,hSync=32,vFront=3,vSync=6;
         uint64_t clock=(uint64_t)(width+hBlank)*(height+vBlank)*hz/10000;if(clock>0xffff)clock=0xffff;
         uint8_t *d=edid+54;

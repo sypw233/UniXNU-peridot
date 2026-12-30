@@ -33,6 +33,8 @@
 
 extern "C" void proc_selfname(char *, int);
 extern "C" int proc_selfpid(void);
+extern "C" uint32_t peridot_gpu_irq_seq_snap(void) __attribute__((weak_import));
+extern "C" int peridot_gpu_idle_wait(uint32_t seen_seq, uint32_t want_fence, uint32_t cap_us) __attribute__((weak_import));
 /* Submission callers hold g.lock. Keep the first failures outside the rolling
  * trace so a later snapshot still identifies the rejected IB. */
 extern "C" {
@@ -1163,10 +1165,11 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
          * finish unrelated work. While the CP has not reached the fence the check reads the ring's fence word when the lock is free;
          * the core's own zero-timeout wait (retirement, statistics, the stall handler) runs under the lock once the fence has passed
          * and when the time is up.
-         * With the board's interrupts (native_adreno_gpu_interrupt) the waiter sleeps on its own record until the completion pass
-         * finds its fence written, and the only timeout is the caller's deadline. It arms itself before it looks at the fence, so a
-         * completion between the look and the sleep is not lost: the pass that follows that completion disarms it, and a disarmed
-         * waiter does not sleep. Without them the pause is the board's (until the next GPU interrupt, at most its pause time). */
+         * With the board's interrupts (native_adreno_gpu_interrupt) the waiter uses both pauses: the board's, which ends on the next
+         * GPU interrupt, and its own record, which the completion pass wakes once its fence is written, and the only timeout is the
+         * caller's deadline. It arms itself before it looks at the fence, so a completion between the look and the sleep is not lost:
+         * the pass that follows that completion disarms it, and a disarmed waiter does not sleep. Without them the pause is the
+         * board's (until the next GPU interrupt, at most its pause time). */
         NativeAdrenoAbiWaitFence poll{};
         memcpy(&poll,input,sizeof(poll));
         const uint64_t timeout_us=poll.timeout_ns/1000,began=g.clock.now_us(g.clock.cookie);
@@ -1174,6 +1177,8 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
         uint64_t waited=0;
         status=kIOReturnTimeout;
         FenceWaiter self{uint32_t(poll.fence),false,nullptr,nullptr};
+        /* With the default gpu-fence-wake=1 and the board's interrupts attached both pause sources are used: the board's
+         * interrupt-driven pause (peridot_gpu_idle_wait) and this waiter's own record woken by fencePass. */
         const bool wake=timeout_us && g.interrupts && g.wake_by_interrupt && g.wake_lock;
         bool slept=false;
         if(wake) {
@@ -1183,6 +1188,7 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
         }
         for(;;) {
             if(!__atomic_load_n(&connection->live_,__ATOMIC_ACQUIRE)) {status=kIOReturnNotReady;break;}
+            const uint32_t irq_seq=(&peridot_gpu_irq_seq_snap)?peridot_gpu_irq_seq_snap():0u;
             waited=g.clock.now_us(g.clock.cookie)-began;
             bool polled=false;
             if(wake) {IOLockLock(g.wake_lock);self.armed=true;IOLockUnlock(g.wake_lock);}
@@ -1198,19 +1204,48 @@ static IOReturn runCore(AGXDeviceUserClient *connection,uint32_t method,const vo
             } else native_adreno_wait_outer[4]=native_adreno_wait_outer[4]+1;
             native_adreno_wait_outer[2]=native_adreno_wait_outer[2]+1;
             if(wake) {
+                /* Two events end a pending wait. The board's pause goes first, for the time the caller can still afford (at
+                 * most 20 ms a slice): gpuIrq wakes the gIrqCount waiters in interrupt context, which is the moment the CP
+                 * writes a fence, while fencePass reaches this waiter only once its thread call runs under the driver's
+                 * lock. With the default gpu-fence-wake=1 this is the only place peridot_gpu_idle_wait is reached, so a
+                 * fence call delayed behind the lock no longer keeps the waiter asleep until its deadline. The waiter's own
+                 * record stays the second event: it is armed above, and a pass that ran while the interrupt was due
+                 * disarms it, which ends the slice below at once. A pause that ended because the CP wrote the fence or an
+                 * interrupt fired is caught right after it: the fence has passed or the sequence moved on, so the loop
+                 * retires at once with the zero-timeout dispatch instead of sleeping a 20 ms slice with the fence behind it. */
+                const uint64_t slice_cap_us=20000;
                 const uint64_t left=timeout_us-waited;
-                uint64_t deadline=0;
-                clock_interval_to_deadline(left>UINT32_MAX?UINT32_MAX:uint32_t(left),NSEC_PER_USEC,&deadline);
-                IOLockLock(g.wake_lock);
-                if(self.armed) {
-                    slept=true;
-                    if(IOLockSleepDeadline(g.wake_lock,&self,deadline,THREAD_UNINT)==THREAD_TIMED_OUT)
-                        native_adreno_fence_wake[5]=native_adreno_fence_wake[5]+1;
+                if(left && &peridot_gpu_idle_wait)
+                    (void)peridot_gpu_idle_wait(irq_seq,static_cast<uint32_t>(poll.fence),left>slice_cap_us?uint32_t(slice_cap_us):uint32_t(left));
+                /* peridot_gpu_idle_wait returns after its pause even when the fence already passed (the CP wrote it, or the
+                 * GPU interrupt fired before the thread was blocked): re-check before entering IOLockSleepDeadline. A fence
+                 * that has passed, or an interrupt sequence that moved, goes back to the top of the loop where the zero-timeout
+                 * dispatch retires it and returns; only a fence still pending with the sequence unchanged sleeps this slice. */
+                if(!fencePending(poll.fence) ||
+                   ((&peridot_gpu_irq_seq_snap) && peridot_gpu_irq_seq_snap()!=irq_seq))continue;
+                waited=g.clock.now_us(g.clock.cookie)-began;
+                if(waited<timeout_us) {
+                    const uint64_t rest=timeout_us-waited;
+                    const uint64_t slice=rest>slice_cap_us?slice_cap_us:rest;
+                    uint64_t deadline=0;
+                    clock_interval_to_deadline(slice>UINT32_MAX?UINT32_MAX:uint32_t(slice),NSEC_PER_USEC,&deadline);
+                    IOLockLock(g.wake_lock);
+                    if(self.armed) {
+                        slept=true;
+                        if(IOLockSleepDeadline(g.wake_lock,&self,deadline,THREAD_UNINT)==THREAD_TIMED_OUT && rest<=slice_cap_us)
+                            native_adreno_fence_wake[5]=native_adreno_fence_wake[5]+1;
+                    }
+                    IOLockUnlock(g.wake_lock);
                 }
-                IOLockUnlock(g.wake_lock);
                 continue;
             }
-            if(!g.clock.idle || g.clock.idle(g.clock.cookie)) {
+            int idle_rc=0;
+            if(&peridot_gpu_idle_wait) {
+                idle_rc=peridot_gpu_idle_wait(irq_seq,static_cast<uint32_t>(poll.fence),0u);
+            } else {
+                idle_rc=!g.clock.idle || g.clock.idle(g.clock.cookie);
+            }
+            if(idle_rc) {
                 if(!polled) {
                     lockTimed(lockWait);
                     status=connection->live_?connection->core_->dispatch(method,&poll,sizeof(poll),output,output_size,&g.clock):kIOReturnNotReady;

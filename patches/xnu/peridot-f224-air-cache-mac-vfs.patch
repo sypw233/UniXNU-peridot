@@ -1,0 +1,323 @@
+# Peridot f224 security/mac_vfs.c: pinned-vnode VFS MAC whitelist for cross-UID /private/var/ngpu/air-cache (0-diff Sandbox.kext)
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -81,6 +81,190 @@
+ #include <sys/reason.h>
+ #include <sys/uio_internal.h>
+ #include <sys/vnode_internal.h>
++
++/* PERIDOT_F224_AIR_CACHE_MAC: Allow all processes (backboardd uid 88, SpringBoard/apps uid 501, etc.)
++ * to read/write the dedicated persistent OwnerData AIR shader cache (/private/var/ngpu/air-cache)
++ * without modifying Sandbox.kext (preserves 31/31 kext 0-diff). Scoped strictly to pinned vnodes.
++ * The cache root is root:wheel 01777; creation is limited to VREG/VDIR within depth 4, symlinks are
++ * never created or whitelisted, and the root directory itself is not exempt from setmode. */
++extern vnode_t native_air_cache_var_vp;
++extern vnode_t native_air_cache_ngpu_vp;
++extern vnode_t native_air_cache_dir_vp;
++extern mount_t native_air_cache_mp;
++extern volatile uint64_t native_air_cache_mac_allows;
++
++static bool
++native_air_cache_is_inside(struct vnode *vp)
++{
++	struct vnode *dir_vp = native_air_cache_dir_vp;
++	if (dir_vp == NULLVP || vp == NULLVP) {
++		return false;
++	}
++	if (vp == dir_vp) {
++		return true;
++	}
++	if (vp->v_mount != native_air_cache_mp) {
++		return false;
++	}
++	struct vnode *cur = vp;
++	bool held = false;
++	for (int depth = 0; depth < 4; ++depth) {
++		struct vnode *parent = vnode_getparent(cur);
++		if (held) {
++			vnode_put(cur);
++		}
++		if (parent == NULLVP) {
++			return false;
++		}
++		if (parent == dir_vp) {
++			vnode_put(parent);
++			return true;
++		}
++		if (parent == native_air_cache_ngpu_vp || parent == native_air_cache_var_vp) {
++			vnode_put(parent);
++			return false;
++		}
++		cur = parent;
++		held = true;
++	}
++	if (held) {
++		vnode_put(cur);
++	}
++	return false;
++}
++
++/* Depth below the pinned air-cache root: 0 = root dir itself, 1..4 = descendants, -1 = outside. */
++static int
++native_air_cache_depth(struct vnode *vp)
++{
++	struct vnode *dir_vp = native_air_cache_dir_vp;
++	if (dir_vp == NULLVP || vp == NULLVP) {
++		return -1;
++	}
++	if (vp == dir_vp) {
++		return 0;
++	}
++	if (vp->v_mount != native_air_cache_mp) {
++		return -1;
++	}
++	struct vnode *cur = vp;
++	bool held = false;
++	for (int depth = 1; depth <= 4; ++depth) {
++		struct vnode *parent = vnode_getparent(cur);
++		if (held) {
++			vnode_put(cur);
++		}
++		if (parent == NULLVP) {
++			return -1;
++		}
++		if (parent == dir_vp) {
++			vnode_put(parent);
++			return depth;
++		}
++		if (parent == native_air_cache_ngpu_vp || parent == native_air_cache_var_vp) {
++			vnode_put(parent);
++			return -1;
++		}
++		cur = parent;
++		held = true;
++	}
++	if (held) {
++		vnode_put(cur);
++	}
++	return -1;
++}
++
++/* Only regular files and subdirectories may be created, up to depth 4; never symlinks/devices. */
++static bool
++native_air_cache_allow_create(struct vnode *dvp, struct componentname *cnp, struct vnode_attr *vap)
++{
++	if (native_air_cache_dir_vp == NULLVP || dvp == NULLVP || cnp == NULL ||
++	    cnp->cn_nameptr == NULL || vap == NULL) {
++		return false;
++	}
++	if (cnp->cn_namelen == 1 && cnp->cn_nameptr[0] == '.') {
++		return false;
++	}
++	if (cnp->cn_namelen == 2 && cnp->cn_nameptr[0] == '.' && cnp->cn_nameptr[1] == '.') {
++		return false;
++	}
++	if (vap->va_type != VREG && vap->va_type != VDIR) {
++		return false;
++	}
++	int depth = native_air_cache_depth(dvp);
++	return depth >= 0 && depth < 4;
++}
++
++static bool
++native_air_cache_path_has_dotdot(const char *path, size_t len)
++{
++	for (size_t i = 0; i + 1 < len; ++i) {
++		if (path[i] == '.' && path[i + 1] == '.') {
++			const bool left_ok = (i == 0 || path[i - 1] == '/');
++			const bool right_ok = (i + 2 == len || path[i + 2] == '/' || path[i + 2] == '\0');
++			if (left_ok && right_ok) {
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++static bool
++native_air_cache_path_is_inside(struct vnode *dvp, const char *path, size_t pathlen)
++{
++	if (native_air_cache_dir_vp == NULLVP || !path || pathlen == 0) {
++		return false;
++	}
++	/* Clamp pathlen to actual NUL if present */
++	size_t len = 0;
++	while (len < pathlen && path[len] != '\0') {
++		len++;
++	}
++	if (len == 0 || native_air_cache_path_has_dotdot(path, len)) {
++		return false;
++	}
++	static const char p1[] = "/private/var/ngpu/air-cache";
++	static const char p2[] = "/var/ngpu/air-cache";
++	const size_t l1 = sizeof(p1) - 1;
++	const size_t l2 = sizeof(p2) - 1;
++	if (len >= l1 && memcmp(path, p1, l1) == 0 && (len == l1 || path[l1] == '/')) {
++		return true;
++	}
++	if (len >= l2 && memcmp(path, p2, l2) == 0 && (len == l2 || path[l2] == '/')) {
++		return true;
++	}
++	if (path[0] != '/' && dvp != NULLVP && native_air_cache_is_inside(dvp)) {
++		return true;
++	}
++	return false;
++}
++
++static bool
++native_air_cache_allow_lookup(struct vnode *dvp, struct componentname *cnp)
++{
++	if (native_air_cache_dir_vp == NULLVP || dvp == NULLVP || cnp == NULL || cnp->cn_nameptr == NULL) {
++		return false;
++	}
++	if (cnp->cn_namelen == 1 && cnp->cn_nameptr[0] == '.') {
++		return false;
++	}
++	if (cnp->cn_namelen == 2 && cnp->cn_nameptr[0] == '.' && cnp->cn_nameptr[1] == '.') {
++		return false;
++	}
++	if (dvp == native_air_cache_var_vp && cnp->cn_namelen == 4 &&
++	    memcmp(cnp->cn_nameptr, "ngpu", 4) == 0) {
++		return true;
++	}
++	if (dvp == native_air_cache_ngpu_vp && cnp->cn_namelen == 9 &&
++	    memcmp(cnp->cn_nameptr, "air-cache", 9) == 0) {
++		return true;
++	}
++	{
++		int depth = native_air_cache_depth(dvp);
++		return depth >= 0 && depth < 4;
++	}
++}
+ #include <sys/kdebug.h>
+ 
+ 
+@@ -951,6 +1135,7 @@
+ 	}
+ 	/* Convert {R,W,X}_OK values to V{READ,WRITE,EXEC} for entry points */
+ 	mask = ACCESS_MODE_TO_VNODE_MASK(acc_mode);
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(29, vp);
+ 	MAC_CHECK(vnode_check_access, cred, vp, mac_vnode_label(vp), mask);
+ 	VFS_KERNEL_DEBUG_END1(29, vp);
+@@ -1042,6 +1227,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_allow_create(dvp, cnp, vap)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(33, dvp);
+ 	MAC_CHECK(vnode_check_create, cred, dvp, mac_vnode_label(dvp), cnp, vap);
+ 	VFS_KERNEL_DEBUG_END1(33, dvp);
+@@ -1065,6 +1251,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(dvp) && (vp == NULLVP || native_air_cache_is_inside(vp))) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(34, dvp);
+ 	MAC_CHECK(vnode_check_unlink, cred, dvp, mac_vnode_label(dvp), vp,
+ 	    mac_vnode_label(vp), cnp);
+@@ -1184,6 +1371,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(39, vp);
+ 	MAC_CHECK(vnode_check_getattr, cred, file_cred, vp, mac_vnode_label(vp), va);
+ 	VFS_KERNEL_DEBUG_END1(39, vp);
+@@ -1207,6 +1395,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(40, vp);
+ 	MAC_CHECK(vnode_check_getattrlist, cred, vp, mac_vnode_label(vp), alist, options);
+ 	VFS_KERNEL_DEBUG_END1(40, vp);
+@@ -1601,6 +1790,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_path_is_inside(dvp, path, pathlen)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(50, dvp);
+ 	/*
+ 	 * Darwin 26 policies take a sixth lookup-state argument that the Darwin 26
+@@ -1628,6 +1818,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp) && vp->v_type != VLNK) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(108, vp);
+ 	MAC_CHECK(vnode_check_lookup_postflight, cred, vp, mac_vnode_label(vp), resolve_flags);
+ 	VFS_KERNEL_DEBUG_END1(108, vp);
+@@ -1651,6 +1842,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_allow_lookup(dvp, cnp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(51, dvp);
+ 	MAC_CHECK(vnode_check_lookup, cred, dvp, mac_vnode_label(dvp), cnp);
+ 	VFS_KERNEL_DEBUG_END1(51, dvp);
+@@ -1673,6 +1865,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(52, vp);
+ 	MAC_CHECK(vnode_check_open, cred, vp, mac_vnode_label(vp), acc_mode);
+ 	VFS_KERNEL_DEBUG_END1(52, vp);
+@@ -1696,6 +1889,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(53, vp);
+ 	MAC_CHECK(vnode_check_read, cred, file_cred, vp,
+ 	    mac_vnode_label(vp));
+@@ -1720,6 +1914,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(dvp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(54, dvp);
+ 	MAC_CHECK(vnode_check_readdir, cred, dvp, mac_vnode_label(dvp));
+ 	VFS_KERNEL_DEBUG_END1(54, dvp);
+@@ -1791,6 +1986,7 @@
+ 		return 0;
+ 	}
+ 
++	if (native_air_cache_is_inside(fdvp) && native_air_cache_is_inside(tdvp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(57, fvp);
+ 	MAC_CHECK(vnode_check_rename_from, cred, fdvp, mac_vnode_label(fdvp), fvp, mac_vnode_label(fvp), fcnp);
+ 	if (error) {
+@@ -1987,6 +2183,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp) && vp != native_air_cache_dir_vp) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(65, vp);
+ 	MAC_CHECK(vnode_check_setmode, cred, vp, mac_vnode_label(vp), mode);
+ 	VFS_KERNEL_DEBUG_END1(65, vp);
+@@ -2057,6 +2254,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(68, vp);
+ 	MAC_CHECK(vnode_check_stat, cred, file_cred, vp,
+ 	    mac_vnode_label(vp));
+@@ -2104,6 +2302,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(70, vp);
+ 	MAC_CHECK(vnode_check_truncate, cred, file_cred, vp,
+ 	    mac_vnode_label(vp));
+@@ -2129,6 +2328,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
++	if (native_air_cache_is_inside(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(71, vp);
+ 	MAC_CHECK(vnode_check_write, cred, file_cred, vp, mac_vnode_label(vp));
+ 	VFS_KERNEL_DEBUG_END1(71, vp);

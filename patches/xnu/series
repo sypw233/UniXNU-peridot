@@ -20,3 +20,31 @@ peridot-vnodes-scale.patch
 peridot-dataprotect-d-compat.patch
 peridot-wallpaper-ios17-overlay.patch
 peridot-pid1-spawn-fcntl-stats.patch
+# V57AP: apply /chosen/text-fixups to cs-bypassed executable pages in vm_fault
+# (the vm_page_validate_cs() path of native-text-fixup.patch never runs for them).
+peridot-v57ap-vm-fault-text-fixup.patch
+# V57AP 16 KiB build: bootstrap_l0 is only defined for PERIDOT_USER_VA_43BIT (4K); the
+# ArmCpu driver still references it (weak_import) for the secondary-CPU cache clean, so
+# the 16K build link needs the symbol too.
+peridot-v57ap-16k-bootstrap-l0.patch
+# Batch 1: __ARM_AMP__=1 + HAS_16BIT_ASID=1 + Edge scheduler tuning + vmm-hide + VNOP_CREATE class-D guard
+peridot-amp-edge-vmm-vfs.patch
+# Batch 1: raise preheat cluster (32K->128K min, 512K->1M max) for cold sequential faults
+peridot-f220-vm-preheat.patch
+# Batch 1: mask BTAudioHALPlugin.driver to prevent audiomxd<->launchd CPU spin-loop
+peridot-mask-btaudio-hal.patch
+# Batch 2A: persistent /private/var/ngpu/air-cache + vnode_setsize O_TRUNC + MercuryPoster mask
+peridot-f224-air-cache-mac-vfs.patch
+peridot-f216-f224-kern-exec-addon-air-cache.patch
+# Batch 3+4: probe hook for board clock, thermal, EPSS governor, backlight, battery and ADSP
+# (package/Peridot*.cpp + package/qcom) from bsd_autoconf.
+device/peridot-peripherals-probe.patch
+# Batch 5: Audio HAL union mount, map/unmap kobject grant for PeridotAudioUserClient,
+# and the bsd_autoconf probe hook for package/PeridotAudio*.cpp.
+peridot-audio-hal-kobj.patch
+# Batch 6: bsd_autoconf hook for the standalone WPSS Wi-Fi, QSH sensor and FastRPC probes.
+device/peridot-sensors-probe.patch
+# Batch 7: Iris VPU30/33 H.264 decoder probe hook (package/PeridotIris.cpp).
+device/peridot-iris-probe.patch
+device/peridot-latch-timer-trace.patch
+peridot-io-unmap-pages.patch

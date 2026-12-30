@@ -427,7 +427,7 @@ def decode_values(values, tagged, syscall_grid, critical=False, *, heartbeat=Fal
         return None
     if tagged and exec_result(0xfffffff000000000 | pc) is not None:
         return 0xfffffff000000000 | pc
-    if not 0x07000000 <= (pc & 0x0fffffff) < 0x0b000000 and not 0x0bc00000 <= pc < 0x0c000000:
+    if not 0x07000000 <= (pc & 0x0fffffff) < 0x0b800000 and not 0x0bc00000 <= pc < 0x0c000000:
         return None
     return 0xfffffff000000000 | pc
 

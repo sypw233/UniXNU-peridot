@@ -58,7 +58,7 @@
 #define TB_TOUCH_MAX_Y   43392
 #define TB_TOUCH_SLOTS   10
 #define TB_SPI_MODE      0
-#define TB_SPI_DEFAULT_HZ 4000000u
+#define TB_SPI_DEFAULT_HZ 1000000u
 #define TB_SPI_MAX_HZ    10000000u
 
 /* RPMh RSC v3.0 (Cliffs) and the command database, from hk_goodix.c and rpmh-rsc.c. */

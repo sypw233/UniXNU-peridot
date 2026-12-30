@@ -1,0 +1,47 @@
+# Mask BTAudioHALPlugin.driver with an empty RO bindfs to prevent audiomxd<->launchd
+# 121% CPU spin-loop on XPC lookup of disabled com.apple.bluetoothd.
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8757,6 +8757,8 @@ native_ls_store_drop(proc_t p, user_addr_t scratch)
+ 		kfree_data(path, 256);
+ 	}
+ }
++/* PERIDOT_F300_MASK_BTAUDIO_HAL: mask BTAudioHALPlugin.driver to stop audiomxd<->launchd 121% CPU loop */
++volatile int native_bt_hal_mask_rc = 0, native_bt_hal_mask_probe = 0;
+ static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -8793,6 +8795,32 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ 	    "7565.iOS_17-402w-874h@3x~iphone.wallpaper/7565.iOS_17_Background-402w-874h@3x~iphone.ca/Background-Light.png",
+ 	    &native_gpu_addon3_stage, &native_gpu_addon3_status);
+ 	native_cryptex_os_view(p, scratch);
++	/* PERIDOT_F300_MASK_BTAUDIO_HAL: BTAudioHALPlugin.driver spin-loops on XPC lookup of
++	 * disabled com.apple.bluetoothd in Release iOS (os_variant_has_internal_content==0 skips
++	 * exit), burning launchd[1]=80.6% + audiomxd=40.4% CPU nonstop. Mask only this single
++	 * plugin dir with /private/var/ngpu/empty unless boot-arg peridot-bt-hal=1 is set. */
++	{
++		uint32_t keep_bt_hal = 0;
++		PE_parse_boot_argn("peridot-bt-hal", &keep_bt_hal, sizeof(keep_bt_hal));
++		if (!keep_bt_hal) {
++			int empty_err = native_gpu_addon_parents(p, scratch, "/private/var/ngpu/empty/");
++			native_bt_hal_mask_rc = empty_err ? empty_err : native_cryptex_os_bind(p, scratch,
++			    "/private/var/ngpu/empty",
++			    "/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver", 0);
++			vnode_t bt_probe = NULLVP;
++			native_bt_hal_mask_probe = vnode_lookup(
++			    "/System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver/Info.plist",
++			    0, &bt_probe, vfs_context_current());
++			if (!native_bt_hal_mask_probe && bt_probe) {
++				vnode_put(bt_probe);
++			}
++			printf("native-audio-hal: mask BTAudioHALPlugin.driver rc=%d probe=%d\n",
++			    native_bt_hal_mask_rc, native_bt_hal_mask_probe);
++		} else {
++			native_bt_hal_mask_rc = -2;
++			native_bt_hal_mask_probe = -2;
++		}
++	}
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);
+ }

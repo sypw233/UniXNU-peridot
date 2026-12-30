@@ -225,6 +225,12 @@ public:
     uint32_t outstanding() const {return seqno_-completed_;}
     uint32_t lastSubmitted() const {return seqno_;}      /* the newest fence number handed out */
     uint32_t completedFence() const {return completed_;}
+    /* Lock-free hardware completion readback from fence_[1] (written by CP_CACHE_FLUSH_TS). */
+    uint32_t readHardwareRetired() const {
+        if (!fence_) return completed_;
+        if (cache_.acquire) cache_.acquire(cache_.cookie, fence_, fence_bytes_);
+        return fence_[1];
+    }
     uint32_t submissions() const {return submissions_;}
     uint32_t readPointer() const {return rptr_shadow_;}
     uint32_t writePointer() const {return next_;}

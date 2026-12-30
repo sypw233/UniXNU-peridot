@@ -165,15 +165,17 @@ def add_skip_setup_preferences(records, build, no_auto_dim):
     })
 
 
-def prepare(source, archive, skip_setup=False, no_auto_dim=False, build='24A446'):
-    if source.stat().st_size != 9512681472:
+def prepare(source, archive, skip_setup=False, no_auto_dim=False, build='24A446',
+            profile_path=None, expected_bytes=9512681472):
+    if source.stat().st_size != expected_bytes:
         raise ValueError('Expected the full expanded OS image, not the UDIF cache')
-    profile = tomllib.loads((ROOT / 'profiles/os/ios-27.0.1-24A446/profile.toml').read_text())
+    profile_path = profile_path or ROOT / 'profiles/os/ios-27.0.1-24A446/profile.toml'
+    profile = tomllib.loads(Path(profile_path).read_text())
     disk = pyfsapfs.open(str(source))
     volume = disk.get_volume(0)
     if (volume.identifier.upper() != profile['root']['os_volume_uuid'] or
             not volume.get_file_entry_by_path('/sbin/launchd')):
-        raise ValueError('expected the 24A446 D17AP OS volume')
+        raise ValueError(f"expected the 24A446 OS volume from {profile_path}")
     records = contents(volume, '/private/var')
     for name in ('keybags', 'mobile/tmp', 'tmp', 'run', 'containers', 'containers/Bundle',
                  'containers/Data', 'containers/Data/System', 'containers/Shared',
@@ -258,6 +260,11 @@ def main():
                         help='LastSystemVersion written when --skip-setup is used')
     parser.add_argument('--volume-uuid',
                         help='preserve a specific Data volume UUID instead of generating one')
+    parser.add_argument('--os-profile', type=Path,
+                        default=ROOT / 'profiles/os/ios-27.0.1-24A446/profile.toml',
+                        help='OS profile whose root volume UUID must match the source image')
+    parser.add_argument('--os-image-bytes', type=int, default=9512681472,
+                        help='expected expanded OS image size in bytes')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Preserve the existing Data volume and its UUID')
@@ -268,7 +275,9 @@ def main():
         records = prepare(args.os, work / 'initrd/var.tar',
                           skip_setup=args.skip_setup,
                           no_auto_dim=args.no_auto_dim,
-                          build=args.build)
+                          build=args.build,
+                          profile_path=args.os_profile,
+                          expected_bytes=args.os_image_bytes)
         print('Staged', len(records), 'entries', flush=True)
         raw = work / 'disk.raw'
         with raw.open('xb') as stream:

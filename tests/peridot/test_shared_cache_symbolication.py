@@ -207,6 +207,27 @@ class SharedCacheSymbolicationTest(unittest.TestCase):
                 self.assertEqual(result["symbol"], "_test_next")
                 self.assertEqual(result["symbol_offset"], 0x20)
 
+    def test_v57ap_kernel_boundary_preserves_kernel_pointers(self):
+        address = 0xFFFFFE000A174F30
+        self.assertEqual(
+            shared_cache.strip_user_pac(address, 0xFFFFFE0000000000),
+            (address, False),
+        )
+        self.assertNotEqual(
+            shared_cache.strip_user_pac(address, 0xFFFFFFF000000000),
+            (address, False),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_synthetic_cache(root)
+            with shared_cache.SharedCacheResolver.from_root(
+                root, kernel_address_min=0xFFFFFE0000000000
+            ) as resolver:
+                result = resolver.resolve(address)
+            self.assertEqual(result["unslid"], hex(address))
+            self.assertFalse(result["slide_applied"])
+            self.assertIn("kernel address", result["reason"])
+
     def test_missing_symbols_file_keeps_library_resolution(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

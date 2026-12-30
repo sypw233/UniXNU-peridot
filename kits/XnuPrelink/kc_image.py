@@ -135,9 +135,19 @@ class Image:
         if not found:
             return {}
         dataoff, _ = struct.unpack_from('<II', self.data, found[0] + 8)
-        _, starts_offset, _, _, imports, _, _ = struct.unpack_from('<7I', self.data, dataoff)
+        _, starts_offset, imports_offset, symbols_offset, imports, imports_format, _ = \
+            struct.unpack_from('<7I', self.data, dataoff)
+        import_names = []
         if imports:
-            raise ValueError('Chained fixup imports are not supported')
+            if imports_format != 1:
+                raise ValueError(f'Unsupported chained fixup imports format {imports_format}')
+            symbols_at = dataoff + symbols_offset
+            for index in range(imports):
+                entry, = struct.unpack_from('<I', self.data, dataoff + imports_offset + 4 * index)
+                name_at = symbols_at + (entry >> 9)
+                end = self.data.index(b'\0', name_at)
+                import_names.append(self.data[name_at:end].decode())
+        defined = None
         table = dataoff + starts_offset
         count, = struct.unpack_from('<I', self.data, table)
         result = {}
@@ -164,7 +174,28 @@ class Image:
                         target, step = self.base + (value & 0x3fffffff), (value >> 51) & 0xfff
                     else:
                         if (value >> 62) & 1:
-                            raise ValueError('Chained binds are not supported')
+                            # Weak imports that the linker resolved to local definitions stay as
+                            # auth bind entries (ordinal into the imports table) instead of plain
+                            # image pointers; resolve them to the local symbol so split-segment
+                            # pointer relocation can carry the initialised GOT value.
+                            ordinal = value & 0xffff
+                            if defined is None:
+                                defined = {name: address for address, names in self.symbols().items() for name in names}
+                            target = defined.get(import_names[ordinal]) if ordinal < len(import_names) else None
+                            step = (value >> 51) & 0x7ff
+                            if target is not None:
+                                if auth:
+                                    key, diversity, address_diversity = (value >> 49) & 3, (value >> 32) & 0xffff, (value >> 48) & 1
+                                    result[site] = (target, 1, key, diversity, address_diversity)
+                                else:
+                                    addend = (value >> 32) & 0x7ffff
+                                    if addend & 0x40000:
+                                        addend -= 0x80000
+                                    result[site] = (target + addend, 0, None, None, None)
+                            if not step:
+                                break
+                            site += step * 4
+                            continue
                         offset = value & 0xffffffff if auth else (value & 0x7ffffffffff) | ((value >> 43) & 0xff) << 56
                         target, step = self.base + offset, (value >> 51) & 0x7ff
                     result[site] = (target, auth, (value >> 49) & 3 if auth else None,

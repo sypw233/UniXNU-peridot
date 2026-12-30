@@ -2,7 +2,7 @@
 """Pack a signed NativeAdrenoMetalV2 bundle into peridot's GPU addon and owner trust.
 
 The addon is the NGPUADD2 blob consumed by build-peridot-entry.py --gpu-addon.
-The owner trust bundle preserves both pinned D17AP trust modules byte for byte
+The owner trust bundle preserves both pinned official donor trust modules byte for byte
 and appends one engineering module for the plugin and optional AIR worker.
 """
 import argparse
@@ -19,10 +19,17 @@ from pathlib import Path
 
 STEM = "NativeAdrenoMetalV2"
 AIR_WORKER = "NativeAdrenoShaderCacheWorker"
-OFFICIAL_TRUST = (
-    "043-69323-664.dmg.aea.trustcache",
-    "043-70208-711.dmg.aea.trustcache",
-)
+OFFICIAL_TRUST_BY_DONOR = {
+    "d17ap": (
+        "043-69323-664.dmg.aea.trustcache",
+        "043-70208-711.dmg.aea.trustcache",
+    ),
+    "v57ap": (
+        "043-70219-666.dmg.aea.trustcache",
+        "043-69319-711.dmg.aea.trustcache",
+    ),
+}
+OFFICIAL_TRUST = OFFICIAL_TRUST_BY_DONOR["d17ap"]
 PLUGIN_IDENTIFIER = "org.unixnu.NativeAdrenoMetalV2"
 WORKER_IDENTIFIER = "org.unixnu.shader-cache.worker"
 
@@ -113,9 +120,9 @@ def validate_trust_module(module):
     return hashes
 
 
-def build_owner_trust(official, hashes):
-    if len(official) != len(OFFICIAL_TRUST):
-        raise ValueError("expected both pinned D17AP trust modules")
+def build_owner_trust(official, hashes, expected_count=2):
+    if len(official) != expected_count:
+        raise ValueError("expected both pinned official trust modules")
     for module in official:
         validate_trust_module(module)
     unique = sorted({bytes.fromhex(value) for value in hashes})
@@ -299,14 +306,17 @@ def main():
 
     status = json.loads(args.status.read_text())
     expected = status["board"]["ipsw"]["sha256"]
+    os_profile = status["board"].get("board", {}).get("os_profile", "")
+    donor = "v57ap" if os_profile.endswith("-v57ap") else "d17ap"
+    official_trust = OFFICIAL_TRUST_BY_DONOR[donor]
     official = []
-    for name in OFFICIAL_TRUST:
+    for name in official_trust:
         raw = (args.ipsw_dir / name).read_bytes()
         if sha256(raw) != expected[name]:
             raise ValueError("unexpected IPSW trust cache: " + name)
         official.append(im4p_payload(raw))
     hashes = [plugin_hash] + ([worker_hash] if worker_hash else [])
-    owner_trust = build_owner_trust(official, hashes)
+    owner_trust = build_owner_trust(official, hashes, len(official_trust))
     (output / "owner-trust.bundle").write_bytes(owner_trust)
 
     report = {

@@ -30,28 +30,21 @@ static const char lite_jobs[]=
  // obliteration is a data-wipe daemon with nothing to do here. iconservicesagent also dies in CI::GLContext::init, but disabling it leaves
  // the icons missing (seen on hardware), so it stays enabled. coreduetd keeps one thread above 50 % of a core for the whole boot
  // (the kernel's "burning CPU" report in i480 to i556), holding a big core and the P domain at its top clock.
- "com.apple.fairplayd.A2,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
+ "com.apple.fairplayd.A2,com.apple.fairplayd.H2,com.apple.filesystems.fskitd,com.apple.passd,com.apple.mobile.obliteration,com.apple.coreduetd,"
  // Advice and statistics services with nothing to advise on here (untagged-3f2bd680: PerfPowerServices alone held 1.8 of 7 CPUs while it
  // wrote its power database, BackgroundShortcutRunner 0.3 to 0.5 all boot, duetexpertd 0.17 in Safari). Temporarily disabled to measure.
  "com.apple.PerfPowerServices,com.apple.PerfPowerServicesExtended,com.apple.perfpowermetricd,com.apple.siriinferenced,"
  "com.apple.siriknowledged,com.apple.siriactionsd,com.apple.duetexpertd,com.apple.modelcatalogd,"
- // Single-CPU bring-up isolation: trim heavy non-UI background daemons competing with lsd and SpringBoard.
- "com.apple.findmy.findmydeviced,com.apple.atc,com.apple.uarpd,com.apple.mobilerepaird,com.apple.aonsensed,"
- "com.apple.amsaccountsd,com.apple.softwareupdated,com.apple.batterytrapd,com.apple.navd,com.apple.axassetsd,"
- "com.apple.WirelessRadioManagerd,com.apple.analyticsd,com.apple.remindd,com.apple.assistantd,com.apple.peopled,"
- "com.apple.routined,com.apple.healthd,com.apple.cloudd,com.apple.nsurlsessiond,com.apple.apsd,com.apple.replicatord,"
- "com.apple.callservicesd,com.apple.triald,com.apple.contactsd,com.apple.linkd,com.apple.mobileassetd,"
- "com.apple.appplaceholdersyncd,com.apple.parsec-fbf,com.apple.carkitd,com.apple.audioanalyticsd,com.apple.calaccessd,"
- "com.apple.mediaremoted,com.apple.audioaccessoryd,com.apple.dasd,com.apple.sharingd,"
- "com.apple.imagent,com.apple.rapportd,com.apple.nfcd,com.apple.remoted,com.apple.remotepairingdeviced,"
- "com.apple.biomed,com.apple.dmd,com.apple.donotdisturbd,com.apple.usernotificationsd,com.apple.audiomxd";
+ "com.apple.routined,com.apple.nearbyd,com.apple.lskdd,com.apple.centaurid,"
+ // Excluded / deferred subsystems: NFC (excluded), audiomxd (Batch 5).
+ "com.apple.nfcd,com.apple.audiomxd";
 // The board's always-on switches (pexpert/gen/bootargs.c reads them after the command line, which wins), so the boot loader's line,
 // at most 1000 bytes, carries only what changes between images: the staged system apps' view over /Applications (their icons), the
 // data-protection class kept on the unencrypted Data volume (PosterBoard's wallpaper store), and the camera daemon off (no camera:
 // it held a GPU client and wrote denied trace files every 5 s). The scheduler hygiene checks of a development kernel trace instead
 // of panicking, as a shipping (release) kernel has none: an interrupts-off window of 786 us in a work queue thread's priority change
 // panicked the board (untagged-203fd45bf).
-char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default";
+char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default armcpu-edge=1";
 static char policy[4096],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
 

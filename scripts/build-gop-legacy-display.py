@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from kernel_target import ARCH, IOS_VERSION, TRIPLE
+from peridot_donor import current_donor, fixture_path
 
 if ARCH != 'arm64e' or IOS_VERSION.split('.')[0] != '27':
     raise SystemExit('This Legacy display builder only supports arm64e iOS 27.')
@@ -17,12 +18,15 @@ if ARCH != 'arm64e' or IOS_VERSION.split('.')[0] != '27':
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/native-legacy-display'
 OUT.mkdir(parents=True, exist_ok=True)
-ABI_PATH = Path(__file__).resolve().with_name('legacy-display-d17ap-24A446.json')
+DONOR = current_donor()
+ABI_PATH = fixture_path('legacy_display')
 abi = json.loads(ABI_PATH.read_text())
 slide = int(abi['collection_slide'], 16)
-if slide:
-    raise SystemExit('The segmented D17AP fileset retains original kext addresses')
+# XnuPrelink maps original V57AP collection addresses (0xfffffe...) into the
+# canonical kernel layout by adding collection_slide, yielding 0xfffffff....
+CANONICAL_KERNEL_BASE = 0xfffffff000000000
 slots = [(int(t, 16), int(d, 16)) for t, d in abi['slots']]
+BASE_SLOTS = int(abi.get('base_slots', 168))
 caller_diversity = {
     int(slot): int(state['diversity'], 16)
     for slot, state in abi.get('caller_diversity', {}).items()
@@ -117,7 +121,7 @@ for base, (name, suffix) in abi['names'].items():
     renames.append(f'#define {base} {name}\n')
 leaves = ' '.join(f'LEAF({i})' for i in abi['leaves'])
 header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
-// Opaque ABI storage for the original peridot iOS 27 (24A446) class, generated from {ABI_PATH.name}.
+// Opaque ABI storage for the original peridot iOS 27 (24A446) {DONOR} class, generated from {ABI_PATH.name}.
 #pragma once
 #include <IOKit/IOService.h>
 #include <libkern/libkern.h>
@@ -153,6 +157,10 @@ public:
   const OriginalLegacySwapRequest *request=nullptr;
   memcpy(&request,reinterpret_cast<const unsigned char *>(this)+{D['head']},sizeof(request));return request;
  }}
+ const OriginalLegacySwapRequest *activeSwapRequest() const {{
+  const OriginalLegacySwapRequest *request=nullptr;
+  memcpy(&request,reinterpret_cast<const unsigned char *>(this)+{D['current']},sizeof(request));return request;
+ }}
  const OriginalLegacySwapRequest *queuedAfter(const OriginalLegacySwapRequest *request) const {{
   const OriginalLegacySwapRequest *next=nullptr;
   if(!request)return nullptr;
@@ -187,7 +195,7 @@ public:
  IOReturn newUserClient(task_t,void *,UInt32,IOUserClient **) override;
  IOReturn setPowerState(unsigned long,IOService *) override;
 '''
-for i in range(168, len(slots)):
+for i in range(BASE_SLOTS, len(slots)):
     if i in by_slot:
         header += f' virtual {PROTOTYPES[by_slot[i]]};\n'
     elif i in pure:
@@ -244,7 +252,10 @@ require(all(compiled) and vtable + 16 + len(slots) * 8 not in entries, f'Exact o
 for i, (name, word) in enumerate(compiled):
     require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == slots[i][1],
             f'Slot {i} ({name}) signed with IA, address diversity and the original diversity {slots[i][1]:#x}')
-family = range(0xfffffff009a79ff0, 0xfffffff009a79ff0 + 0x23230)
+if 'family_text' in abi:
+    family = range(*((int(x, 16) + slide) & ((1 << 64) - 1) for x in abi['family_text']))
+else:
+    family = range(0xfffffff009a79ff0, 0xfffffff009a79ff0 + 0x23230)
 bindings = {name: int(va, 16) + slide for name, va in abi['bindings'].items()}
 owned, native = [], []
 for i, (name, _) in enumerate(compiled):
@@ -255,7 +266,7 @@ for i, (name, _) in enumerate(compiled):
         require(bindings.get(name, slots[i][0] + slide) == slots[i][0] + slide, 'One original address per name')
         bindings[name] = slots[i][0] + slide
     else:
-        require(i < 168 and slots[i][0] not in family, f'Slot {i} ({name}) is inherited unchanged by the original family')
+        require(i < BASE_SLOTS and slots[i][0] not in family, f'Slot {i} ({name}) is inherited unchanged by the original family')
         native.append(i)
 require(pure <= set(owned), 'Every original abstract slot is implemented by the owned backend')
 undefined = {n for n, _, k in symbols if k == 1 and 'IOMobileFramebufferLegacy' in n}
@@ -268,11 +279,30 @@ for name, va in sorted(bindings.items()):
     if name in DATA:
         addresses += f'.globl {name}\n.set {name}, {va:#x}\n'
     else:
-        # The final native text placement is unknown until prelink. Retain the
-        # kext offset in a non-executed word following the fail-closed veneer.
-        offset = va - 0xfffffff000000000
-        require(0 <= offset < 2**32, f'Unexpected kext target for {name}')
-        text += f'.globl {name}\n{name}:\n bti c\n brk #1\n .long {offset:#x}\n'
+        if slide:
+            # V57AP uses the mainline prelink adapter path: emit a BTI/B stub to
+            # an absolute `.original` target so XnuPrelink recomputes the branch
+            # after native text is placed.
+            addresses += f'.globl {name}.original\n.set {name}.original, {va:#x}\n'
+            text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
+        else:
+            # D17AP baseline keeps the non-executed offset word following the
+            # fail-closed veneer.
+            offset = va - CANONICAL_KERNEL_BASE
+            require(0 <= offset < 2**32, f'Unexpected kext target for {name}')
+            text += f'.globl {name}\n{name}:\n bti c\n brk #1\n .long {offset:#x}\n'
+# Optional planar-surface weak imports are part of the D17AP export fixture
+# but absent from the V57AP fixture; supply harmless absent-hook stubs so the
+# arm64e auth-pointer bind resolves without an external definition.
+for optional_hook in (
+        '_native_legacy_surface_plane_offset',
+        '_native_legacy_surface_plane_stride',
+        '_native_legacy_surface_plane_width',
+        '_native_legacy_surface_plane_height',
+        '_native_legacy_surface_plane_element',
+        '_native_legacy_surface_plane_size'):
+    if optional_hook not in bindings:
+        text += f'.globl {optional_hook}\n{optional_hook}:\n bti c\n mov x0, #0\n ret\n'
 asm.write_text(text)
 (OUT / 'original-addresses.S').write_text(addresses)
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
@@ -319,7 +349,7 @@ compile_cpp(ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', OUT / 'LegacyDisplayPr
 compile_cpp(ROOT / 'kits/peridot/LegacyDisplaySupport27.cpp', OUT / 'LegacyDisplaySupport27.o',
             (['-Os', '-DPERIDOT_HAS_ADRENO=1'] if os.environ.get('XNU_NATIVE_ADRENO') == '1' else ['-Os']))
 adreno_includes = [
-    '-I', str(ROOT / 'drivers/Adreno740'),
+    '-I', str(ROOT / ('drivers/Adreno735' if (ROOT / 'drivers/Adreno735').is_dir() else 'drivers/Adreno740')),
     '-I', str(ROOT / 'build/sheng-gmu'),
     '-I', str(ROOT / 'build/sheng-gpu-smmu'),
     '-I', str(ROOT / 'kits/Sm8635Platform'),
@@ -340,12 +370,14 @@ aks_late = OUT / 'NativeKeyStoreEvents.late.o'
 run([objcopy, '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeKeyStoreEvents.cpp',
      OUT / 'NativeKeyStoreEvents.o', aks_late])
 
-# Build NativeHidInput against D17AP 24A446 IOHIDDevice ABI (segmented prelink veneers + PAC slots).
-hid_abi_path = Path(__file__).resolve().with_name('hid-device-24A446-d17ap.json')
+# Build NativeHidInput against the selected donor 24A446 IOHIDDevice ABI (segmented prelink veneers + PAC slots).
+hid_abi_path = fixture_path('hid_device')
 hid_abi = json.loads(hid_abi_path.read_text())
+hid_slide = int(hid_abi.get('collection_slide', '0x0'), 16)
 hid_slots = [(int(t, 16), int(d, 16)) for t, d in hid_abi['slots']]
+hid_instance_size = int(hid_abi['instance_size'], 0) if isinstance(hid_abi['instance_size'], str) else int(hid_abi['instance_size'])
 hid_header = '''// SPDX-License-Identifier: BSD-2-Clause-Patent
-// Generated from hid-device-24A446-d17ap.json; opaque private storage only.
+// Generated from ''' + hid_abi_path.name + '''; opaque private storage only.
 #pragma once
 #include <IOKit/IOService.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -376,7 +408,8 @@ public:
  IOReturn message(UInt32,IOService *,void *) override;
  IOReturn newUserClient(task_t,void *,UInt32,OSDictionary *,IOUserClient **) override;
 '''
-for i in range(168, len(hid_slots)):
+hid_header = hid_header.replace('0xd0-sizeof(IOService)', f'{hid_instance_size:#x}-sizeof(IOService)')
+for i in range(BASE_SLOTS, len(hid_slots)):
     if i == 171:
         hid_header += ' virtual OSString *newTransportString() const;\n'
     elif i == 173:
@@ -387,10 +420,19 @@ for i in range(168, len(hid_slots)):
         hid_header += ' virtual IOReturn handleReport(IOMemoryDescriptor *,IOHIDReportType=kIOHIDReportTypeInput,IOOptionBits=0);\n'
     else:
         hid_header += f' virtual __attribute__((deprecated("Unclassified ABI"))) void opaque{i}();\n'
-hid_header += '};\nstatic_assert(sizeof(IOHIDDevice)==0xd0,"Original IOHIDDevice instance size");\n'
+hid_header += f'}};\nstatic_assert(sizeof(IOHIDDevice)=={hid_instance_size},"Original IOHIDDevice instance size");\n'
 (OUT / 'OriginalHidDeviceABI.h').write_text(hid_header)
+hid_source = ROOT / 'drivers/ShengHidInput/NativeHidInput.cpp'
+if not hid_source.is_file():
+    # Device-owned snapshots such as ShengHidInput are not catalog components
+    # linked into every schema-2 tree; read the source from the device repo.
+    device = os.environ.get('UNIXNU_DEVICE')
+    candidate = Path(device) / 'drivers/ShengHidInput/NativeHidInput.cpp' if device else None
+    if candidate is None or not candidate.is_file():
+        raise SystemExit('Missing ShengHidInput/NativeHidInput.cpp in tree and device repo')
+    hid_source = candidate
 hid_obj = OUT / 'NativeHidInput.o'
-compile_cpp(ROOT / 'drivers/ShengHidInput/NativeHidInput.cpp', hid_obj,
+compile_cpp(hid_source, hid_obj,
             ['-Os', '-DNATIVE_HID_PERIDOT_ABI=1', '-I', str(OUT), '-Wno-deprecated-declarations', '-Wno-sign-compare'])
 hid_raw = hid_obj.read_bytes()
 hid_img = macho(hid_raw)
@@ -417,15 +459,20 @@ for i in (*range(168), 171, 173, 180, 181):
     name, word = hid_compiled[i]
     div = (word >> 32) & 0xffff
     require(div == hid_slots[i][1], f'HID slot {i} ({name}) diversity {div:#x} != original {hid_slots[i][1]:#x}')
-hid_bindings = {
-    '__ZN11IOHIDDeviceC2EPK11OSMetaClass': int(hid_abi['C2'], 16),
-    '__ZN11IOHIDDeviceD2Ev': int(hid_abi['D2'], 16),
-    '__ZN11IOHIDDevice10gMetaClassE': int(hid_abi['gMetaClass'], 16),
-    '__ZTV11IOHIDDevice': int(hid_abi['ztv'], 16),
-}
+if 'bindings' in hid_abi:
+    hid_bindings = {n: (int(v, 16) + hid_slide) & ((1 << 64) - 1) for n, v in hid_abi['bindings'].items()}
+else:
+    hid_bindings = {
+        '__ZN11IOHIDDeviceC2EPK11OSMetaClass': int(hid_abi['C2'], 16) + hid_slide,
+        '__ZN11IOHIDDeviceD2Ev': int(hid_abi['D2'], 16) + hid_slide,
+        '__ZN11IOHIDDevice10gMetaClassE': int(hid_abi['gMetaClass'], 16) + hid_slide,
+        '__ZTV11IOHIDDevice': int(hid_abi['ztv'], 16) + hid_slide,
+    }
 for i, (name, _) in enumerate(hid_compiled):
     if '11IOHIDDevice' in name:
-        hid_bindings[name] = hid_slots[i][0]
+        target = (hid_slots[i][0] + hid_slide) & ((1 << 64) - 1)
+        require(hid_bindings.get(name, target) == target, f'One IOHIDDevice address per name: {name}')
+        hid_bindings[name] = target
 hid_undef = {n for n, _, k in hid_syms if k == 1 and '11IOHIDDevice' in n}
 require(hid_undef <= set(hid_bindings), 'Every IOHIDDevice import bound: ' + ', '.join(sorted(hid_undef - set(hid_bindings))))
 hid_text, hid_addrs = '.text\n.p2align 2\n', ''
@@ -434,9 +481,13 @@ for name, va in sorted(hid_bindings.items()):
     if name in HID_DATA:
         hid_addrs += f'.globl {name}\n.set {name}, {va:#x}\n'
     else:
-        offset = va - 0xfffffff000000000
-        require(0 <= offset < 2**32, f'Unexpected IOHIDDevice target for {name}')
-        hid_text += f'.globl {name}\n{name}:\n bti c\n brk #1\n .long {offset:#x}\n'
+        if hid_slide:
+            hid_addrs += f'.globl {name}.original\n.set {name}.original, {va:#x}\n'
+            hid_text += f'.globl {name}\n{name}:\n bti c\n b {name}.original\n'
+        else:
+            offset = va - CANONICAL_KERNEL_BASE
+            require(0 <= offset < 2**32, f'Unexpected IOHIDDevice target for {name}')
+            hid_text += f'.globl {name}\n{name}:\n bti c\n brk #1\n .long {offset:#x}\n'
 (OUT / 'hid-original-bindings.S').write_text(hid_text)
 (OUT / 'hid-original-addresses.S').write_text(hid_addrs)
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'hid-original-bindings.S', '-o', OUT / 'hid-original-bindings.o'])
@@ -467,6 +518,7 @@ else:
     manifest_path.write_text(manifest + chr(10))
     print(f'Archived {archive.name} ({cpp_cached} compile_cpp hits cached)')
 sources = [ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp', ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
+           ROOT / 'drivers/GopFramebuffer/NativeLatchGuard.h',
            ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp', ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
            ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h', ABI_PATH,
            ROOT / 'kits/peridot/LegacyDisplayProbe.cpp', ROOT / 'kits/peridot/LegacyDisplaySupport27.cpp',

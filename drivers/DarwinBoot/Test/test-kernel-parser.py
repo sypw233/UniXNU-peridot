@@ -26,6 +26,8 @@ typedef size_t UINTN; typedef int BOOLEAN; typedef int EFI_STATUS;
 #define MAX_UINT64 UINT64_MAX
 #define WINDOW_SIZE 0x10000000ULL
 #define SIZE_2MB 0x200000ULL
+#define SIZE_32MB 0x2000000ULL
+#define BLOCK_SIZE SIZE_32MB
 #define EFI_PAGE_MASK 4095
 #define MAX_SEGMENTS 64
 #define MIN(a,b) ((a)<(b)?(a):(b))

@@ -1,0 +1,17 @@
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -84,9 +84,10 @@
+  * the bootstrap page tables.
+  */
+ SECURITY_READ_ONLY_LATE(uint8_t) bootstrap_pagetables[BOOTSTRAP_TABLE_SIZE] __attribute__((aligned(ARM_PGBYTES)));
+-#if defined(PERIDOT_USER_VA_43BIT)
+-/* Hardware TTBR0 root.  Keep it out of __DATA_CONST so the fixed bootstrap
+- * pool does not force the prelinked DATA_CONST window beyond its hard limit. */
++#if defined(PERIDOT_USER_VA_43BIT) || (defined(XNU_ARM64_16K_PAGES) && XNU_ARM64_16K_PAGES)
++/* Hardware TTBR0 root (43-bit 4K) or the 16 KiB build: keep it out of __DATA_CONST so the fixed bootstrap
++ * pool does not force the prelinked DATA_CONST window beyond its hard limit.  The 16 KiB ArmCpu driver still
++ * references bootstrap_l0 for the secondary-CPU cache clean. */
+ uint64_t bootstrap_l0[512] __attribute__((aligned(ARM_PGBYTES)));
+ #endif
+ 

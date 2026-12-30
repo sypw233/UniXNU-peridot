@@ -22,20 +22,20 @@ sys.path.insert(0, str(REPO / 'kits' / 'XnuPrelink'))
 from kc_image import Image  # noqa: E402
 from fileset_match import MATCHER_VERSION, Side, match_images, matcher_signature  # noqa: E402
 
-PIN_DIR = Path('/home/sypw/.cache/peridot27/helpers/pairing-pin')
-WORK_MAP = Path('/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json')
-HELPER_MAP = Path('/home/sypw/.cache/peridot27/helpers/aligned-kernel.map.json')
+PIN_DIR = Path.home() / '.cache/peridot27/helpers/pairing-pin'
+WORK_MAP = Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json'
+HELPER_MAP = Path.home() / '.cache/peridot27/helpers/aligned-kernel.map.json'
 DEFAULT_NATIVE = Path(
-    '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
+    Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
     'ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
 )
-DEFAULT_KC = Path('/home/sypw/.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed')
+DEFAULT_KC = Path.home() / '.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed'
 DEFAULT_REFERENCE = Path(
-    '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
+    Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
     'fileset-reference/mach.release.bcm2837.unstripped.noctf'
 )
-DEVICE_ART = Path('/mnt/f/other_project/UniXNU-peridot/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json')
-PORT_ART = Path('/home/sypw/.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json')
+DEVICE_ART = REPO / 'out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
+PORT_ART = Path.home() / '.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()

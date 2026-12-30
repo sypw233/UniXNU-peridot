@@ -13,6 +13,12 @@
         device_type = "memory";
         reg = <0x0 0x80000000 0 0x80000000>;
     };
+
+    wlan {
+        compatible = "qcom,wcn6750";
+        unixnu,adt-name = "wlan";
+        status = "okay";
+    };
 };
 
 // Keep the controllers described, but leave the storage runtime off until the

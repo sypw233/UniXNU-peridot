@@ -161,6 +161,8 @@ extern volatile uint32_t native_dpu_more[40] __attribute__((weak_import));
 extern volatile uint32_t native_ufs_dpu_smmu[24] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_surfaces[14] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
+extern int peridot_latch_timer_report(char *, size_t) __attribute__((weak_import));
+extern int peridot_latch_injection_report(char *, size_t) __attribute__((weak_import));
 extern volatile uint32_t native_adreno_tl_count __attribute__((weak_import));
 extern volatile uint32_t native_adreno_stall_log_count __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_log_count __attribute__((weak_import));
@@ -216,6 +218,15 @@ extern volatile uint32_t native_adreno_submit_ibs[4] __attribute__((weak_import)
 extern volatile uint32_t native_touch_edge_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_touch_edge_install[3] __attribute__((weak_import));
 extern volatile uint32_t native_touch_hid_multi[3] __attribute__((weak_import));
+extern volatile uint32_t native_touch_stage_req __attribute__((weak_import));
+extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
+extern volatile int native_touch_error __attribute__((weak_import));
+extern volatile uint32_t native_touch_frames __attribute__((weak_import));
+extern volatile uint32_t native_touch_valid __attribute__((weak_import));
+extern volatile uint32_t native_touch_hid_reports __attribute__((weak_import));
+extern volatile uint32_t native_touch_seq __attribute__((weak_import));
+extern volatile uint32_t native_touch_count __attribute__((weak_import));
+extern volatile uint32_t native_touch_diag[16] __attribute__((weak_import));
 extern volatile int32_t native_backlight_request[6] __attribute__((weak_import));
 extern volatile uint64_t native_adreno_reassert_ticks __attribute__((weak_import));
 extern volatile uint64_t native_adreno_cache_stats[5] __attribute__((weak_import));
@@ -1388,6 +1399,30 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              native_touch_hid_multi[2]);
     at = put(out, at, cap, row, sizeof row);
   }
+  // Touch probe telemetry (TouchProbe.cpp) preserved in slots.txt after msgbuf wraps.
+  if (log_group_enabled(LogInput) && &native_touch_stage_done && &native_touch_error) {
+    char row[180];
+    snprintf(row, sizeof row,
+             "[touch state] req=%u done=%u err=%d valid=%u frames=%u hid=%u seq=%u cnt=%u",
+             &native_touch_stage_req ? native_touch_stage_req : 0, native_touch_stage_done, native_touch_error,
+             &native_touch_valid ? native_touch_valid : 0, &native_touch_frames ? native_touch_frames : 0,
+             &native_touch_hid_reports ? native_touch_hid_reports : 0, &native_touch_seq ? native_touch_seq : 0,
+             &native_touch_count ? native_touch_count : 0);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_group_enabled(LogInput) && &native_touch_diag) {
+    char row[180];
+    snprintf(row, sizeof row,
+             "[touch diag] ctrl=%u loops=%u perrs=%u rec=%u last=%u swp=%u txp=%x rxp=%x irq=%x dtx=%x drx=%x st=%x",
+             native_touch_diag[0], native_touch_diag[1], native_touch_diag[2], native_touch_diag[3],
+             native_touch_diag[4], native_touch_diag[5], native_touch_diag[6], native_touch_diag[7],
+             native_touch_diag[8], native_touch_diag[9], native_touch_diag[10], native_touch_diag[11]);
+    at = put(out, at, cap, row, sizeof row);
+    snprintf(row, sizeof row,
+             "[touch fts] intlow=%u readok=%u nonff=%u sample=%08x",
+             native_touch_diag[12], native_touch_diag[13], native_touch_diag[14], native_touch_diag[15]);
+    at = put(out, at, cap, row, sizeof row);
+  }
   // IBs per GPU submission: submissions, IBs, the most in one, and those with more than 16 (a frame used to be split at 16).
   if (log_group_enabled(LogGpu) && &native_adreno_submit_ibs) {
     char row[120];
@@ -1636,7 +1671,7 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              v[0], v[1], v[2] >> 10, v[3], v[4], v[5] >> 10, v[6], v[7], v[8] >> 10, v[9], v[10], v[11] >> 10, v[12], v[13]);
     at = put(out, at, cap, row, sizeof row);
   }
-  // Direct scanout (sheng-dpu-scanout): the display bank's stage 1 (NativeUfs), then the flips (NativeLegacyDisplay.cpp native_legacy_direct).
+  // Direct scanout (dpu-scanout): the display bank's stage 1 (NativeUfs), then the flips (NativeLegacyDisplay.cpp native_legacy_direct).
   if (log_group_enabled(LogDisplay) && &native_ufs_dpu_state && native_ufs_dpu_state) {
     char row[600];
     const volatile uint32_t *c = native_ufs_dpu_check;
@@ -1662,6 +1697,13 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              &native_gop_wait_reasons ? native_gop_wait_reasons[0] : 0, &native_gop_wait_reasons ? native_gop_wait_reasons[1] : 0,
              &native_gop_wait_reasons ? native_gop_wait_reasons[2] : 0, &native_gop_wait_reasons ? native_gop_wait_reasons[3] : 0);
     at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_group_enabled(LogDisplay) && peridot_latch_timer_report) {
+    char row[640];
+    if (peridot_latch_timer_report(row, sizeof row) > 0)
+      at = put(out, at, cap, row, sizeof row);
+    if (peridot_latch_injection_report && peridot_latch_injection_report(row, sizeof row) > 0)
+      at = put(out, at, cap, row, sizeof row);
   }
   // The display streams in the apps SMMU as the boot loader left them (NativeUfs, sheng-dpu=2): per stream group|bank, SMR, S2CR, CBAR,
   // CBA2R, SCTLR, TTBR0, TCR, FSR.

@@ -41,10 +41,22 @@ if fcntl is not None:
     lock_handle = lock_path.open('a+')
     fcntl.flock(lock_handle, fcntl.LOCK_EX)
 
+def _adreno_reference_archive(base):
+    for candidate in ('build/adreno735/libAdreno735.a', 'build/adreno740/libAdreno740.a'):
+        if (base / candidate).is_file():
+            return candidate
+    return 'build/adreno735/libAdreno735.a'
+
+
 REFERENCE_ARCHIVE_PATHS = (
-    'build/adreno740/libAdreno740.a',
+    _adreno_reference_archive(root),
     'build/native-legacy-display/libNativeLegacyDisplay.late.a',
     'build/peridot-touch/libPeridotTouch.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB3.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB5.a',
+    'build/peridot-iris/libPeridotIris.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB4.a',
+    'build/peridot-peripherals/libPeridotPeripheralsB6.a',
     'build/peridot-kernel-stubs/libPeridotKernelStubs.a',
 )
 
@@ -400,6 +412,8 @@ init_signal_log = binary_flag('XNU_PERIDOT_INIT_SIGNAL_LOG', '0')
 sheng_pmgr = binary_flag('XNU_SHENG_PMGR', '1')
 native_legacy_display = binary_flag('XNU_NATIVE_LEGACY_DISPLAY', '0')
 peridot_touch = binary_flag('XNU_PERIDOT_TOUCH', '0')
+peridot_peripherals = binary_flag('XNU_PERIDOT_PERIPHERALS', '0')
+peridot_iris = binary_flag('XNU_PERIDOT_IRIS', '0')
 native_arch_timer = binary_flag('XNU_NATIVE_ARCH_TIMER', '1')
 native_mobile_display = binary_flag('XNU_NATIVE_MOBILE_DISPLAY', '0')
 native_cs_hash_cache = binary_flag('XNU_NATIVE_CS_HASH_CACHE', '0')
@@ -610,7 +624,7 @@ args = ['make','-C',str(source),'build','SDKROOT=iphoneos',
     f'HOST_CODESIGN={os.environ.get("UNIXNU_CODESIGN", str(repo / "scripts/linux/codesign"))}',
     f'HOST_CODESIGN_ALLOCATE={os.environ.get("UNIXNU_CODESIGN_ALLOCATE", "/bin/true")}',
     f'PLUTIL={os.environ.get("UNIXNU_PLUTIL", str(repo / "scripts/linux/plutil"))}',
-    f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',
+    f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0',f'MAKEJOBS=-j{int(os.environ.get("JOBS", 8))}',
     f'MEMORY_SIZE={host_memory}',
     'XNU_KERNEL_CHAINED_FIXUPS=1',
     'LDFLAGS_KERNEL_LTO=-miphoneos-version-min=26.0 -Wl,-mllvm,-inline-threshold=100',
@@ -621,7 +635,8 @@ args = ['make','-C',str(source),'build','SDKROOT=iphoneos',
     f'-DXNU_ADRENO_FIRMWARE_PROBE={adreno_firmware_probe} -DXNU_ADRENO_PM4_PROBE={adreno_pm4_probe} '
     f'-DXNU_SMMU4K_PROBE={smmu4k_probe} -DXNU_CONSTANT_UPLOADS_PROBE={constant_uploads_probe} '
     f'-DXNU_NATIVE_LEGACY_DISPLAY={native_legacy_display} -DXNU_NATIVE_OFFLINE_GPU={native_offline_gpu} '
-    f'-DXNU_PERIDOT_TOUCH={peridot_touch}',
+    f'-DXNU_PERIDOT_TOUCH={peridot_touch} -DXNU_PERIDOT_PERIPHERALS={peridot_peripherals} '
+    f'-DXNU_PERIDOT_IRIS={peridot_iris}',
     f'IOUserClient.cpo_CFLAGS_ADD=-DXNU_NATIVE_MOBILE_DISPLAY={native_mobile_display} '
     f'-DXNU_NATIVE_LEGACY_DISPLAY={native_legacy_display}',
     f'IOKitBSDInit.cpo_CFLAGS_ADD=-DXNU_OWNER_BOOT_MANIFEST={owner_boot_manifest}',

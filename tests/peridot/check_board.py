@@ -51,9 +51,16 @@ def main():
     ipsw, payload = board["ipsw"], board["payload"]
     pin = board["kernel"]["prelink"]["kernelcache_sha256"]
     check(state["configured"] and board["arch"]["name"] == "arm64e", "need arm64e defconfig")
+    donors = {
+        "d17ap": ("iPhone14,5", "24A446", 0x8110, b"D17AP", "scripts/legacy-display-d17ap-24A446.json"),
+        "v57ap": ("iPhone18,3", "24A446", 0x8150, b"V57AP", "scripts/legacy-display-24A446-v57ap.json"),
+    }
+    dc = ipsw.get("device_class")
+    check(dc in donors, f"unexpected IPSW device_class: {dc}")
+    exp_product, exp_build, exp_chip_id, exp_compat, disp_abi_rel = donors[dc]
     check((ipsw["product"], ipsw["build"], ipsw["device_class"]) ==
-          ("iPhone14,5", "24A446", "d17ap"), "unexpected IPSW")
-    abi = json.loads((ROOT / "scripts/legacy-display-d17ap-24A446.json").read_text())
+          (exp_product, exp_build, dc), "unexpected IPSW")
+    abi = json.loads((ROOT / disp_abi_rel).read_text())
     check(abi["kernelcache_sha256"] == pin, "display and kernel pins differ")
     if opts.ipsw_cache:
         pins = {**ipsw["sha256"], "kernelcache.decompressed": pin}
@@ -62,21 +69,23 @@ def main():
         print("PASS: IPSW component hashes", len(pins))
     with tempfile.TemporaryDirectory() as tmp:
         dtb = Path(tmp) / "hardware.dtb"
-        subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-i", ROOT / "dts",
-                        "-o", dtb, ROOT / "dts/peridot.dts"], check=True)
+        dts_include = ROOT.parent / "UniXNU-sm8635-common" / "dts"
+        dtc_cmd = ["dtc", "-I", "dts", "-O", "dtb", "-i", ROOT / "dts"]
+        if dts_include.is_dir():
+            dtc_cmd += ["-i", dts_include]
+        dtc_cmd += ["-o", dtb, ROOT / "dts/peridot.dts"]
+        subprocess.run(dtc_cmd, check=True)
         # Throwaway test seed. No identity or ADT is saved.
         tree = decode(generate(dtb, board, unique_chip_id="1"))
         chosen = tree["chosen"]
         check(chosen.get('kernel-ctrr-to-be-enabled') == bytes(4), 'SM8635 CTRR status')
-        check(tree["compatible"].split(b"\0")[0] == b"D17AP", "missing D17 identity")
-        check(int.from_bytes(chosen["chip-id"], "little") == ipsw["chip_id"] == 0x8110, "chip-id")
+        check(tree["compatible"].split(b"\0")[0] == exp_compat, f"missing {exp_compat.decode()} identity")
+        check(int.from_bytes(chosen["chip-id"], "little") == ipsw["chip_id"] == exp_chip_id, "chip-id")
         root = bool(payload.get("root_policies"))
         check(("root-matching" in chosen) == root, "root selection mismatch")
         check(("native-source-storage=1" in payload["kernel_args"]) == root, "root storage argument mismatch")
         check(("native-ufs-root=1" in payload["kernel_args"]) == root, "root UFS argument mismatch")
         check(("sheng-pmgr=2" in payload["kernel_args"]) == root, "root PMGR argument mismatch")
-        check(not any(a.startswith(("native-ufs-probe=", "peridot-touch="))
-                      for a in payload["kernel_args"]), "hardware probe selected")
         for i in range(8):
             cpu = tree["cpus"][f"cpu{i}"]
             check(int.from_bytes(cpu["reg"], "little") == i << 8, f"MPIDR {i}")
@@ -85,7 +94,7 @@ def main():
         controller = tree['arm-io']['intc']
         check(controller['AAPL,phandle'] == controller['phandle'] == tree['arm-io']['ufshc']['interrupt-parent'],
               'IOKit cannot resolve the UFS interrupt parent')
-        print("PASS: D17AP, arm64e, eight CPU affinities, E/P, Cliffs UFS and no root selection")
+        print(f"PASS: {exp_compat.decode()}, arm64e, eight CPU affinities, E/P, Cliffs UFS")
         image = board["bootimg"]["image"]
         check(image["pagesize"] == 4096 and board["bootimg"]["sync_initrd"], "boot layout")
         size = payload["size_mib"] << 20

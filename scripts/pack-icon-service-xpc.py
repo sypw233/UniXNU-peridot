@@ -8,7 +8,7 @@ Takes an existing ``gpuaddon.bin`` / ``owner-trust.bundle`` pair produced by
     ``scripts/build-icon-service-cache.py``), installed to
     ``/private/var/ngpu/xpc`` and mounted over ``/System/Library/xpc`` by
     ``native_gpu_addon_mount`` stage 4, and
-  * the cache's CDHash in the owner trust module (official D17AP modules stay
+  * the cache's CDHash in the owner trust module (official donor modules stay
     byte for byte; the plugin/worker CDHashes already in the owner module are
     preserved).
 
@@ -21,10 +21,16 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OFFICIAL_TRUST = (
-    '043-69323-664.dmg.aea.trustcache',
-    '043-70208-711.dmg.aea.trustcache',
-)
+OFFICIAL_TRUST_BY_DONOR = {
+    'd17ap': (
+        '043-69323-664.dmg.aea.trustcache',
+        '043-70208-711.dmg.aea.trustcache',
+    ),
+    'v57ap': (
+        '043-70219-666.dmg.aea.trustcache',
+        '043-69319-711.dmg.aea.trustcache',
+    ),
+}
 XPC_FILES = ('xpc/launchd.plist', 'xpc/launchd.plist.sig')
 
 
@@ -68,8 +74,11 @@ def main():
 
     status = json.loads(args.status.read_text())
     expected = status['board']['ipsw']['sha256']
+    os_profile = status['board'].get('board', {}).get('os_profile', '')
+    donor = 'v57ap' if os_profile.endswith('-v57ap') else 'd17ap'
+    official_trust = OFFICIAL_TRUST_BY_DONOR[donor]
     official = []
-    for name in OFFICIAL_TRUST:
+    for name in official_trust:
         raw = (args.ipsw_dir / name).read_bytes()
         if sha256(raw) != expected[name]:
             raise SystemExit('unexpected IPSW trust cache: ' + name)
@@ -79,7 +88,7 @@ def main():
     if len(modules) != 3:
         raise SystemExit(f'unexpected owner trust module count: {len(modules)}')
     if modules[:2] != official:
-        raise SystemExit('existing owner trust does not preserve the two pinned D17AP modules')
+        raise SystemExit(f'existing owner trust does not preserve the two pinned {donor} modules')
     owner_hashes = pack.validate_trust_module(modules[2])
     new_hashes = sorted(set(owner_hashes) | {bytes.fromhex(cdhash)})
     owner_trust = pack.build_owner_trust(official, [value.hex() for value in new_hashes])

@@ -3,8 +3,8 @@ schema_version = 1
 [device]
 name = "peridot"
 soc = "SM8635"
-os_profile = "ios-27.0.1-24A446"
-summary = "Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) running iOS 27.0.1 24A446. Captures e489940303 and 704b6dfe68 verified Setup skip to the Lock Screen and user-confirmed home-bar swipe-up unlock with kEdgeY=200. Smoothness optimization is in progress (cpus=1 CPU0 EPSS frequency scaling not yet enabled; 26 MiB RGBA16F dc civac takes ~55 ms/frame)."
+os_profile = "ios-27.0.1-24A446-v57ap"
+summary = "Xiaomi Poco F6 / Redmi Turbo 3 (peridot, SM8635) running iOS 27.0.1 24A446. Hardware runs verified 7-core/8-core SMP bring-up and a 600s 8-core run (7a13ef51, eb52a8b2, 3b651a62), Setup skip to the Lock Screen with swipe-up unlock (e489940303, 704b6dfe68), an operable Home Screen with icons and Settings via CPU-only icon-service cache (27c82a4264), direct DPU scanout copy=0 (ac6b933acd), single-ring Adreno 735 Metal rendering (sheng-gpu-preempt=0), and opt-in EPSS voting (peridot-cpufreq=2). Interactive smoothness, signed icon cache, persistent Data and remaining peripherals remain open."
 
 [[area]]
 id = "configuration"
@@ -12,37 +12,39 @@ status = "implemented"
 components = ["SoftwareAES", "AppleKeyStoreState"]
 paths = ["board.toml", "feeds.toml", "unixnu.lock", "configs/**", "local.toml.example", ".github/**", ".gitignore", ".gitattributes", "AGENTS.md", "LICENSE", "README.md", "docs/**"]
 inputs = [
-  "Xiaomi Poco F6 / Redmi Turbo 3 (peridot) with Qualcomm SM8635 and the D17AP iOS 27.0.1 24A446 arm64e kernel ABI.",
+  "Xiaomi Poco F6 / Redmi Turbo 3 (peridot) with Qualcomm SM8635 and the V57AP (iPhone18,3) iOS 27.0.1 24A446 arm64e 16 KiB kernel ABI.",
   "Official iOS 27.0.1 24A446 IPSW inputs, the standalone SM8635 chip support repository referenced by feeds.toml and board.soc_source, and the component names present in the official UniXNU catalog.",
 ]
 configuration = [
-  "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8635 and board.os_profile = ios-27.0.1-24A446.",
+  "board.toml uses schema_version = 2, board.name = peridot, board.soc = SM8635, board.kit = peridot, board.soc_source = sm8635 and board.os_profile = ios-27.0.1-24A446-v57ap.",
   "configs/peridot_defconfig selects source CoreCrypto 14, source libpthread, ArmDTPlatform, ArmCpu, source UFS storage diagnostics, volatile RAM Data, Peridot touch, Native Legacy Display and Native Adreno paths.",
-  "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and Sm8635Platform.",
+  "The selected catalog components are ArmDTPlatform, ArmCpu, SoftwareAES, GopFramebuffer, QcomGeniSpi, AppleKeyStoreState, XnuPrelink, DarwinBoot, VerifiedRoot, AirNir, ShengUfs, RamBlock, Adreno735, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and Sm8635Platform.",
   "peridot board operations are board-kit code under package/, linked as kits/peridot in the assembled tree. SM8635 chip-level GMU, SMMU, LLCC, DTS, config and SoC XNU patches live in the standalone sibling repository UniXNU-sm8635-common; its kits/Sm8635Platform is selected by the Sm8635Platform catalog component.",
 ]
 procedure = [
   "Read https://unixnu.com/porting/device-repository and https://unixnu.com/porting/records before changing the board record.",
   "Run python3 scripts/porting-record.py check --device ../UniXNU-peridot from the paired UniXNU checkout.",
-  "Use the sypw233/UniXNU peridot/ios27 branch at commit 68def626cf189ad04a605302a2a6e4e2bd6ccbc2 for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
+  "Use the sypw233/UniXNU peridot/ios27-mainline branch at commit aa08dbe50cfdbfb965059b2c9fcb5d433d05a778 for complete builds; official UniXNU/UniXNU main remains the read-only upstream.",
 ]
 findings = [
   "Tables merge in ARM64, SoC, OS and device order. Arrays replace inherited values, so board.toml lists the complete component, fragment, archive and patch-series selections it needs.",
-  "The board keeps the iOS 27.0.1 24A446 profile explicit because it targets the D17AP arm64e ABI while the hardware device tree remains peridot SM8635.",
-  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at 99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0. The chip repository is published at https://github.com/sypw233/UniXNU-sm8635-common with main pinned at 54435c971e47e7cd53ca4511a7c4a03cae93d5be; the local feed is kept for offline builds. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
+  "The board keeps the iOS 27.0.1 24A446 profile explicit because it targets the V57AP (iPhone18,3) 16 KiB arm64e ABI while the hardware device tree remains peridot SM8635.",
+  "feeds.toml references the standalone SM8635 chip repository as the sibling local source ../UniXNU-sm8635-common and pins ShengUfs at d9cdb02ce0f9a601224612cbbc791dc71c101801. The chip repository is published at https://github.com/sypw233/UniXNU-sm8635-common with main pinned at 54435c971e47e7cd53ca4511a7c4a03cae93d5be; the local feed is kept for offline builds. unixnu.lock records resolved git sources (local sources are not recorded) and the resolved XNU snapshot.",
   "[adt.chosen.bytes] system-volume-auth-blob is the 208-byte payload of the official 24A446 SystemVolume root-hash input and is pinned by SHA-256 aee231007968443effb4018000499430ecb1bba9a3f88cf7de6848ccbca5b148.",
+  "V57AP migration (2026-12-28): os-profiles/ios-27.0.1-24A446-v57ap provides the iPhone18,3 donor profile and local copies of the D17AP OS patch series/configs because device-local profiles shadow MAIN/profiles/os. board.toml selects it at top level and keeps D17AP-compatible top-level values under [os_overrides.\"ios-27.0.1-24A446-v57ap\"] (chip_id=8150, root UUID A2237493-68A2-454A-BC51-E8F295BE13DF, no offline-mobile-graphics-client=1). The V57AP SystemVolume root_hash Firmware/043-70219-666.dmg.aea.root_hash has 229-byte IM4P container and 208-byte payload SHA-256 7e382d9ae6a4ceb4cf20826ec33e1a2ec3863ef30df2c7c9d25792de6cf2a2d4; SystemOS uses Firmware/043-69319-711.dmg.aea.root_hash payload SHA-256 5862c09657f3ec90cdd633d5609132a76895f3812fc4cde31705750cc1782776. V57AP PMGR layout check (kernelcache 349c4692...) reports ApplePMGR=0x738d8 and ApplePMGRNub=0x740, so PeridotPower's ApplePMGR storage size remains valid.",
   "BNCH is present only as an AppleImage4 structural property. The board does not invent root-snapshot-name, boot-nonce, apfs-preboot-uuid or a static boot-manifest-hash.",
   "GitHub Actions runs the Porting record validation from the pinned sypw233/UniXNU core fork commit 68def626cf189ad04a605302a2a6e4e2bd6ccbc2 because Sm8635Platform is defined only in the fork components.toml, not yet in official UniXNU/UniXNU main. The repository carries the unixnu topic so the catalog can discover the published commit.",
-  "Component snapshots under drivers/ and kits/XnuPrelink/ override the base submodules. XnuPrelink is synced from UniXNU/XnuPrelink 0ac4483f0ae82dda136c6fb831e43ddeb7924c30 with the peridot D17AP 24A446 fixture retained.",
+  "Component snapshots under drivers/ and kits/XnuPrelink/ override the base submodules. XnuPrelink is synced from UniXNU/XnuPrelink 0ac4483f0ae82dda136c6fb831e43ddeb7924c30 with the peridot D17AP and V57AP 24A446 fixtures retained.",
   "board.toml [payload] pmgr_arg = sheng-pmgr tells payload.py which PMGR boot argument the board bridge in package/PeridotPower.cpp reads.",
   "scripts/build-peridot-entry.py now merges the full board ADT, including adt.defaults.u32, into kernel.macho.adt. Extracted ADTs for cb03916513, 137a998af2 and 7646316351 each contain vmm-present=1 and sleep-disabled=1 as 32-bit values.",
+  "2026-12-29 M0 baseline: board.toml [payload] size_mib increased from 112 to 124 MiB for the V57AP 16 KiB bring-up payload window; temporary diagnostic patches and unverified Phase 3C AMP/Edge patch were excluded from the clean baseline.",
 ]
 completion = [
   "Device identity in board.toml and porting.toml matches, the porting record check reports all structured areas, and every source pin resolves against the supported UniXNU base.",
   "The pinned core branch and device component snapshots reproduce the image, and shared changes are upstreamed before claiming a build from unmodified official main.",
 ]
 limits = [
-  "The shared ios-27.0.1-24A446 profile, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27 branch at 68def626cf189ad04a605302a2a6e4e2bd6ccbc2, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
+  "The shared ios-27.0.1-24A446 and ios-27.0.1-24A446-v57ap profiles, shared XNU patches and unixnu hooks live on the paired sypw233/UniXNU peridot/ios27-mainline branch at aa08dbe50cfdbfb965059b2c9fcb5d433d05a778, not in this repository. An unmodified official UniXNU main cannot reproduce the full image on its own.",
   "The December 26 results apply to the recorded temporary images. Reproduction from a clean checkout requires the matching core and component revisions. The porting record workflow is pinned to core commit 68def62 so the validator catalog knows Sm8635Platform; bump it together with the documented core pin.",
 ]
 next_action = [
@@ -138,25 +140,26 @@ inputs = [
   "ArmDTPlatform and ArmCpu from the official UniXNU component catalog.",
 ]
 configuration = [
-  "board.toml sets [payload] native_cpu_owner = true and selects ArmDTPlatform and ArmCpu.",
+  "board.toml sets [payload] native_cpu_owner = true, selects ArmDTPlatform and ArmCpu, and enables smp=1, armcpu-spi-ipi=1, armcpu-self-ipi=1 and armcpu-edge=1 (software-pended SPI IPIs 1004+core, self-IPI from initCPU to clear SIGPdisabled, and Edge scheduler completion).",
   "The standalone chip repository's dts/sm8635.dtsi supplies the SM8635 SoC nodes included by dts/peridot.dts through soc:dts. scripts/peridot_cpu.py contains board CPU inventory helpers.",
 ]
 procedure = [
-  "Inspect ../UniXNU-sm8635-common/dts/sm8635.dtsi and dts/peridot.dts with the board configuration before enabling additional CPUs or interrupt features.",
+  "Inspect ../UniXNU-sm8635-common/dts/sm8635.dtsi and dts/peridot.dts with the board configuration before changing CPU topology or interrupt settings. Timer builds must pass an explicit cpumask=0xfd to reserve DT CPU1 for peridot-timer.S; 8-core builds use --panic-only without cpumask.",
   "Use the paired core branch and the device snapshots for full kernel assembly.",
 ]
 findings = [
   "The board uses the generic ArmDTPlatform and ArmCpu implementations with native_cpu_owner enabled for Qualcomm CPU nodes.",
-  "CPU inventory and power experiments are diagnostics. Selecting ArmCpu does not establish that every SM8635 core has completed SMP bring-up.",
+  "2026-12-26 7-core timer SMP capture (image 7a13ef51, cpumask=0xfd, sheng-autoreset=80) logged arm_cpu_init(): cpu 1..6 online alongside CPU0, reached userland (41 BootLog slots) and reset cleanly at elapsed=104.34s.",
+  "2026-12-26 8-core --panic-only SMP capture 20261226-220726-eb52a8b249 (image eb52a8b2) logged cpu_start() cpu: 0..7 and arm_cpu_init(): cpu 1..7 online followed by sched_update_powered_cores (ml_cpu_init_completed/sched_cpu_init_completed) with zero panics. Follow-up 10-minute 8-core run (image 3b651a62, sheng-autoreset=600) completed 300 BootLog slots (elapsed=648.12s) with zero panics and zero write errors.",
 ]
 completion = [
   "Every enabled CPU reaches its entry checkpoint, timer and IPI handling work on each enabled core, and the observed topology matches the board DTS.",
 ]
 limits = [
-  "Full multi-core qualification is not established by this record. CPU power management is limited to read-only diagnostics described in the power area.",
+  "Timer-watchdog builds still reserve DT CPU1 for peridot-timer.S (7 online CPUs via cpumask=0xfd); 8-core operation requires --panic-only. Full multi-core performance, scheduler tuning and power qualification remain in progress.",
 ]
 next_action = [
-  "Rebuild the kernel from the pinned shared base and capture attributable per-CPU entry and timer observations before changing the CPU completion level.",
+  "Continue profiling multi-core scheduler and userland latency (including launchd /etc/group hot paths) while qualifying thermal and power behavior.",
 ]
 
 [[area.evidence]]
@@ -180,7 +183,7 @@ inputs = [
 ]
 configuration = [
   "dts/peridot.dts describes board reserved-memory regions and hardware resources. The standalone chip repository's kits/Sm8635Platform/ShengGpuSmmu.c and Sm7675Llcc.h (linked as kits/Sm8635Platform) plus package/GpuMemoryPool.cpp and KernelAdapters.cpp implement SM8635 GPU SMMU, cache and memory-pool helpers.",
-  "board.toml [payload.adt] sets owned_memory_size = 0x80000000, packed_data_ramdisk = true and persistent_data = false.",
+  "board.toml [payload.adt] sets owned_memory_size = 0x180000000 (6 GiB), packed_data_ramdisk = true and persistent_data = false.",
 ]
 procedure = [
   "Review dts/peridot.dts together with board.toml [payload.adt] and [bootimg.dtb_node] before changing any reserved-memory range.",
@@ -188,7 +191,7 @@ procedure = [
 ]
 findings = [
   "SM8635-specific GPU SMMU and LLCC helpers moved to the standalone UniXNU-sm8635-common Sm8635Platform kit instead of living in the SM8550 kit; package/ retains memory-pool and board policy helpers.",
-  "The payload reserves an 80 MiB FAT volume and declares no persistent Data. RAM Data used by the diagnostics is volatile.",
+  "The payload reserves a 124 MiB FAT volume (board.toml [payload] size_mib = 124) and declares no persistent Data. RAM Data used by the diagnostics is volatile.",
   "dts/peridot.dts keeps an empty top-level reserved-memory parent so the bootimg DTB patch can append splash_region under it; this adds no reserved range of its own.",
   "Development notes discuss 43-bit user VA and 4 KiB shared-region patches in the shared iOS profile. Those shared patches are not owned by this repository and are not claimed as verified memory qualification here.",
 ]
@@ -244,6 +247,8 @@ findings = [
   "A correct 208-byte SystemVolume root-hash payload is an input check. It does not prove sealed-system manifest transport, personalized Image4 validation, OS or SystemOS mount, or desktop startup.",
   "The board kit includes bounded diagnostic UFS log I/O and snapshot structures. These are diagnostic interfaces and do not establish that persistent Data works.",
   "2026-12-24 attributable capture 20261224-230510-0f000189c2-sync0-300 (image 0f000189c2..., kernel e94cbd2d..., payload kernel 103171df...): sheng-log-sync=0 reached BootLog writer round=128 / uptime_s=255 and kernel time 282.467579s before watchdogd[162] exit panic. Two sync=1 captures stopped at 137-138s; the same-kernel sync=1 control has not been run, so the storage-stall causality remains qualified.",
+  "2026-12-27/28 storage and Data seed updates: volatile Data seeding supports Setup-skip images (scratch-data-skip-setup.img), 32 GiB Data layouts (scripts/peridot_data.py) and pre-created container parent and system group directories (scripts/peridot-data-seed.py). Device patches added peridot-dataprotect-d-compat.patch, peridot-staged-apps-union.patch and peridot-vnodes-scale.patch for iOS 27 userland compatibility; persistent Data and Apple root authentication remain unverified.",
+  "2026-12-29 M0 baseline (package/BootWatchdogPolicy.c): PE_builtin_boot_args includes armcpu-edge=1 and lite_jobs drops com.apple.dasd (patched via text_fixups) while suppressing com.apple.nearbyd, com.apple.lskdd and com.apple.centaurid; verified on hardware in capture 20261229-151304-3731f750b8. Note for M1: scripts/build-sheng-source-storage.py content-stamp hashing excludes header dependencies (.d), so XNU header ABI changes (such as __ARM_AMP__=1 in BCM2837.h) require cleaning build/sheng-source-storage/*.o before re-archiving libShengSourceStorage.a.",
 ]
 completion = [
   "UFS registers, link, SMMU stream and block capacity match the board, the authenticated OS and SystemOS volumes publish with the expected identities, root authentication succeeds and any claimed persistent Data survives reboot inside its assigned region.",
@@ -284,6 +289,7 @@ configuration = [
   "configs/peridot_defconfig selects XNU_NATIVE_LEGACY_DISPLAY and keeps the peridot board kit display sources enabled.",
   "scripts/legacy-display-d17ap-24A446.json pins the observed D17AP 24A446 class slots, caller diversity and kernelcache digest used by build-gop-legacy-display.py.",
   "package/LegacyDisplayProbe.cpp and LegacyDisplaySupport27.cpp provide the board display probe and support code.",
+  "Single-layer MMIO scanout uses a second IOTimerEventSource on the display work loop to confirm CTL_FLUSH after a missing primary callback. Both paths require actual hardware confirmation before retiring the swap.",
 ]
 procedure = [
   "Run scripts/check-legacy-display-abi.py before rebuilding the display archive after an OS or component update.",
@@ -294,6 +300,8 @@ findings = [
   "The device GopFramebuffer snapshot comes from Allenwdk/GopFramebuffer main 2848d67262707487eabdfc2eca4a84da49348bd2 and overrides the base catalog submodule during tree assembly.",
   "Camera frames and progress grids are diagnostic outputs. A decoded frame or completed decoder process does not independently prove a kernel fault or a successful iOS boot.",
   "The 560s image 137a998af2 from 2026-12-26 still drew the progress grid with --no-display-grid. The entry packer now requires a verified show_grid-to-park branch in the probe log. Both renderers bypass pixel writes while preserving the watchdog event and fatal words. The aligned FAT16 payload module must forward no_display_grid to the probe in the build tree.",
+  "20261230-204526-608360008c reached the Home Screen (frame 485) on 16 KiB through CPU copy. For timed UI tests use --progress-grid --no-display-grid to retain the watchdog without painting the screen. 20261230-205213-c0f5c31dc0 verified this with 79 BootLog slots and 2100 copied frames. Widget extensions still crash and backboardd restarted. This does not qualify Metal or native direct scanout.",
+  "20261230-203031-2af90fa27e produced 46 fresh BootLog slots, SpringBoard 29 and backboardd 58. Adreno stopped at step 1 (e00002c7), direct scanout mapped 162306 times with zero flips. Select single-layer GOP copy on 16 KiB hosts while Adreno requires 4 KiB.",
   "2026-12-24 capture 20261224-230510-0f000189c2-sync0-300: backboardd exited twice (197.656s pid 65 and 238.667s pid 151) after request_power_change; live pid 171 stack is CAWindowServer _detectDisplays -> AppleDisplay::new_server -> AccelServer::renderer -> CAMetalContextCreate -> CAMetalContextCreate_block_invoke. Display state stayed all zero and prepare calls=0, so the active blocker is Metal frontend loading rather than further blind IOMFB registration changes.",
   "2026-12-25 capture 20261225-010704-2bc84085d9 (source_sha256 1cbef52c0ef407429234a80d3daa5fc76860b81c73fb03e2045320bab187d23d, image 2bc84085d948cf7edc938b9cf7508497ed797dffb95190d3a070d9b87bcfefcb): native_legacy_display_late_probe now weak-calls sheng_gpu_power_probe and the build gate requires _sheng_gpu_power_probe. The GPU probe ran and the addon mounted 6 files (A files=6 wr=6 same=0 fail=0 err=0 mount=5/0), but the probe stopped at GMUCTX step 1 running; [display state] stayed zero, prepare calls=0, and backboardd still exited four times with EXC_ARM_DA_ALIGN (169.188s pid 65, 212.881s pid 148, 268.995s pid 172, 303.074s pid 201). No SpringBoard UI or Metal publication was observed.",
   "2026-12-25 capture 20261225-013800-f4adf215f6 (source_sha256 20b45a9048dcd40fde62fedcdb6f62f32c408a4f32ff95417eba0a7eb771c83f, image f4adf215f644660e8ba2e6a5af0bfe1ff9056460ad761dbdc39b096e7c95ccd2): the GMU context allocation no longer blocks at step 1. Persistent rows show X4 GPU m9 io=0 pw11 G1/0/0/0, X5 C s7 f0 l3 u2/1 pe0000005 o1 h505 g303, X6 pe0000005 o1 l44440016 g0303 h0505 b111013 v3 and X7 S skip c7/0 p0 s1 i1. The GMU SMMU context and clock bring-up completed, but ShengGmuBuildStartup returned AdrenoHfiStartupInvalid (s1), so cold start was skipped. No publishMetal/IOAcceleratorES was reached; [display state] stayed zero, prepare calls=0, and backboardd still exited with EXC_ARM_DA_ALIGN (169.761s pid 65, 206.405s pid 146, 258.427s pid 172).",
@@ -307,15 +315,18 @@ findings = [
   "Capture 20261226-173757-d1f7607efd (fb-flush=2 dc ivac on kIOMapReadOnly) stopped at 113.8s on the first swap because ARMv8 dc ivac requires writable PTE permission. Rebuilt with writable mapping for fb-flush=2 and added fb-flush=3 (no-flush floor test) for A/B timing.",
   "Capture 20261226-184824-2b1c3da385 (fb-flush=2 dc ivac on writable kIOMapCopybackCache) ran 421s cleanly (558 swaps, 561 GPU IBs, 73-77 ms/frame); fb-half reported m=0.26 ms, f=53.6-54.4 ms, c=15.0 ms, saving only ~1 ms over dc civac.",
   "Capture 20261226-185711-a4a17768fa (fb-flush=3 no cache maintenance) regressed: fb-half reported m=0.26 ms, f=0 us, c=74.5-75.4 ms (offer/done 78-86 ms, only 130 swaps vs 558-708). The operator reported the device was too laggy to operate and felt slower. Skipping cache maintenance shifts the full cold DRAM read latency into convertHalfRows and is discarded.",
+  "Capture 20261227-015550-27c82a4264 (uptime 438s, skip-setup volatile Data seed + CPU-only icon-service plist with launchd_unsecure_cache=1) rendered the Lock Screen wallpaper, clock and date, and the operator confirmed an operable Home Screen with visible icons and Settings opening.",
+  "Capture 20261227-070719-ac6b933acd (fb-bgra=1, sheng-dpu-scanout=2, unstripped NativeAdrenoMetalV2) verified direct DPU scanout on hardware: [direct scanout] flips 10 mapped 18 mapfail 0 max 14338us mean 10130us, [swap stats] validated 10 copy 0 flips 10 latches 10 retires 10, and [metal table] UkeFramePacing hooks=1.",
+  "2026-12-28 display updates normalized 60 Hz refresh (vsync=60) and sheng- bootarg aliases in GopFramebuffer/LegacyDisplay, and added peridot-wallpaper-ios17-overlay.patch plus wallpaper addon packing scripts.",
 ]
 completion = [
   "A known frame appears with correct geometry and colors, userland presentation reaches the panel and backlight control is verified on hardware.",
 ]
 limits = [
-  "The original cb03916513 capture is unavailable locally. The grid-free observation applies to db7f0ace07. The operator reported lag with cpus=1 and CPU framebuffer copies.",
+  "Direct DPU scanout has been verified for initial flips (copy=0), while sustained UI animation smoothness, backlight control and a properly signed (non-launchd_unsecure_cache=1) icon-service cache remain open.",
 ]
 next_action = [
-  "Measure touch-to-display latency and compare presentation paths with the single-core baseline.",
+  "Measure continuous UI animation frame pacing and touch-to-display latency under SMP + direct DPU scanout, and replace the debug-path icon-service cache with a signed macOS-generated cache.",
 ]
 
 [[area.evidence]]
@@ -389,8 +400,8 @@ result = "Peridot touch board integration and probe."
 [[area]]
 id = "gpu"
 status = "implemented"
-components = ["Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform"]
-paths = ["drivers/Adreno740/**", "drivers/AdrenoMetal/**", "package/ShengGmu*", "package/Sm7675Llcc.h", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
+components = ["Adreno735", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform"]
+paths = ["drivers/Adreno735/**", "drivers/AdrenoMetal/**", "package/ShengGmu*", "package/Sm7675Llcc.h", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
 inputs = [
   "Adreno 735 / SM8635 Cliffs GPU, GMU, ZAP and SQE firmware, GPU OPP table, SMMU streams and power votes.",
   "Adreno740, AdrenoMetal, AdrenoFirmware, AdrenoPM4, ArmSmmu4K and AirNir from the official catalog. Sm8635Platform is the SM8635 chip kit selected by board.toml and referenced by Adreno740 after the standalone chip split.",
@@ -448,16 +459,18 @@ findings = [
   "Capture 20261226-020958-b0a21ccced booted image b0a21ccceda18908497b636d482da018dd9da47119532b8cd2ec21579c5fc710 (plugin CDHash 08135cb308aa65b93037b8dd10f9fe37f0f0fbd2, stroff=0xdaad18 mod8=0, 0 unsigned NSConstant fixups). Persistent BootLog untagged-1dde72ad (91 slots, 180s) confirmed zero backboardd crashes (pid 65 alive full boot), zero SpringBoard crashes (pid 30 alive full boot), 4 real backboardd Metal render passes (6004..6084 byte PM4 IBs, fences 9..12, [gpu ibs] submissions=5 ibs=5, [fence wait] calls=4 timeouts=0, 0 hangs/faults), 2 display swapchain IOSurfaces imported (0xd80000 each), and live framebuffer presentation (X5 S backboF1 x125 c124 f0 l6/0 g30 u0: 125 swaps, 124 completed, 0 failures, 30 GPU frames presented).",
   "Capture 20261226-133242-137a998af2 reported 1334 submissions and IBs, 1323 validated, copied and retired, and 284 fence waits with zero timeouts. The GPU recorded two hangs and two restarts with zero failed restarts.",
   "Capture 20261226-145609-db7f0ace07 recorded [gpu recovery] hangs 0 restarts 0 failed 0, faults ended 0. [gpu ibs] submissions=2367 ibs=2367. [swap stats] validated 1661 copy 1661 retires 1661. The run used cpus=1 and CPU-copy framebuffer presentation.",
-  "Iconservicesagent crash loop root cause of the mostly black Home Screen: [gpu clients] shows iconservicesagent 1/0/1 and 4/0/4, msgbuf records Autobox deny syscall-mig 115 and Corpse allowed, and BootWatchdogPolicy.c notes it dies in CI::GLContext::init. uke/sheng on 24A446 set FORCE_SOFTWARE_RENDERER=0 and CI_ENABLE_METAL_GPU=0 in its launchd service-cache job and overlay a re-signed /System/Library/xpc/launchd.plist. Blocked locally: the extracted 043-69323-664.dmg has zero-filled extents for /System/Library/xpc/launchd.plist and .sig (both libfsapfs and apfs-fuse read zeros) and the SystemCryptex dmg has no xpc directory, so the original cache bytes are unavailable."
+  "2026-12-27 iconservicesagent workaround (capture 20261227-015550-27c82a4264): patching FORCE_SOFTWARE_RENDERER=1 / CI_ENABLE_METAL_GPU=0 in-place on a macOS-extracted launchd.plist with launchd_unsecure_cache=1 reduced iconservicesagent from a 15-crash loop to 1/0/0 (zero crashes) and rendered Home Screen icons and wallpaper; a properly signed plist/sig + owner trust remains needed for non-debug builds.",
+  "2026-12-27 dual-ring preemption root cause (capture 20261227-032210-bf44b858d0, sheng-gpu-preempt=2): a single ring0->ring1 switch took 310 ms and stalled ring1 until the 500 ms hangcheck triggered recovery (~1.31 s WaitFence stall) and marked ring1 dead. board.toml now pins single-ring sheng-gpu-preempt=0, which achieved [gpu recovery] hangs 0 restarts 0 failed 0 and max fence wait 5169 us (20261227-033138) and zero hangs with direct DPU scanout (20261227-070719-ac6b933acd).",
+  "2026-12-27 NativeAdrenoMetalV2 build confirmation (capture 20261227-070719-ac6b933acd): keeping the plugin unstripped (omitting strip -x) and disabling ObjC constant literals (-fno-constant-ns*-literals) is required for dyld loading and PAC safety on 24A446.",
 ]
 completion = [
   "GPU firmware starts, submissions and fences retire correctly through owned SMMU mappings, a known render completes and userland presentation works on hardware.",
 ]
 limits = [
-  "The peridot component revisions are carried as device snapshots. The live UI used CPU framebuffer copies. Smooth interactive performance and cs-lazy=1 boot-time optimization remain open.",
+  "The peridot component revisions are carried as device snapshots. Single-ring sheng-gpu-preempt=0 is active while dual-ring preemption recovery remains unresolved. Smooth interactive performance and cs-lazy=1 boot-time optimization remain open.",
 ]
 next_action = [
-  "Compare frame pacing and touch latency against db7f0ace07 when testing multicore startup or a different presentation path.",
+  "Profile interactive frame pacing under SMP + direct DPU scanout + single-ring GPU, and diagnose dual-ring preemption switch/hangcheck recovery before re-enabling multi-ring preemption.",
 ]
 
 [[area.evidence]]
@@ -553,21 +566,20 @@ procedure = [
   "Build the board power archive only from the original development checkout until the shared PMGR profile and component changes are upstreamed.",
 ]
 findings = [
-  "PeridotPower provides a read-only EPSS and PMGR registration diagnostic bridge. It does not vote frequencies, change regulators or establish complete sleep and resume support.",
-  "EPSS frequency domains and RPMh ownership observed in Android cannot be treated as permission for XNU to write those resources.",
-  "package/PeridotPower.cpp:101 currently enforces cpus == 1 and calls panic(\"PERIDOT_PMGR_MODE\") when cpus=1 is removed (including smp=1 and cpumask=0x81 tests). This explains why prior SMP attempts halted before sheng-log wrote any slot.",
-  "Live Android cpufreq policies on peridot report: policy0 (cpus 0-2 A520) 364.8-2016 MHz (cur 1344 MHz), policy3 (cpus 3-6 A720) 480-2803.2 MHz, policy7 (cpu 7 X4) 480-3014.4 MHz. Added opt-in peridot-cpufreq boot-arg (0=read-only log, 1=domain0 max, 2=all domains max, 100..4000=domain0 MHz cap) to package/PeridotPower.cpp writing EPSS REG_PERF_STATE (0x320) and logging REG_DOMAIN_STATE (0x20) readback.",
-  "Offline SMP enablement: package/PeridotPower.cpp accepts an absent or positive cpus= (only cpus=0 panics), board.toml drops cpus=1 and adds smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 armcpu-edge=1, and peridot-timed-test.py whitelists armcpu-edge=1. Timer builds append smp-skip-cpu=1 so CPU1 stays the peridot-timer.S watchdog and 7 CPUs (cpu0, cpu2-7) come online; a true 8-CPU build needs a non-timer entry. Artifact unmappedPanic-3s-timer-wd440-480-8-trust-ufs-root-data-gpu-smp7-edge (kernel d76d87f0..., image 2f52b2be...) has kernel_args 974 B and passed peridot-timed-test.py --archive-only; hardware verification is pending.",
+  "PeridotPower provides the EPSS/PMGR registration bridge and an opt-in peridot-cpufreq boot-arg; it does not implement regulators, battery reporting, thermal policy or sleep/resume.",
+  "EPSS frequency domains and RPMh ownership observed in Android cannot be treated as permission for XNU to write arbitrary power resources without verification.",
+  "Live Android cpufreq policies on peridot report: policy0 (cpus 0-2 A520) 364.8-2016 MHz (cur 1344 MHz), policy3 (cpus 3-6 A720) 480-2803.2 MHz, policy7 (cpu 7 X4) 480-3014.4 MHz. package/PeridotPower.cpp implements opt-in peridot-cpufreq (0=read-only log, 1=domain0 max, 2=all enabled domains + L3 max, 100..4000=domain0 MHz cap) writing EPSS REG_PERF_STATE (0x320) with REG_DOMAIN_STATE (0x20) readback; board.toml currently sets peridot-cpufreq=2.",
+  "package/PeridotPower.cpp previously enforced cpus == 1 and panicked in PERIDOT_PMGR_MODE; it now accepts absent or positive cpus= (panicking only on cpus=0), unblocking the verified 7-core (cpumask=0xfd) and 8-core (--panic-only) SMP boots.",
   "The deprecated automatic smp-skip-cpu=1 fallback was removed from scripts/build-peridot-entry.py because it leaves logical CPU1 unstarted and panics later in processor_boot(); timer SMP builds now require an explicit cpumask= or cpus= argument and fail fast when it is missing."
 ]
 completion = [
   "Declared power controls and battery readings match hardware observations, and every claimed sleep or resume transition restores dependent peripherals.",
 ]
 limits = [
-  "Only diagnostic PMGR registration and read-only resource inspection are implemented. Regulator control, frequency scaling, thermal policy and sleep are not verified.",
+  "Only PMGR registration, read-only inspection and opt-in static EPSS frequency voting (peridot-cpufreq) are implemented. Regulator control, dynamic DVFS, battery telemetry, thermal policy and sleep/resume are not implemented.",
 ]
 next_action = [
-  "Preserve read-only power observations, finish root and desktop bring-up, then design any write path with explicit hardware ownership evidence.",
+  "Verify EPSS frequency readback and thermal headroom under sustained SMP workloads, then design dynamic DVFS, battery and regulator support with explicit hardware ownership evidence.",
 ]
 
 [[area.evidence]]
@@ -586,15 +598,17 @@ status = "implemented"
 components = ["XnuPrelink"]
 paths = ["kits/XnuPrelink/**", "patches/xnu/series", "patches/xnu/peridot-fcntl-csdiag.patch", "patches/xnu/lastkerneldataconst-pad.patch", "patches/xnu/loader-return.patch", "patches/xnu/peridot-loader-return-43bit.patch", "scripts/package.sh", "scripts/build-peridot-entry.py", "scripts/build-peridot-media.sh", "scripts/build-peridot-wsl.sh", "scripts/build-peridot-root.py", "scripts/build-peridot-kernel-stubs.py", "scripts/peridot-kernel-stubs.c", "scripts/make-peridot-adt.py", "scripts/peridot-caller.S", "scripts/peridot-timer.S", "scripts/patch-xnu-entry-probe.py", "scripts/peridot-stage-symbols.py", "scripts/peridot-startup.py", "scripts/peridot-fileset-report.py", "scripts/peridot_build_gate.py", "scripts/build-fileset-release-reference.py", "scripts/build-xnu-4k-baseline.sh", "scripts/build-arm-driver.py", "tests/peridot/test_build_gate.py", ".github/workflows/package.yml", "docs/device-tests/**"]
 inputs = [
-  "XnuPrelink, XNU source, official 24A446 kernelcache, D17AP ABI inputs, peridot device tree and the local prepared WSL or macOS toolchain.",
+  "XnuPrelink, XNU source, official 24A446 kernelcache, V57AP and D17AP ABI inputs, peridot device tree and the local prepared WSL or macOS toolchain.",
   "Board kernel archives, patch series and diagnostic payload options in board.toml.",
 ]
 configuration = [
-  "board.toml [kernel] lists ordered archives for CoreCrypto, libpthread, ArmDTPlatform, ArmCpu, SoftwareAES, Adreno740, legacy display, source storage, touch, power and the fileset reference kernel.",
+  "board.toml [kernel] lists ordered archives for CoreCrypto, libpthread, ArmDTPlatform, ArmCpu, SoftwareAES, Adreno735 (via build-adreno740-kits.py and build-adreno740-accelerator.py), legacy display, source storage, touch, power and the fileset reference kernel.",
   "The peridot kernel stubs archive supplies weak defaults only for optional providers absent from the pinned component set. File-backed UFS reads fan out through the real single-read implementation, and cached writes use the real forced-write path instead of reporting unsupported persistence as success.",
-  "configs/peridot_defconfig force-loads the source-storage and peridot stub archives. board.toml [arch] declares 4096-byte CPU pages so XnuPrelink emits a 4 KiB-compatible fileset.",
+  "2026-12-30: pass XNU_ARM64_16K_PAGES to the device baseline and record page mode. RELEASE inherits JOBS. Pairing scripts resolve their cache from HOME for isolated rebuilds. Verify startup.o.json and ubc_subr.o.json before boot.",
+  "configs/peridot_defconfig force-loads the source-storage and peridot stub archives. board.toml [arch] declares 16384-byte CPU pages (native 16 KiB), so XnuPrelink emits a 16 KiB-page fileset matching the V57AP ABI.",
+  "V57AP 16 KiB camera captures 3cb3234709 and f23e5a0870 identify pmap_remove_options_internal called from ml_io_unmap. peridot-io-unmap-pages.patch mirrors io_map allocation bounds for subpage MMIO.",
   "kernel.patch_series applies arch, SoC, OS and device series in that order. patches/xnu/series contains the device series after the shared profiles.",
-  "board.toml [payload] defines an 80 MiB PERIDOTES diagnostic volume, panic_screen = false and system-volume-auth inputs. [bootimg] defines the temporary Android boot image parameters.",
+  "board.toml [payload] defines a 124 MiB PERIDOTES diagnostic volume (size_mib = 124), panic_screen = false, system-volume-auth inputs and SMP/DPU/GPU/EPSS kernel_args. [bootimg] defines the temporary Android boot image parameters.",
   "board.toml [package] points to the sibling UniXNU fork and maps ios-27.0.1-24A446 to peridot_defconfig. scripts/package.sh is copied unchanged from the core template.",
   "scripts/peridot_build_gate.py validates candidate_written, candidate SHA-256 and size, mapping_complete versus missing references, loadable, runtime_qualified, allow_missing, stubbed targets and report statistics before payload or boot image assembly. build-peridot-entry.py requires --allow-unqualified-fileset for a loadable=false diagnostic candidate and copies the true gate state into entry.json; build-peridot-wsl.sh runs the same gate before unixnu payload and bootimg.",
   "scripts/build-peridot-wsl.sh selects a complete CLANGPDB installation whose clang, lld-link, llvm-ar, llvm-lib and llvm-rc resolve to one directory and matching LLVM major release, honors PERIDOT_FIRMWARE_CLANG_BIN or CLANG_BIN, and clears RELEASE_CLANGPDB objects when the SHA-256 toolchain fingerprint changes or is unrecorded.",
@@ -613,7 +627,7 @@ findings = [
   "The legacy WSL script is preserved for a prepared development checkout and is not a standalone command in this repository. The format 2 commands in README are the documented entry point.",
   "The kernel root-auth guard reads UNIXNU_DEVICE/board.toml first, so the target-local XNU build validates the source board instead of searching only the old monorepo ancestry.",
   "The package workflow fixes the personal core branch and Mu-Silicium commit, stages the licensed vendor archive from a repository secret, and uploads only one-day Actions artifacts with contents: read permission.",
-  "The XnuPrelink snapshot was updated to the page-size-aware 0ac4483 implementation while retaining the peridot D17AP 24A446 symbol fixture.",
+  "The XnuPrelink snapshot was updated to the page-size-aware 0ac4483 implementation while retaining the peridot D17AP and V57AP 24A446 symbol fixtures.",
   "An earlier clean RELEASE host package with core b9ce261e28fb696816e49a01a4e57ab3ee2cc415 produced boot.img (85,450,752 bytes, SHA-256 5718e15e7b5d87d2dcef0b9976d87fcb5eb8bfe288b0c49a4eb10ce3494ea5b5), payload.img (83,886,080 bytes, SHA-256 e3dcf47ac93573b7bd2b8e99b1071c09a9007065baea10cb6e3476d622032a38), kernel.macho (78,692,352 bytes, SHA-256 d025c72de95b9a4b33ec1cf23dc3e6d125978233ed8c1b002aff1e7296fe98e3) and package.manifest.json (14,074 bytes, SHA-256 5cf0b42da1bf5830fc76573a03ef89890e71d1ea87f4ce7b17a047fab0fda865).",
   "The recorded build used UNIXNU_UNIQUE_CHIP_ID=00000001 as a reproducible host packaging placeholder. A device-bound image needs the target device's real 8-hex-digit unique chip ID.",
   "Two 2026-12-23 device attempts with the exact RELEASE boot.img completed live OKAYperidot probes, image downloads and boot requests. Camera exposure -6 and, after setting Android brightness 255 and keeping the screen awake, camera exposure -2 both produced only dark frames and an unchanged BootLog. No XNU execution or desktop result is claimed. Verified non-writing fastboot reboots restored Android slot B.",
@@ -629,17 +643,18 @@ findings = [
   "Of 51 unnamed __TEXT,__cstring mappings checked against the current kernelcache and relocated kernel.macho, 45 matched at both NUL boundaries. Of those, 44 were unique in the relocated span. Six mappings remain unmatched.",
   "The paired UniXNU scripts/unixnu/payload.py forwards --no-display-grid to scripts/patch-xnu-entry-probe.py, which defines NO_DISPLAY_GRID for scripts/peridot-caller.S. scripts/build-peridot-entry.py requires the branch verification in the patch log.",
   "The 560s repack 76463163518fc7828c594091efd9df44b85462ada9d7cb7e31c56fb9a3bc1bff reused the built kernel. Binary inspection confirmed show_grid branches to park at 0xfffffff00a3fce60 after saving watchdog state. The fatal path also skips drawing. The later db7f0ace07 image supplied the hardware result.",
+  "2026-12-29 V57AP 16 KiB M0 baseline (capture 20261229-151304-3731f750b8): removing temporary diagnostic patches and deferring peridot-phase3c-vmm-amp-edge.patch produced DEVELOPMENT candidate 59b845a810575224b99ba132ade03d7fef0d6013d6592e6b2419ed52d11ce5c0 (native 4bb71d7b, page_size=16384, mapping_complete=true, missing=0, stubbed=14/46/46, peridot_build_gate.py --allow-unqualified passed) and entry image 3731f750b8bf0d038d8d4ece2ca920335c8b137079435413a162e387ce198929 (kernel_sha256 a7f4ccfe, size_mib=124 in board.toml/build-peridot-entry.py, BootWatchdogPolicy.c armcpu-edge=1 + lite_jobs updated). Hardware run completed 320s autoreset and verified persistent BootLog untagged-1cfee01f (141 slots, 281s, 0 errors, launchd/backboardd/SpringBoard alive, 4948 zero-copy DPU flips, 4965 GPU IBs, 0 GPU hangs/faults, 424 process-probe passes).",
 ]
 completion = [
   "A clean pinned base builds the kernel, payload and boot image, all pinned input digests match, the bootloader accepts only the temporary boot request and attributable logs identify the expected image and source revision.",
 ]
 limits = [
   "The exact RELEASE package hits the RELEASE-only arm_vm_prot_init TrustCache placement panic on DarwinBoot layouts; DEVELOPMENT is required until TrustCache placement or a kernel patch handles RELEASE.",
-  "The 4a9aab78 DEVELOPMENT boot with D17AP IOAcceleratorES reaches GPU P7 publish=0 and launchd init-exclavekit within 80s; backboardd, SpringBoard and desktop entry remain to be verified in a longer boot window or with lazy 4K CS hashing.",
+  "Long-window DEVELOPMENT boots (baseline tag peridot-device-baseline-20261228) have verified backboardd, SpringBoard, Lock Screen, Home Screen, 8-core --panic-only SMP and direct DPU scanout; lazy 4K CS hashing (cs-lazy=1) and RELEASE TrustCache placement remain open.",
   "Only temporary fastboot boot validation is in scope. Flash support and persistent installation are not claimed.",
 ]
 next_action = [
-  "Run a longer-window boot (sheng-autoreset=180) of candidate be40383ee2955779... to inspect backboardd/SpringBoard behavior, then port darwin26-launch-constraint-kpi.patch, vm-apple-protect-decrypt-err.patch and cshash-native4k-lazy.patch as needed.",
+  "Keep pairing pins and kernel hooks in sync with the pinned core fork, validate clean format-2 rebuilds against peridot-device-baseline-20261228, and resolve RELEASE TrustCache placement and cs-lazy=1 boot-time optimization.",
 ]
 
 [[area.evidence]]
@@ -710,7 +725,7 @@ result = "Ordered kernel archives, payload configuration, boot image format and 
 id = "diagnostics"
 status = "implemented"
 components = []
-paths = ["scripts/peridot_fastboot.py", "scripts/peridot-timed-test.py", "scripts/peridot_test.py", "scripts/peridot_recovery.py", "scripts/peridot_evidence.py", "scripts/peridot-gridcam*.py", "scripts/peridot_grid.py", "scripts/pull-peridot-log.py", "scripts/read-sheng-log.py", "scripts/recover-peridot-fastboot.ps1", "scripts/check-peridot-log-completeness.py", "scripts/peridot-trace-report.py", "scripts/peridot-symbolicate-trace.py", "scripts/peridot-usb-reset-elevated.ps1", "scripts/peridot-media-sites.py", "package/BootLatencyTrace.h", "tests/**"]
+paths = ["scripts/peridot_fastboot.py", "scripts/peridot-timed-test.py", "scripts/peridot_test.py", "scripts/peridot_recovery.py", "scripts/peridot_evidence.py", "scripts/peridot-gridcam*.py", "scripts/peridot_grid.py", "scripts/peridot-set-boot-args.py", "scripts/pull-peridot-log.py", "scripts/read-sheng-log.py", "scripts/recover-peridot-fastboot.ps1", "scripts/check-peridot-log-completeness.py", "scripts/peridot-trace-report.py", "scripts/peridot-symbolicate-trace.py", "scripts/peridot-usb-reset-elevated.ps1", "scripts/peridot-media-sites.py", "patches/xnu/peridot-pid1-io-stats.patch", "patches/xnu/peridot-pid1-spawn-fcntl-stats.patch", "package/BootLatencyTrace.h", "tests/**"]
 inputs = [
   "Persistent unixnu BootLog, optional camera frames, fastboot endpoint state, capture metadata and matching source or image symbols.",
   "Windows WinUSB or libusb access for the peridot fastboot interface and rooted Android ADB for read-only log recovery.",
@@ -739,6 +754,8 @@ findings = [
   "Capture 20261226-145609-db7f0ace07 used image SHA-256 db7f0ace071f94b00f46f18ca7e60e57b9e9fef7ccbaa3696362218a17aa1dca with no_display_grid=true and native_exec_layout old=0xfffffff007310000, new=0xfffffff00a17c000, size=0xa18000.",
   "Persistent BootLog untagged-1da43e8e passed baseline comparison and report parsing. At 561s the log retained all 259 slots and 259 rounds with zero write errors. SpringBoard (PID 30), backboardd (PID 50) and Setup (PID 166) were alive in the final sample.",
   "The persistent log was the primary evidence. Camera frame full500.jpg was reviewed independently for the absence of a green grid.",
+  "2026-12-26/28 diagnostic tooling expanded with scripts/peridot-set-boot-args.py (in-place fixed-length boot-args editing with entry.json refresh), peridot_recovery.py / peridot-timed-test.py support for --panic-only 8-core entries relying on sheng-autoreset without a CPU1 timer watchdog, synthetic swipe/tap stress injection, and PID1 open/read/fcntl/spawn tracing patches (peridot-pid1-io-stats.patch, peridot-pid1-spawn-fcntl-stats.patch).",
+  "2026-12-29 capture 20261229-133850-c1cc0b18c6 attribution: the missing persistent/ directory was caused by host peridot-timed-test.py terminating at ~160s (13:41:52, after full159.jpg) before the 320s autoreset return; the device did write a full 280s BootLog (untagged-1d4739dc, boot_id 491207132, 141 slots, 32692B msgbuf, 0 errors) recovered live from unixnu after rebooting from bootloader fastboot. Both independent camera grid decodes (full-frames 144 frames, crop 430 frames) and untagged-1d4739dc showed the boot stalled at mount('/private/var') (0xfffffff00b0d0de8, after spaceman_metazone_init, A files=-1) with [process probe] attempts=1 busy=1 because peridot-phase3c-vmm-amp-edge.patch enabled __ARM_AMP__=1 (CONFIG_SCHED_EDGE) shifting struct thread fields before sched_lock while build-sheng-source-storage.py reused stale pre-AMP .o objects (BootProcessProbe.o/BootUiTraceProbe.o) without header dependency invalidation. peridot-timed-test.py and pull-peridot-log.py now pass CREATE_NO_WINDOW on Windows subprocess calls.",
 ]
 completion = [
   "Each claimed milestone has a reproducible host or device command, matching source and image revision, attributable persistent log or clearly separated fallback report, and an accessible result.",

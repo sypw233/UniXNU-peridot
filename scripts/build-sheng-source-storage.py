@@ -52,10 +52,19 @@ static bool readPolicyTable (const char *window, const uint8_t *manifest, uint8_
   return false;
 }
 ''' + source[end:]
-    return source.replace(call, call.replace('label,', 'label, manifest,'))
+    source = source.replace(call, call.replace('label,', 'label, manifest,'))
+    # ShengUfs d9cdb02c+ caches header-only policy tables in VerifiedTableCache.h,
+    # assuming table-only .vroot objects whose size equals the hash table. The
+    # installed SHNGROOT v2 objects prepend the signed envelope (header+signature),
+    # so keep the envelope-aware peridotReadPolicy path above (it handles both).
+    cache_call = '    if (vrootCacheWanted ()) return configureCachedTable (manifest, hashBytes);'
+    if source.count(cache_call) != 1:
+        raise ValueError('Unexpected NativeUfs policy cache')
+    source = source.replace(cache_call, '    (void) vrootCacheWanted ();')
+    return source
 
 
-def peridot_media_diagnostics(source):
+def peridot_media_diagnostics(source, windows=2):
     # The camera sees the panic return address, not the formatted message.
     # Preserve normal cleanup and report only after startRoot has returned.
     site = '      panic ("NATIVE_UFS media report: root start failed (blocks=%u)", native_ufs_blocks_published);'
@@ -67,8 +76,8 @@ def peridot_media_diagnostics(source):
     if source.count(publisher) != 1 or source.count(publish) != 1:
         raise ValueError('Unexpected UFS publication path')
     source = source.replace(publisher, 'static unsigned peridotPairReady;\n' + publisher)
-    source = source.replace(publish, publish + '''
-  if (result.phase == UfsRootPhase::Complete && result.published == 2 && gPublicationPlan.count == 2)
+    source = source.replace(publish, publish + f'''
+  if (result.phase == UfsRootPhase::Complete && result.published == {windows} && gPublicationPlan.count == {windows})
     __atomic_store_n (&peridotPairReady, 1U, __ATOMIC_RELEASE);''')
     start = source.index('static void mediaReportThread (void *, wait_result_t)\n{')
     end = source.index('bool NativeUfs::start (', start)
@@ -190,6 +199,7 @@ def peridot_bounded_log_io(ufs, root_commands):
     if root_commands.count(marker) != 1:
         raise ValueError('Unexpected ShengUfs host lock implementation')
     head = root_commands[:root_commands.index(marker)]
+    tail = root_commands[root_commands.index(marker):]
     forward_poison = re.compile(
         r'(?m)^(?P<indent>[ \t]*)gHost\.poisoned = true;\n'
         r'[ \t]*gHost\.ready = false;$')
@@ -218,92 +228,112 @@ static void hostQuarantine (void)
 }
 
 ''' + transfer, 'host quarantine helper')
-    root_commands = head + '''// Set once by the panic path (native_ufs_log_panic): the CPUs that still run may hold the host lock forever.
-// Normal callers wait without a bound; diagnostic log/export callers pass a finite lock wait and fail their round
-// if the foreground storage path owns the shared UMA/UTRD buffer.  Panic writes retain the historical try-then-unlocked
-// path because they cannot block behind a stopped CPU.
-static bool gHostPanic = false;
+    # ShengUfs d9cdb02c+ uses a multi-slot command pool with streaming PRDTs.
+    # Preserve the entire upstream slot pool and zero-copy read/write paths,
+    # adding only a bounded slot-wait helper and optional timeout parameters
+    # for diagnostic BootLog / export callers.
+    slot_give = 'static void hostSlotGive (const UfsSlot &slot, bool pooled)\n{'
+    tail = once(tail, slot_give, '''enum class HostLockResult : uint8_t { Acquired, PanicUnlocked, Timeout };
 
-enum class HostLockResult : uint8_t { Acquired, PanicUnlocked, Timeout };
-
-static HostLockResult hostLock (uint32_t waitUs = 0)
+static HostLockResult hostSlotTakeWait (uint32_t waitUs, UfsSlot *out, bool *pooled)
 {
-  if (!gHostPanic) {
-    if (!waitUs) {
-      IOLockLock (gHost.lock);
-      return HostLockResult::Acquired;
-    }
-    const uint32_t sleeps = waitUs >= 1000000 ? 1000 : (waitUs + 999) / 1000;
-    for (uint32_t waited = 0; waited < sleeps; waited++) {
-      if (IOLockTryLock (gHost.lock)) return HostLockResult::Acquired;
-      IOSleep (1);
-    }
-    __atomic_fetch_add (&gHostLockWaitTimeouts, 1U, __ATOMIC_RELAXED);
-    return HostLockResult::Timeout;
+  *pooled = false;
+  if (!waitUs || gHostPanic) {
+    *out = hostSlotTake (pooled);
+    return gHostPanic ? HostLockResult::PanicUnlocked : HostLockResult::Acquired;
   }
-  for (unsigned tries = 0; tries < 200000; tries++) {
-    if (IOLockTryLock (gHost.lock)) return HostLockResult::Acquired;
-    IODelay (1);
+  const uint32_t sleeps = waitUs >= 1000000 ? 1000 : (waitUs + 999) / 1000;
+  for (uint32_t waited = 0; waited < sleeps; waited++) {
+    if (IOLockTryLock (gSlotLock)) {
+      if (gSlotFree) {
+        const unsigned index = static_cast<unsigned> (__builtin_ctz (gSlotFree));
+        gSlotFree &= ~(1U << index);
+        const uint32_t busyNow = __atomic_add_fetch (&gSlotsBusy, 1, __ATOMIC_RELAXED);
+        if (busyNow > gSlotsPeak) gSlotsPeak = busyNow;
+        IOLockUnlock (gSlotLock);
+        *pooled = true;
+        *out = ufsSlot (index);
+        return HostLockResult::Acquired;
+      }
+      IOLockUnlock (gSlotLock);
+    }
+    IOSleep (1);
   }
-  return HostLockResult::PanicUnlocked;
+  __atomic_fetch_add (&gHostLockWaitTimeouts, 1U, __ATOMIC_RELAXED);
+  return HostLockResult::Timeout;
 }
 
-static void hostUnlock (HostLockResult held)
-{
-  if (held == HostLockResult::Acquired) IOLockUnlock (gHost.lock);
-}
-
-// WRITE(10) of `blocks` 4096-byte blocks from src to lba on LUN 0; the range must lie inside one open window.
-static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false,
-                             uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 2000000,
-                             bool diagnostic = false)
-{
-  (void)diagnostic;
-  if (!gHost.ready || !src || !blocks || blocks > kDataMax / 4096 || lun != 0 || !hostInWindow (lba, blocks) ||
+''' + slot_give, 'bounded slot wait helper')
+    tail = once(
+        tail,
+        'static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false)',
+        'static IOReturn hostWrite4k (uint8_t lun, uint64_t lba, uint32_t blocks, const void *src, bool fua = false,\n'
+        '                             uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 15000000,\n'
+        '                             bool diagnostic = false)',
+        'hostWrite4k signature')
+    tail = once(
+        tail,
+        '''  if (!gHost.ready || !src || !blocks || blocks > kXferMax / 4096 || lun != 0 || !hostInWindow (lba, blocks)) {
+    return kIOReturnBadArgument;
+  }''',
+        '''  (void)diagnostic;
+  if (!gHost.ready || !src || !blocks || blocks > kXferMax / 4096 || lun != 0 || !hostInWindow (lba, blocks) ||
       !commandTimeoutUs) {
     return kIOReturnBadArgument;
-  }
-  const HostLockResult held = hostLock (lockWaitUs);
-  if (held == HostLockResult::Timeout) return kIOReturnBusy;
-  // Another transport user can quarantine the shared UMA/UTRD while this
-  // caller waits for the lock.  Recheck before touching DMA so a poisoned
-  // allocation is never overwritten, and release the lock on this path.
-  if (!gHost.ready || gHost.poisoned) {
-    hostUnlock (held);
-    return kIOReturnNotReady;
-  }
-  gRootDiagnostic.lba = lba;
-  memcpy (gHost.virt + kDataOffset, src, blocks * 4096U);
-  uint8_t cdb[10] = { 0x2a, uint8_t (fua ? 0x08 : 0), uint8_t (lba >> 24), uint8_t (lba >> 16), uint8_t (lba >> 8), uint8_t (lba),
-                      0, uint8_t (blocks >> 8), uint8_t (blocks), 0 };
-  uint32_t scsi = 0;
-  IOReturn status = hostScsiDir (0, cdb, 10, 1, blocks * 4096U, commandTimeoutUs, &scsi);
-  hostUnlock (held);
-  return status;
-}
-
-// SYNCHRONIZE CACHE(10) for the whole LUN: everything written so far is on the medium when this returns.
-static IOReturn hostSyncCache (uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 10000000,
+  }''',
+        'hostWrite4k validation')
+    tail = once(
+        tail,
+        '''    const uint64_t curLba = lba + done;
+    bool pooled;
+    const UfsSlot slot = hostSlotTake (&pooled);
+    gRootDiagnostic.lba = curLba;
+    __atomic_fetch_add (prds ? &gDirectCommands : &gStagedCommands, 1, __ATOMIC_RELAXED);
+    if (!prds) memcpy (slot.data, curSrc, chunk * 4096U);''',
+        '''    const uint64_t curLba = lba + done;
+    bool pooled = false;
+    UfsSlot slot = {};
+    if (hostSlotTakeWait (lockWaitUs, &slot, &pooled) == HostLockResult::Timeout) return kIOReturnBusy;
+    if (!gHost.ready || gHost.poisoned) {
+      hostSlotGive (slot, pooled);
+      return kIOReturnNotReady;
+    }
+    gRootDiagnostic.lba = curLba;
+    __atomic_fetch_add (prds ? &gDirectCommands : &gStagedCommands, 1, __ATOMIC_RELAXED);
+    if (!prds) memcpy (slot.data, curSrc, chunk * 4096U);''',
+        'hostWrite4k slot acquire')
+    tail = once(
+        tail,
+        'status = hostScsiDir (slot, 0, cdb, 10, 1, chunk * 4096U, 15000000, &scsi, nullptr, prds, prds ? curSrc : nullptr);',
+        'status = hostScsiDir (slot, 0, cdb, 10, 1, chunk * 4096U, commandTimeoutUs, &scsi, nullptr, prds, prds ? curSrc : nullptr);',
+        'hostWrite4k timeout')
+    tail = once(
+        tail,
+        '''static IOReturn hostSyncCache (void)
+{
+  if (!gHost.ready || (!gStoreOpen && !gLogOpen)) return kIOReturnNotReady;
+  bool pooled;
+  const UfsSlot slot = hostSlotTake (&pooled);''',
+        '''static IOReturn hostSyncCache (uint32_t lockWaitUs = 0, uint32_t commandTimeoutUs = 10000000,
                                bool diagnostic = false)
 {
   (void)diagnostic;
   if (!gHost.ready || (!gStoreOpen && !gLogOpen) || !commandTimeoutUs) return kIOReturnNotReady;
-  const HostLockResult held = hostLock (lockWaitUs);
-  if (held == HostLockResult::Timeout) return kIOReturnBusy;
-  // A waiter admitted by the pre-lock check may have lost the transport to a
-  // concurrent quarantine.  Do not prepare a command after that transition.
+  bool pooled = false;
+  UfsSlot slot = {};
+  if (hostSlotTakeWait (lockWaitUs, &slot, &pooled) == HostLockResult::Timeout) return kIOReturnBusy;
   if (!gHost.ready || gHost.poisoned) {
-    hostUnlock (held);
+    hostSlotGive (slot, pooled);
     return kIOReturnNotReady;
-  }
-  uint8_t cdb[10] = { 0x35 };
-  uint32_t scsi = 0;
-  IOReturn status = hostScsiDir (0, cdb, 10, 0, 0, commandTimeoutUs, &scsi);
-  hostUnlock (held);
-  return status;
-}
-
-// kIOReturnBusy can mean either a bounded lock timeout (no command was sent)
+  }''',
+        'hostSyncCache slot acquire')
+    tail = once(
+        tail,
+        'status = hostScsiDir (slot, 0, cdb, 10, 0, 0, 10000000, &scsi);',
+        'status = hostScsiDir (slot, 0, cdb, 10, 0, 0, commandTimeoutUs, &scsi);',
+        'hostSyncCache timeout')
+    root_commands = head + tail + '''
+// kIOReturnBusy can mean either a bounded slot-wait timeout (no command was sent)
 // or a busy controller (hostQuarantine already cleared ready/poisoned).  Only
 // the former is safe for BootLog to retry as a transient round.
 static int peridotUfsIoStatus (IOReturn status)
@@ -521,6 +551,106 @@ def weak_defaults(source, seen=None):
     return '\n'.join(includes + structs + pragma + lines) + '\n'
 
 
+def _command_with_mmd(command, depfile):
+    """Ensure compilation emits a header-only dependency file via -MMD -MF."""
+    cleaned = []
+    skip_next = False
+    for token in command:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in ('-MF', '-MT', '-MQ', '-MJ'):
+            skip_next = True
+            continue
+        if token in ('-MD', '-MMD', '-MP'):
+            continue
+        cleaned.append(token)
+    cleaned.extend(['-MMD', '-MF', str(depfile)])
+    return cleaned
+
+
+def _parse_depfile(depfile, cwd):
+    """Parse a clang/make .d dependency file into sorted absolute header paths."""
+    raw = depfile.read_text(encoding='utf-8', errors='replace')
+    unwrapped = raw.replace('\\\r\n', ' ').replace('\\\n', ' ')
+    colon = -1
+    i = 0
+    while i < len(unwrapped):
+        ch = unwrapped[i]
+        if ch == '\\' and i + 1 < len(unwrapped):
+            i += 2
+            continue
+        if ch == ':':
+            colon = i
+            break
+        i += 1
+    if colon < 0:
+        raise ValueError(f'malformed depfile {depfile}')
+    rhs = unwrapped[colon + 1:]
+    paths = []
+    token = []
+    i = 0
+    while i < len(rhs):
+        ch = rhs[i]
+        if ch == '\\' and i + 1 < len(rhs):
+            token.append(rhs[i + 1])
+            i += 2
+            continue
+        if ch == '$' and i + 1 < len(rhs) and rhs[i + 1] == '$':
+            token.append('$')
+            i += 2
+            continue
+        if ch.isspace():
+            if token:
+                paths.append(''.join(token))
+                token = []
+            i += 1
+            continue
+        token.append(ch)
+        i += 1
+    if token:
+        paths.append(''.join(token))
+    base = Path(cwd)
+    resolved = set()
+    for entry in paths:
+        p = Path(entry)
+        if not p.is_absolute():
+            p = base / p
+        resolved.add(str(p.resolve()))
+    return sorted(resolved)
+
+
+def _deps_fingerprint(dep_paths):
+    """Return SHA-256 over every dependency path and its contents, or None if any is missing."""
+    hasher = hashlib.sha256()
+    for path_str in dep_paths:
+        p = Path(path_str)
+        if not p.is_file():
+            return None
+        hasher.update(path_str.encode('utf-8'))
+        hasher.update(b'\0')
+        hasher.update(hashlib.sha256(p.read_bytes()).digest())
+        hasher.update(b'\n')
+    return hasher.hexdigest()
+
+
+def _stamp_matches_cache(stamp_path, depfile, identity):
+    """Return True iff the JSON stamp matches command/source identity and all header deps."""
+    if not stamp_path.is_file() or not depfile.is_file():
+        return False
+    try:
+        payload = json.loads(stamp_path.read_text(encoding='utf-8'))
+    except (ValueError, OSError):
+        return False
+    if payload.get('identity') != identity:
+        return False
+    deps = payload.get('deps')
+    recorded_digest = payload.get('deps_sha256')
+    if not isinstance(deps, list) or not recorded_digest:
+        return False
+    return _deps_fingerprint(deps) == recorded_digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tree', type=Path, default=ROOT)
@@ -579,7 +709,7 @@ def main():
     # 192 MiB fastboot limit, and the second table does not fit yet.
     tables_in_userdata = os.environ.get('XNU_SOURCE_STORAGE_TABLES', '') == 'userdata'
     selected = [name.strip() for name in (os.environ.get('UNIXNU_SOURCE_STORAGE_POLICIES') or os.environ.get('XNU_SOURCE_STORAGE_POLICIES', 'OS,SystemOS')).split(',')
-                if name.strip() in ('OS', 'SystemOS')]
+                if name.strip() in ('OS', 'SystemOS', 'App')]
     if not selected:
         parser.error('UNIXNU_SOURCE_STORAGE_POLICIES names no policy')
     manifest_paths = [policies / name / 'manifest.bin' for name in selected]
@@ -588,7 +718,8 @@ def main():
         parser.error('All selected policies must share the same complete explicit owner anchor')
     manifests = []
     expected = {}
-    for name, prefix in (('OS', 'UNIXNU_ROOT_OS'), ('SystemOS', 'UNIXNU_ROOT_SYSTEMOS')):
+    for name, prefix in (('OS', 'UNIXNU_ROOT_OS'), ('SystemOS', 'UNIXNU_ROOT_SYSTEMOS'),
+                         ('App', 'UNIXNU_ROOT_APP')):
         digest, identity = os.environ.get(prefix + '_SHA256'), os.environ.get(prefix + '_UUID')
         if name in selected and not (digest and identity):
             parser.error(f'the OS profile has no [root] {name.lower()}_image_sha256 and {name.lower()}_volume_uuid')
@@ -696,14 +827,37 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
         if (!memcmp(gScratch + 32, "NXSB", 4) && le32(gScratch + 36) == 4096 &&
             le64(gScratch + 40) == layout->window[index].size / 4096 &&
             !(layout->window[index].size & 4095)) seen[index] = 2;''')
-        probe = probe.replace(result, '''    if (!layout->manifestStatus && layout->windows == 2 && layout->objects == 2 &&
+        windows = len(selected)
+        if windows == 2:
+            replacement = '''    if (!layout->manifestStatus && layout->windows == 2 && layout->objects == 2 &&
         !strcmp(layout->window[0].name, "OS") && !strcmp(layout->window[1].name, "SystemOS") &&
         !strcmp(layout->object[0].name, "OS.vroot") && !strcmp(layout->object[1].name, "SystemOS.vroot") &&
         seen[0] == 2 && seen[1] == 2) {
       panic ("PERIDOT_APFS_PAIR_OK");
     }
-''' + result)
-        source = peridot_media_diagnostics(source[:begin] + probe + source[end:])
+'''
+        else:
+            # Batch 2B: a third App window (and its optional trust cache object)
+            # is accepted; the two-window text above stays byte-identical.
+            windows_checks = ' &&\n        '.join(
+                f'!strcmp(layout->window[{index}].name, "{name}")'
+                for index, name in enumerate(selected))
+            object_checks = ' &&\n        '.join(
+                f'!strcmp(layout->object[{index}].name, "{name}.vroot")'
+                for index, name in enumerate(selected))
+            seen_checks = ' && '.join(f'seen[{index}] == 2' for index in range(windows))
+            objects = (f'(layout->objects == {windows} || (layout->objects == {windows + 1} && '
+                       f'!strcmp(layout->object[{windows}].name, "AppTrustCache")))')
+            replacement = (
+                f'    if (!layout->manifestStatus && layout->windows == {windows} &&\n'
+                f'        {objects} &&\n'
+                f'        {windows_checks} &&\n'
+                f'        {object_checks} &&\n'
+                f'        {seen_checks}) {{\n'
+                f'      panic ("PERIDOT_APFS_PAIR_OK");\n'
+                f'    }}\n')
+        probe = probe.replace(result, replacement + result)
+        source = peridot_media_diagnostics(source[:begin] + probe + source[end:], windows=len(selected))
         source = source.replace('#include "RootLayout.h"', '#include "PeridotLayout.h"')
         source = source.replace('no valid root manifest in userdata', 'no valid root manifest in unixnu')
         source = source.replace('LUN 0 userdata window', 'LUN 0 unixnu window')
@@ -754,11 +908,15 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             'policy_dir': str(getattr(args, 'policy_dir', '')),
             'diagnostics': bool(diagnostics),
             'sanitize': bool(sanitize),
+            'cflags': os.environ.get('CFLAGS', ''),
+            'cppflags': os.environ.get('CPPFLAGS', ''),
+            'arm_amp': os.environ.get('__ARM_AMP__', ''),
         }, sort_keys=True).encode()).hexdigest()[:10]
         # Object files must be variant-specific too. A shared NativeUfs.o let the
         # later non-firmware component overwrite the firmware object, and the
         # firmware stamp then reused that unpatched object.
         output = out / (source.stem + '.' + flag_key + '.o')
+        depfile = out / (source.stem + '.' + flag_key + '.d')
         command = build.compile_command(record, source, output, includes, flags)
         if not sanitize:
             command = [argument for argument in command if not argument.startswith('-fsanitize')]
@@ -770,17 +928,25 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             command.append('-Wno-error=missing-designated-field-initializers')
         if source == base:
             command.append('-Wno-error')
+        command = _command_with_mmd(command, depfile)
         stamp = out / (source.stem + '.' + flag_key + '.stamp')
         identity = hashlib.sha256(
-            source.read_bytes() + bytes([0]) + json.dumps(command).encode() + bytes([0]) + source.name.encode()
+            source.read_bytes() + bytes([0]) + json.dumps(command).encode() + bytes([0]) +
+            json.dumps({
+                'cflags': os.environ.get('CFLAGS', ''),
+                'cppflags': os.environ.get('CPPFLAGS', ''),
+                'arm_amp': os.environ.get('__ARM_AMP__', ''),
+                'cwd': str(record['directory']),
+            }, sort_keys=True).encode() + bytes([0]) + source.name.encode()
         ).hexdigest()
         late_names = ('IOBlockStorageDevice.cpp', 'NativeUfs.cpp', 'NativeRamBlock.cpp')
         final_output = output.with_name(output.name[:-2] + '.late.o') if source.name in late_names else output
-        if final_output.is_file() and stamp.is_file() and stamp.read_text().strip() == identity:
+        if final_output.is_file() and _stamp_matches_cache(stamp, depfile, identity):
             cached_objects += 1
             objects.append(final_output)
             inputs[str(source)] = build.sha(source)
             continue
+        depfile.unlink(missing_ok=True)
         result = subprocess.run(command, cwd=record['directory'], text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (out / (source.stem + '.command.json')).write_text(json.dumps(command, indent=2) + chr(10))
@@ -794,7 +960,16 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
                             f'--globalize-symbol=__GLOBAL__sub_I_{source.name}', output, late], check=True)
             output = late
-        stamp.write_text(identity + chr(10))
+        deps = _parse_depfile(depfile, record['directory']) if depfile.is_file() else []
+        deps_sha = _deps_fingerprint(deps) if deps else None
+        if deps_sha is None:
+            stamp.unlink(missing_ok=True)
+        else:
+            stamp.write_text(json.dumps({
+                'identity': identity,
+                'deps': deps,
+                'deps_sha256': deps_sha,
+            }, indent=2) + chr(10))
         objects.append(output)
         inputs[str(source)] = build.sha(source)
     archive = out / 'libShengSourceStorage.a'

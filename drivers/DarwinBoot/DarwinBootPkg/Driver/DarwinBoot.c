@@ -19,7 +19,7 @@
 #include "WindowSize.h"
 
 #define WINDOW_SIZE  SIZE_256MB
-#define BLOCK_SIZE   SIZE_2MB
+#define BLOCK_SIZE   SIZE_32MB
 #define MAX_SEGMENTS 64
 
 typedef struct {
@@ -189,7 +189,7 @@ ParseKernelHeader (CONST UINT8 *Data, UINTN Size, UINTN Header, KERNEL *Kernel)
   }
   if (!Executable || (Kernel->Entry & 3) || (Kernel->Base & EFI_PAGE_MASK) ||
       (Kernel->Base > MAX_UINT64 - WINDOW_SIZE) ||
-      (Kernel->End - Kernel->Base > WINDOW_SIZE - SIZE_2MB)) { return EFI_LOAD_ERROR; }
+      (Kernel->End - Kernel->Base > WINDOW_SIZE - BLOCK_SIZE)) { return EFI_LOAD_ERROR; }
   return EFI_SUCCESS;
 }
 
@@ -640,6 +640,7 @@ Boot (
   if ((Request == NULL) || (Request->Volume == NULL) || (Request->KernelPath == NULL)) { return EFI_INVALID_PARAMETER; }
   if ((Request->KextCount != 0) || (Request->DeviceTree != NULL) || (Request->DeviceTreeSize != 0) ||
       (DarwinCurrentEl () != 4)) {
+    DEBUG ((DEBUG_ERROR, "DARWINBOOT: unsupported inputs or exception level (EL=%lu); firmware retained\n", DarwinCurrentEl () >> 2));
     DARWIN_PRINT (L"DARWINBOOT: unsupported inputs or exception level; firmware retained\n");
     return EFI_UNSUPPORTED;
   }
@@ -758,9 +759,9 @@ Boot (
   Status = AllocateWindow (&Kernel, WindowSize, &Address);
   if (EFI_ERROR (Status)) { goto Fail; }
   ArgsAddress = ALIGN_VALUE (Address + Kernel.End - Kernel.Base, SIZE_16KB);
-  TreeAddress = ArgsAddress + EFI_PAGE_SIZE;
-  RamdiskAddress = ALIGN_VALUE (TreeAddress + TreeSize, EFI_PAGE_SIZE);
-  RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, EFI_PAGE_SIZE);
+  TreeAddress = ArgsAddress + SIZE_16KB;
+  RamdiskAddress = ALIGN_VALUE (TreeAddress + TreeSize, SIZE_16KB);
+  RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, SIZE_16KB);
   TrustCacheAddress = RamdiskAddress + RamdiskBytes;
   AddonAddress = ALIGN_VALUE (TrustCacheAddress + TrustCacheSize, SIZE_16KB);
   PolicyAddress = ALIGN_VALUE (AddonAddress + AddonSize, SIZE_16KB);
@@ -885,6 +886,7 @@ Fail:
   if (TreePath != NULL) { FreePool (TreePath); }
   if (Map != NULL) { FreePool (Map); }
   if (Address != 0) { gBS->FreePages (Address, EFI_SIZE_TO_PAGES (WindowSize)); }
+  DEBUG ((DEBUG_ERROR, "DARWINBOOT: boot refused: %r; firmware retained\n", Status));
   DARWIN_PRINT (L"DARWINBOOT: boot refused: %r; firmware retained\n", Status);
   return Status;
 }

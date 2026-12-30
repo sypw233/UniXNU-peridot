@@ -89,17 +89,23 @@ def parse_address(value: int | str) -> int:
     return int(value.strip(), 0)
 
 
-def strip_user_pac(address: int) -> tuple[int, bool]:
+def strip_user_pac(address: int, kernel_address_min: int = KERNEL_ADDRESS_MIN) -> tuple[int, bool]:
     """Apply the arm64e user-code equivalent of clearing PAC/tag bits.
 
     ``xpaci`` removes bits 48..63 from a user instruction pointer.  Kernel
     pointers are left untouched so they cannot accidentally alias a low user
-    address.
+    address.  ``kernel_address_min`` selects the kernel half of the address
+    space (D17AP: 0xfffffff000000000, V57AP: 0xfffffe0000000000).
     """
-    if address >= KERNEL_ADDRESS_MIN:
+    if address >= kernel_address_min:
         return address, False
     normalized = address & USER_CODE_POINTER_MASK
     return normalized, normalized != address
+
+
+def _default_kernel_address_min() -> int:
+    raw = os.environ.get('PERIDOT_KERNEL_ADDRESS_MIN')
+    return parse_address(raw) if raw else KERNEL_ADDRESS_MIN
 
 
 def _as_hex(value: int | None) -> str | None:
@@ -168,7 +174,9 @@ class SharedCacheResolver:
         symbols_handle: Any | None,
         local_symbols: dict[str, int] | None,
         symbol_error: str | None,
+        kernel_address_min: int = KERNEL_ADDRESS_MIN,
     ) -> None:
+        self.kernel_address_min = kernel_address_min
         self.arch = arch
         self.main_path = main_path
         self.symbols_path = symbols_path
@@ -198,6 +206,7 @@ class SharedCacheResolver:
         arch: str = "arm64e",
         cache_file: Path | str | None = None,
         symbols_file: Path | str | None = None,
+        kernel_address_min: int | None = None,
     ) -> "SharedCacheResolver":
         root_path = Path(root).expanduser()
         main_path = (
@@ -382,6 +391,8 @@ class SharedCacheResolver:
             symbols_handle=symbols_handle,
             local_symbols=local_symbols,
             symbol_error=symbol_error,
+            kernel_address_min=(_default_kernel_address_min()
+                                if kernel_address_min is None else kernel_address_min),
         )
 
     def close(self) -> None:
@@ -428,6 +439,7 @@ class SharedCacheResolver:
             "max_slide": _as_hex(self.max_slide),
             "platform": self.platform,
             "format_version": _as_hex(self.format_version),
+            "kernel_address_min": _as_hex(self.kernel_address_min),
             "mapping_with_slide_offset": _as_hex(
                 self.mapping_with_slide_offset
             ),
@@ -548,8 +560,8 @@ class SharedCacheResolver:
         """Resolve one address and return JSON-friendly metadata."""
         raw_address = parse_address(address)
         cache_slide = parse_address(slide)
-        normalized, pac_stripped = strip_user_pac(raw_address)
-        is_kernel_address = raw_address >= KERNEL_ADDRESS_MIN
+        normalized, pac_stripped = strip_user_pac(raw_address, self.kernel_address_min)
+        is_kernel_address = raw_address >= self.kernel_address_min
         result: dict[str, Any] = {
             "input": _as_hex(raw_address),
             "normalized": _as_hex(normalized),

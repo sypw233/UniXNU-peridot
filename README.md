@@ -4,27 +4,29 @@
 
 `peridot` 的独立 UniXNU 设备仓库，目标设备为小米 POCO F6 / Redmi Turbo 3（高通 SM8635，代号 `peridot`）。仓库包含板级配置、SM8635/Cliffs 板级代码、设备补丁、修改后的组件快照、诊断工具和适配记录。
 
-SM8635 芯片级支持已拆分到独立仓库 [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common)（`main` 固定提交 `54435c971e47e7cd53ca4511a7c4a03cae93d5be`），当前通过 [feeds.toml](feeds.toml) 的本地源引用同级的 `../UniXNU-sm8635-common`。该仓库负责 `configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁和 `kits/Sm8635Platform/`；本设备仓库只保留 peridot 板级配置、设备补丁、组件快照和板级代码。
+[feeds.toml](feeds.toml) 从同级目录 `../UniXNU-sm8635-common` 读取 SM8635 配置、DTSI、XNU 补丁和 `Sm8635Platform`。使用 [`xnu-43bit` 分支](https://github.com/sypw233/UniXNU-sm8635-common/tree/xnu-43bit)，需包含 `78852315103226a5336a27881dbcfe9a038ac07d` 的改动。本地源以实际检出版本为准，`unixnu.lock` 不记录它。
 
-目标系统为 **iOS 27.0.1（`24A446`）**，使用 D17AP arm64e 内核和 ADT ABI，硬件设备树保持 peridot。
+目标系统为 **iOS 27.0.1（`24A446`）**，使用 V57AP（`iPhone18,3`）arm64e 内核与 ADT ABI、原生 16 KiB 页表和 V57AP OS profile（`ios-27.0.1-24A446-v57ap`），硬件设备树保持 peridot。
 
 ## 当前进度
 
+下表汇总各阶段的真机结果。早期 D17AP 的交互测试和下文 V57AP M0 的运行数据分别对应各自的测试镜像。
+
 | 部分 | 状态 | 说明 |
 | --- | --- | --- |
-| 固件与启动 | 已可用（临时启动） | 临时启动镜像可稳定进入 iOS 27.0.1（`24A446`）系统界面（`launchd`、`backboardd`、`SpringBoard`、`Setup` 正常运行，已关闭绿色调试格子）。 |
-| CPU 与中断 | 开发中 | 单核（`cpus=1`）已可稳定进入系统界面；完整多核 SMP 验证尚未完成。 |
-| 内存与 SMMU | 开发中 | Adreno 735 GPU/GMU SMMU 与触摸 SPI `apps_smmu` stream `0xa3` VA64 bypass 已真机验证；RAM Data 仍为易失性。 |
-| 存储与根卷 | 开发中 | 只读源根卷与易失性 RAM Data 可进入系统界面；Apple 根认证、个性化 Image4 验证、持久 Data 和可写根卷尚未验证。 |
-| 显示 | 已可用（基础） | D17AP 24A446 旧显示路径与 `CAWindowServer` / Metal 合成已真机呈现无绿色调试格子的 iOS 27.0.1 界面；当前仍使用 CPU 拷贝帧缓冲，后续待切换 DPU 直出。 |
-| 输入 | 已可用（基础） | FocalTech FT3683G SPI（`0x5672`，GENI SE_DMA）与内核 `IOHIDEventDriver` 链路已打通，`backboardd` 直触真机可用（保留 Goodix Berlin-D 回退）；单核下响应偏慢，多指触控待验证。 |
-| GPU | 已可用（基础） | Adreno 735 GMU、ZAP 与 NativeMetal V2 已在真机持续稳定渲染（零挂死、零 page fault），驱动 iOS 27.0.1 系统界面。 |
-| 电源 | 仅诊断 | 包含只读 EPSS 和 PMGR 注册探针，尚未实现稳压器、DVFS 或休眠。 |
-| 网络与蜂窝 | 计划中 | 未选择 Wi-Fi、蓝牙或 modem 支持。 |
-| 音频 | 计划中 | 未选择音频 DSP、codec 或路由支持。 |
-| 诊断 | 已实现 | 包含 Fastboot 会话探针、持久 BootLog 回收、摄像头回退和主机测试。 |
+| 固件与启动 | 已可用（临时启动） | 临时启动镜像可稳定进入无绿色调试格子的 iOS 27.0.1（`24A446`）锁屏与可操作主屏（支持跳过 Setup 向导；配合未签名调试路径的 CPU-only 图标服务缓存后，壁纸、时钟、主屏图标可见且设置应用可打开）。 |
+| CPU 与中断 | 已可用（基础） | 7 核 timer 构建（`cpumask=0xfd`，CPU1 留作看门狗）与 8 核 `--panic-only` 构建均已在真机验证所启用的核心全部上线（`armcpu-spi-ipi=1`、`armcpu-self-ipi=1`、`armcpu-edge=1`）。其中 8 核构建通过 600 秒长跑，完整多核性能和功耗验证仍在进行。 |
+| 内存与 SMMU | 开发中 | Adreno 735 GPU/GMU SMMU 与触摸 SPI `apps_smmu` stream `0xa3` VA64 bypass 已真机验证；板级 `owned_memory_size` 已扩至 6 GiB（`0x180000000`），RAM Data 仍为易失性。 |
+| 存储与根卷 | 开发中 | 只读源根卷与易失性 RAM Data（支持跳过 Setup 种子与 32 GiB Data 布局）可进入系统桌面；Apple 根认证、个性化 Image4 验证、持久 Data 和可写根卷尚未验证。 |
+| 显示 | 已可用（基础） | 设备仓库 `bec5f60` 的 V57AP 配置使用 `vsync=60`、`fb-bgra=1` 和 `dpu-scanout=2`，M0 记录到 DPU 零拷贝翻页。早期 D17AP 测试还验证了壁纸叠加。持续动画流畅度和背光控制仍待完善。 |
+| 输入 | 已可用（基础） | FocalTech FT3683G SPI（`0x5672`，GENI SE_DMA）与内核 `IOHIDEventDriver` 链路已打通（保留 Goodix Berlin-D 回退），`kEdgeY=200` 已真机验证锁屏上滑解锁与滑动交互（`tp:c1 -> hid:tx 1` 约 `0.37 ms`）；多指触控与响应流畅度待进一步验证。 |
+| GPU | 已可用（基础） | Adreno 735 GMU、ZAP、DCVS（13 档 `500–1114 MHz`）与 NativeMetal V2（未 strip + 无常量字面量 PAC 修复）已在真机渲染。V57AP M0 使用单环（`sheng-gpu-preempt=0`）规避双环抢占挂死，本轮未记录到 GPU 挂死或页故障。 |
+| 电源 | 开发中（诊断） | 包含 EPSS/PMGR 注册桥接与可选 `peridot-cpufreq` EPSS 升频开关（`board.toml` 默认 `2`，对所有启用域投最高档）。稳压器、完整动态 DVFS、电池与休眠仍缺少真机验证。 |
+| 网络与蜂窝 | 待验证 | 尚无 Wi-Fi、蓝牙或蜂窝数据连通的真机记录。 |
+| 音频 | 待验证 | 尚无音频 DSP、codec 或完整音频通路的真机记录。 |
+| 诊断 | 已实现 | 包含 Fastboot 活性探针、持久 BootLog 回收、摄像头回退、就地 boot-args 修改、PID1 `fcntl`/spawn/I/O 追踪、合成触控压测与主机测试。 |
 
-截至 2026-12-26（标签 `ios27-bootable`，验证镜像 `db7f0ace07`），临时启动已可稳定进入无绿色调试格子的 iOS 27.0.1（`24A446`）系统界面，Adreno 735 Metal 渲染与 FT3683G 触摸真机可用。受当前单核（`cpus=1`）与 CPU 拷贝帧缓冲限制，系统交互仍偏卡顿，后续将推进多核 SMP 与 DPU 直出优化。
+截至 2026-12-28（基线标签 `peridot-device-baseline-20261228`，延续 `ios27-bootable` 里程碑），项目已在真机完成 7 核/8 核 SMP 上线与长跑、跳过 Setup 进入锁屏并上滑解锁、可操作主屏与图标渲染、DPU 直出（`copy=0`）、单环 Adreno 735 Metal 渲染（零挂死）以及 `peridot-cpufreq` EPSS 升频支持。2026-12-29 的 V57AP 16 KiB M0 基线（capture `20261229-151304-3731f750b8`，124 MiB payload，320 秒 autoreset）已验证持久 BootLog（141 槽位、281 秒、0 错误）、`launchd`/`backboardd`/`SpringBoard` 存活、4,948 次零拷贝 DPU 翻页和 4,965 个 GPU IB，GPU 零挂死、零 fault。后续重点为交互流畅度与帧率优化（`launchd` `/etc/group` 热路径与双环抢占恢复）、正式签名图标服务缓存、持久 Data 与剩余外设补齐。
 
 各部分的权威记录、证据和限制以 [porting.toml](porting.toml) 为准。
 
@@ -44,6 +46,7 @@ SM8635 芯片级支持已拆分到独立仓库 [sypw233/UniXNU-sm8635-common](ht
 | 路径 | 内容 |
 | --- | --- |
 | `board.toml`、`configs/` | 设备身份、组件选择、内核选项 |
+| `os-profiles/ios-27.0.1-24A446-v57ap/` | V57AP 系统配置、内核配置片段和 OS 补丁序列 |
 | `dts/peridot.dts` | peridot 板级设备树（引用芯片仓库的 `soc:dts/sm8635.dtsi`） |
 | `package/` | peridot 板级代码，在构建树中链接为 `kits/peridot/` |
 | `drivers/`、`kits/XnuPrelink/` | 修改后的设备组件快照 |
@@ -53,7 +56,7 @@ SM8635 芯片级支持已拆分到独立仓库 [sypw233/UniXNU-sm8635-common](ht
 
 ## 构建
 
-完整构建需要同时使用本仓库和配套核心仓库 [sypw233/UniXNU](https://github.com/sypw233/UniXNU) 的 `peridot/ios27` 分支，当前固定提交为 `68def626cf189ad04a605302a2a6e4e2bd6ccbc2`。
+将本仓库的 `donor/v57ap` 分支、[sypw233/UniXNU](https://github.com/sypw233/UniXNU/tree/peridot/ios27-mainline) 的 `peridot/ios27-mainline` 分支和上述 SoC 仓库放在同一父目录下。[porting.toml](porting.toml) 记录的核心基线为 `aa08dbe50cfdbfb965059b2c9fcb5d433d05a778`。`[package] unixnu` 仅指定路径，构建前需核对检出版本。
 
 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) 仅作为只读上游，未修改的官方 `main` 无法单独构建完整镜像。构建入口、共享改动边界和组件来源见 [docs/upstreaming.md](docs/upstreaming.md)。
 
@@ -64,8 +67,9 @@ SM8635 芯片级支持已拆分到独立仓库 [sypw233/UniXNU-sm8635-common](ht
 | [hoshikv/UniXNU-peridot](https://github.com/hoshikv/UniXNU-peridot) | 本项目初版的基础仓库，起始提交为 `110dfa9a209af3580063e200b94cbe6a485bf5b4`。 |
 | [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU) | 官方核心上游，提供构建工具、组件目录、OS profile 和移植规范。 |
 | [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `main` | 个人核心 fork 的上游同步分支，不承载 peridot 设备定制。 |
-| [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | 承载 peridot 所需的 OS profile、共享补丁、工具链调整和构建钩子。 |
-| [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common) | SM8635 芯片级支持：`configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁与 `kits/Sm8635Platform/`（`main` 固定提交 `54435c9`）。 |
+| [sypw233/UniXNU](https://github.com/sypw233/UniXNU/tree/peridot/ios27-mainline) `peridot/ios27-mainline` | 提供 D17AP 配置、设备 OS 配置解析、V57AP 策略与回归输入、共享补丁、工具链调整和构建钩子。 |
+| [sypw233/UniXNU](https://github.com/sypw233/UniXNU) `peridot/ios27` | 早期 D17AP 阶段的 peridot 分支，保留作参考。 |
+| [sypw233/UniXNU-sm8635-common](https://github.com/sypw233/UniXNU-sm8635-common/tree/xnu-43bit) | SM8635 芯片级支持：`configs/sm8635.config`、`dts/sm8635.dtsi`、SoC XNU 补丁与 `kits/Sm8635Platform/`（`xnu-43bit`，代码基线 `7885231`）。 |
 | [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI 固件上游，提供 peridotPkg 和 DarwinBoot 固件环境。 |
 
 ## 致谢

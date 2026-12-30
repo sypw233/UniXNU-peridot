@@ -88,13 +88,32 @@ class SegmentedEmit(Emit):
                    for name in names if name in ('__ZTV12PeridotPower', '__ZN9ApplePMGRC2EPK11OSMetaClass',
                                                  '__ZN9ApplePMGRD2Ev', '_peridot_pmgr_nub_create')}
         owner = 'com.apple.driver.ApplePMGR'
-        if not self.in_closure(0xfffffff008f7a928) or self.owner(0xfffffff008f7a928) != owner:
-            raise ValueError('PeridotPower needs the D17AP 24A446 ApplePMGR image')
+        donors = (
+            {
+                'name': 'D17AP',
+                'vtable': 0xfffffff007e85af8,
+                'ctor': 0xfffffff008f2867c,
+                'dtor': 0xfffffff008f2884c,
+                'nub_create': 0xfffffff008f7a928,
+                'inherited': {266: 0xfffffff008f68a3c, 280: 0xfffffff008f68a98, 281: 0xfffffff008f68aa4},
+            },
+            {
+                'name': 'V57AP',
+                'vtable': 0xfffffff008138b78,
+                'ctor': 0xfffffff00928503c,
+                'dtor': 0xfffffff00928520c,
+                'nub_create': 0xfffffff0092d72e8,
+                'inherited': {266: 0xfffffff0092c53fc, 280: 0xfffffff0092c5458, 281: 0xfffffff0092c5464},
+            },
+        )
+        donor = next((d for d in donors if self.in_closure(d['nub_create']) and self.owner(d['nub_create']) == owner), None)
+        if donor is None:
+            raise ValueError('PeridotPower needs the D17AP or V57AP 24A446 ApplePMGR image')
         driver = Image(self.cache.data, self.cache.entries[owner][1])
         starts = set(driver.function_starts())
-        for name, target in [('__ZN9ApplePMGRC2EPK11OSMetaClass', 0xfffffff008f2867c),
-                             ('__ZN9ApplePMGRD2Ev', 0xfffffff008f2884c),
-                             ('_peridot_pmgr_nub_create', 0xfffffff008f7a928)]:
+        for name, target in [('__ZN9ApplePMGRC2EPK11OSMetaClass', donor['ctor']),
+                             ('__ZN9ApplePMGRD2Ev', donor['dtor']),
+                             ('_peridot_pmgr_nub_create', donor['nub_create'])]:
             address = symbols[name]
             at = address - self.cache.base
             delta = target - address - 4
@@ -104,13 +123,13 @@ class SegmentedEmit(Emit):
             struct.pack_into('<I', self.data, at+4, 0x14000000 | ((delta >> 2) & 0x3ffffff))
         original = self.cache.fixups()
         table = symbols['__ZTV12PeridotPower'] + 16
-        inherited = {266: 0xfffffff008f68a3c, 280: 0xfffffff008f68a98, 281: 0xfffffff008f68aa4}
+        inherited = donor['inherited']
         if table + 439 * 8 in self.native_pointers:
             raise ValueError('Unexpected PeridotPower vtable size')
         for index in range(439):
             site = table + index * 8
             target, auth, key, diversity, addrdiv = self.native_pointers[site]
-            old = original[0xfffffff007e85af8 + 16 + index * 8]
+            old = original[donor['vtable'] + 16 + index * 8]
             if (auth, key, addrdiv) != (1, 0, 1) or (index < 177 and diversity != old[3]):
                 raise ValueError(f'PeridotPower inherited slot mismatch at {index}')
             if index in inherited:
@@ -120,6 +139,7 @@ class SegmentedEmit(Emit):
             # The C++ compiler knows the public IOPMGR methods. Private
             # extension slots use the original declaring class's ABI metadata.
             self.native_pointers[site] = (target,) + old[1:]
+        self.report['peridot_power_donor'] = donor['name']
         self.report['peridot_power_slots'] = 439
         self.report['peridot_power_imports'] = len(inherited) + 3
 
@@ -129,34 +149,59 @@ class SegmentedEmit(Emit):
         names = {name: pc for pc, aliases in self.native.symbols().items() for name in aliases}
         table = self.layout.translate(names['__ZTV19NativeLegacyDisplay']) + 16
         original = self.cache.fixups()
-        base = 0xfffffff008023970
-        meta = 0xfffffff00af0c258
-        getter = original[base + 7*8][0]
-        if (getter != 0xfffffff009a8c034 or
-                scan(self.cache.read(getter, 16), getter)[1] != [(getter+8, meta, 'add')]):
-            raise ValueError('Unexpected D17AP Legacy framebuffer class')
+        donors = (
+            {'name': 'D17AP', 'base': 0xfffffff008023970, 'meta': 0xfffffff00af0c258, 'getter': 0xfffffff009a8c034, 'original_stubs': False},
+            {'name': 'V57AP', 'base': 0xfffffff008333ee0, 'meta': 0xfffffff00b980eb8, 'getter': 0xfffffff00a186f74, 'original_stubs': True},
+        )
+        donor = None
+        for cand in donors:
+            entry = original.get(cand['base'] + 7 * 8)
+            if entry and entry[0] == cand['getter'] and scan(self.cache.read(entry[0], 16), entry[0])[1] == [(entry[0] + 8, cand['meta'], 'add')]:
+                donor = cand
+                break
+        if donor is None:
+            raise ValueError('Unexpected D17AP/V57AP Legacy framebuffer class')
+        base, meta = donor['base'], donor['meta']
         drivers = ('com.apple.iokit.IOMobileGraphicsFamily', 'com.apple.iokit.IOSurface')
         starts = {key: set(Image(self.cache.data, self.cache.entries[key][1]).function_starts())
                   for key in drivers}
         imports = {}
-        for name, pc in names.items():
-            if not ('25IOMobileFramebufferLegacy' in name or name.startswith('_native_legacy_')):
-                continue
-            if (self.native.section(pc) or {}).get('name') != '__text':
-                continue
-            code = self.native.read(pc, 12)
-            if code[:8] != bytes.fromhex('5f2403d5200020d4'):
-                continue
-            site = self.layout.translate(pc)
-            target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
-            owner = drivers[int(name.startswith('_native_legacy_surface_'))]
-            delta = target - site - 4
-            if (target not in starts[owner] or not self.in_closure(target) or self.owner(target) != owner
-                    or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
-                raise ValueError(f'Invalid Legacy display import {name} -> {target:#x}')
-            struct.pack_into('<I', self.data, site + 4 - self.cache.base,
-                             0x14000000 | ((delta >> 2) & 0x3ffffff))
-            imports[site] = target
+        if donor['original_stubs']:
+            # V57AP uses BTI/B `.original` adapter stubs retargeted by relocate_original_stubs().
+            abs_syms = self.native.absolute_symbols()
+            for sym_name, target in abs_syms.items():
+                if not sym_name.endswith('.original'):
+                    continue
+                base_name = sym_name[:-len('.original')]
+                if not ('25IOMobileFramebufferLegacy' in base_name or base_name.startswith('_native_legacy_')):
+                    continue
+                pc = names.get(base_name)
+                if pc is None or (self.native.section(pc) or {}).get('name') != '__text':
+                    continue
+                site = self.layout.translate(pc)
+                owner = drivers[int(base_name.startswith('_native_legacy_surface_'))]
+                if target not in starts[owner] or not self.in_closure(target) or self.owner(target) != owner:
+                    raise ValueError(f'Invalid Legacy display import {base_name} -> {target:#x}')
+                imports[site] = target
+        else:
+            for name, pc in names.items():
+                if not ('25IOMobileFramebufferLegacy' in name or name.startswith('_native_legacy_')):
+                    continue
+                if (self.native.section(pc) or {}).get('name') != '__text':
+                    continue
+                code = self.native.read(pc, 12)
+                if code[:8] != bytes.fromhex('5f2403d5200020d4'):
+                    continue
+                site = self.layout.translate(pc)
+                target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
+                owner = drivers[int(name.startswith('_native_legacy_surface_'))]
+                delta = target - site - 4
+                if (target not in starts[owner] or not self.in_closure(target) or self.owner(target) != owner
+                        or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
+                    raise ValueError(f'Invalid Legacy display import {name} -> {target:#x}')
+                struct.pack_into('<I', self.data, site + 4 - self.cache.base,
+                                 0x14000000 | ((delta >> 2) & 0x3ffffff))
+                imports[site] = target
         inherited = 0
         # The imported iPadOS fixture records the pure-virtual vtable entry's
         # own diversity. Original callers authenticate these overridden slots
@@ -172,8 +217,12 @@ class SegmentedEmit(Emit):
             if new[0] in imports and imports[new[0]] != old[0]:
                 raise ValueError(f'Legacy display slot {i} differs from the original ABI')
             inherited += new[0] in imports
-        if (len(imports), inherited) not in ((213, 201), (212, 200), (218, 200)) or table + 379*8 in self.native_pointers:
-            raise ValueError('Rebuild the D17AP Legacy display archive for segmented prelink')
+        if not donor['original_stubs']:
+            if (len(imports), inherited) not in ((213, 201), (212, 200), (218, 200)) or table + 379*8 in self.native_pointers:
+                raise ValueError('Rebuild the D17AP Legacy display archive for segmented prelink')
+        else:
+            if not imports or not inherited or table + 379*8 in self.native_pointers:
+                raise ValueError('Rebuild the V57AP Legacy display archive for segmented prelink')
 
         # ld emits absolute imports without chained fixups. Only the two GOT
         # entries and the derived class superClass reference are data imports.
@@ -191,6 +240,7 @@ class SegmentedEmit(Emit):
                     self.native.read(pc, 8) != struct.pack('<Q', target)):
                 raise ValueError(f'Unexpected Legacy display data import {pc:#x}')
             self.native_pointers[site] = (target, 0, 0, 0, 0)
+        self.report['peridot_display_donor'] = donor['name']
         self.report['peridot_display_imports'] = len(imports)
         self.report['peridot_display_data'] = len(refs)
         self.report['peridot_display_slots'] = 379
@@ -201,28 +251,50 @@ class SegmentedEmit(Emit):
         names = {name: pc for pc, aliases in self.native.symbols().items() for name in aliases}
         table = self.layout.translate(names['__ZTV14NativeHidInput']) + 16
         original = self.cache.fixups()
-        base = 0xfffffff008004020
-        meta = 0xfffffff00af03d80
+        donors = (
+            {'name': 'D17AP', 'base': 0xfffffff008004020, 'meta': 0xfffffff00af03d80, 'original_stubs': False},
+            {'name': 'V57AP', 'base': 0xfffffff008314590, 'meta': 0xfffffff00b9789e0, 'original_stubs': True},
+        )
         owner = 'com.apple.iokit.IOHIDFamily'
+        donor = next((d for d in donors if d['base'] in original and self.in_closure(d['meta']) and self.owner(d['meta']) == owner), None)
+        if donor is None:
+            raise ValueError('Unexpected D17AP/V57AP IOHIDDevice class')
+        base, meta = donor['base'], donor['meta']
         starts = set(Image(self.cache.data, self.cache.entries[owner][1]).function_starts())
         imports = {}
-        for name, pc in names.items():
-            if '11IOHIDDevice' not in name:
-                continue
-            if (self.native.section(pc) or {}).get('name') != '__text':
-                continue
-            code = self.native.read(pc, 12)
-            if code[:8] != bytes.fromhex('5f2403d5200020d4'):
-                continue
-            site = self.layout.translate(pc)
-            target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
-            delta = target - site - 4
-            if (target not in starts or not self.in_closure(target) or self.owner(target) != owner
-                    or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
-                raise ValueError(f'Invalid HID import {name} -> {target:#x}')
-            struct.pack_into('<I', self.data, site + 4 - self.cache.base,
-                             0x14000000 | ((delta >> 2) & 0x3ffffff))
-            imports[site] = target
+        if donor['original_stubs']:
+            abs_syms = self.native.absolute_symbols()
+            for sym_name, target in abs_syms.items():
+                if not sym_name.endswith('.original'):
+                    continue
+                base_name = sym_name[:-len('.original')]
+                if '11IOHIDDevice' not in base_name:
+                    continue
+                pc = names.get(base_name)
+                if pc is None or (self.native.section(pc) or {}).get('name') != '__text':
+                    continue
+                site = self.layout.translate(pc)
+                if target not in starts or not self.in_closure(target) or self.owner(target) != owner:
+                    raise ValueError(f'Invalid HID import {base_name} -> {target:#x}')
+                imports[site] = target
+        else:
+            for name, pc in names.items():
+                if '11IOHIDDevice' not in name:
+                    continue
+                if (self.native.section(pc) or {}).get('name') != '__text':
+                    continue
+                code = self.native.read(pc, 12)
+                if code[:8] != bytes.fromhex('5f2403d5200020d4'):
+                    continue
+                site = self.layout.translate(pc)
+                target = 0xfffffff000000000 + int.from_bytes(code[8:], 'little')
+                delta = target - site - 4
+                if (target not in starts or not self.in_closure(target) or self.owner(target) != owner
+                        or delta % 4 or not -(1 << 27) <= delta < 1 << 27):
+                    raise ValueError(f'Invalid HID import {name} -> {target:#x}')
+                struct.pack_into('<I', self.data, site + 4 - self.cache.base,
+                                 0x14000000 | ((delta >> 2) & 0x3ffffff))
+                imports[site] = target
         for i in range(207):
             new = self.native_pointers[table + 8*i]
             old = original[base + 8*i]
@@ -246,6 +318,7 @@ class SegmentedEmit(Emit):
                     self.native.read(pc, 8) != struct.pack('<Q', target)):
                 raise ValueError(f'Unexpected HID data import {pc:#x}')
             self.native_pointers[site] = (target, 0, 0, 0, 0)
+        self.report['peridot_hid_donor'] = donor['name']
         self.report['peridot_hid_imports'] = len(imports)
         self.report['peridot_hid_data'] = len(refs)
         self.report['peridot_hid_slots'] = 207
@@ -491,6 +564,10 @@ class SegmentedEmit(Emit):
         write_len = max(oldsize, len(commands))
         self.data[self.fileoff+32:self.fileoff+32+write_len] = commands + bytes(write_len-len(commands))
         struct.pack_into('<II', self.data, self.fileoff+16, len(rebuilt), len(commands))
+        root_sub, = struct.unpack_from('<I', self.data, 8)
+        member_sub, = struct.unpack_from('<I', self.data, self.fileoff+8)
+        if (root_sub & 0x00ffffff) == (member_sub & 0x00ffffff) == 2:
+            struct.pack_into('<I', self.data, self.fileoff+8, root_sub)
         flags, = struct.unpack_from('<I', self.data, self.fileoff+24)
         struct.pack_into('<I', self.data, self.fileoff+24, flags | MH_DYLIB_IN_CACHE)
         # corecrypto authenticates the relocated __text bytes in a fileset.

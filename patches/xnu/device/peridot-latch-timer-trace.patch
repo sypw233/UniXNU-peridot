@@ -1,0 +1,68 @@
+--- a/iokit/Kernel/IOTimerEventSource.cpp
++++ b/iokit/Kernel/IOTimerEventSource.cpp
+@@ -49,6 +49,18 @@
+ #include <libkern/Block.h>
+ #include <libkern/Block_private.h>
+ 
++extern "C" void peridot_latch_timer_event(const IOTimerEventSource *, unsigned) __attribute__((weak_import));
++
++enum PeridotLatchTimerStage { PeridotTimerPosted, PeridotTimerEntered, PeridotTimerRejected };
++
++static inline void
++peridotLatchTimerEvent(const IOTimerEventSource *source, PeridotLatchTimerStage stage)
++{
++	if (peridot_latch_timer_event) {
++		peridot_latch_timer_event(source, stage);
++	}
++}
++
+ 
+ #define super IOEventSource
+ OSDefineMetaClassAndStructors(IOTimerEventSource, IOEventSource)
+@@ -170,6 +182,7 @@
+ 	SInt32 count = (SInt32) (long) c;
+ 
+ 	IOStatisticsTimeout();
++	peridotLatchTimerEvent(me, PeridotTimerPosted);
+ 
+ 	if (me->enabled && me->action) {
+ 		IOWorkLoop *
+@@ -177,15 +190,22 @@
+ 		if (wl) {
+ 			IOEventSource::Action doit;
+ 			wl->closeGate();
++			peridotLatchTimerEvent(me, PeridotTimerEntered);
+ 			IOStatisticsCloseGate();
+ 			doit = me->action;
+ 			if (doit && (me->reserved->calloutGeneration == count)) {
+ 				thread_call_start_iotes_invocation((thread_call_t)me->calloutEntry);
+ 				me->invokeAction(doit, me, me->owner, me->workLoop);
++			} else {
++				peridotLatchTimerEvent(me, PeridotTimerRejected);
+ 			}
+ 			IOStatisticsOpenGate();
+ 			wl->openGate();
++		} else {
++			peridotLatchTimerEvent(me, PeridotTimerRejected);
+ 		}
++	} else {
++		peridotLatchTimerEvent(me, PeridotTimerRejected);
+ 	}
+ 	if (me->reserved->workLoop) {
+ 		me->reserved->workLoop->release();
+@@ -204,6 +224,7 @@
+ 	    && (reserved->calloutGenerationSignaled == reserved->calloutGeneration)
+ 	    && enabled && (doit = action)) {
+ 		reserved->calloutGenerationSignaled = ~reserved->calloutGeneration;
++		peridotLatchTimerEvent(this, PeridotTimerEntered);
+ 		invokeAction(doit, this, owner, workLoop);
+ 	}
+ 
+@@ -215,6 +236,7 @@
+ {
+ 	IOTimerEventSource *me = (IOTimerEventSource *) self;
+ 
++	peridotLatchTimerEvent(me, PeridotTimerPosted);
+ 	me->reserved->calloutGenerationSignaled = (SInt32)(long) c;
+ 	if (me->enabled) {
+ 		me->signalWorkAvailable();

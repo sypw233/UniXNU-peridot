@@ -1,13 +1,14 @@
 # Adreno735
 
-Adreno 732 / 735 (SM7675) and Adreno 740 (SM8550) kernel GPU driver for UniXNU, forked from [UniXNU/Adreno740](https://github.com/UniXNU/Adreno740) and mounted at `drivers/Adreno740` for build compatibility.
+This peridot snapshot of [Allenwdk/NativeAdreno](https://github.com/Allenwdk/NativeAdreno) descends from [UniXNU/Adreno740](https://github.com/UniXNU/Adreno740). The peridot catalog ID is `Adreno735` and the build tree uses `drivers/Adreno735`. The board still invokes `scripts/build-adreno740-kits.py` and `scripts/build-adreno740-accelerator.py`. Both target `build/adreno735/libAdreno735.a`.
 
 The driver owns GMU startup, the CP ring, BOs, native 4 KiB SMMU contexts, fences and cache maintenance. Hardware parameters are selected from the GPU device-tree node (`qcom,chipid` and `reg-names`):
 
+- **Adreno 735 (`0x43030b00`) on `peridot` (SM8635)** uses `Sm8635Platform`. The V57AP board arguments select single-ring operation (`sheng-gpu-preempt=0`). See the [device record](../../porting.toml) for the tested images.
 - **Adreno 732 (`0x43030b00`, Mesa FD735 / `gen71100`) on `uke` (Xiaomi Pad 7, SM7675)**: 1.5 MiB GMEM, 2196 KiB preemption record, board GMU counter offset, mode-2 dual-ring preemption, per-process SMMU VM, and IFPC disabled by startup policy.
 - **Adreno 740 (`0x43050a01`) on `sheng` (SM8550)**: upstream profile retained.
 
-Two priority rings preserve queue FIFO and per-ring page tables. Context switching uses the executed-table snapshot, GMEM save/restore and a preemption postamble. The host scheduling check covers packet sequencing, priority changes and fence-history rollover; board policy selects the mode.
+In dual-ring mode, two priority rings preserve queue FIFO and per-ring page tables. Context switching uses the executed-table snapshot, GMEM save/restore and a preemption postamble. The host scheduling check covers packet sequencing, priority changes and fence-history rollover; board policy selects the mode.
 
 Build and interface details: [documentation](https://unixnu.com/drivers/adreno740). Component sources and dependencies: [catalog](https://unixnu.com/reference/components).
 

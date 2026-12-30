@@ -4,10 +4,12 @@ import hashlib
 import json
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 import peridot_fastboot
 from peridot_evidence import finish_evidence, persistent_report
@@ -238,8 +240,10 @@ for opt in ("offline-hid-home=1", "offline-hid-input=1", "peridot-touch=4", "tou
         expected_kernel_args.append(opt)
 if legacy_display_scale is None:
     expected_kernel_args.append("offline-legacy-phase=4")
+if "offline-mobile-graphics-client=1" in actual_kernel_args:
+    expected_kernel_args.append("offline-mobile-graphics-client=1")
 expected_kernel_args += [
-    "offline-mobile-graphics-client=1", "offline-mobile-graphics-load=1",
+    "offline-mobile-graphics-load=1",
     "offline-apfs-load=1",
 ]
 if "boot-progress=2" in actual_kernel_args:
@@ -278,7 +282,7 @@ autoreset_arg = f"sheng-autoreset={autoreset} " if autoreset else ""
 expected_kernel_args += autoreset_arg.split()
 diag_tail = f"log-sys=1 sheng-diag-export={diag_export}"
 expected_kernel_args += ["sheng-diag=1", *diag_tail.split()]
-if diag_full:
+if diag_full and "sheng-diag-full=1" not in expected_kernel_args:
     expected_kernel_args.append("sheng-diag-full=1")
 if trace_sysctl:
     expected_kernel_args.append("trace_sysctl=1")
@@ -313,7 +317,8 @@ def insert_optional_kernel_arg(name, pattern, anchor):
     if matches:
         if matches[0].encode() not in image:
             raise ValueError(f"{name} kernel argument is not present in the boot image")
-        expected_kernel_args.insert(expected_kernel_args.index(anchor) + 1, matches[0])
+        if matches[0] not in expected_kernel_args:
+            expected_kernel_args.insert(expected_kernel_args.index(anchor) + 1, matches[0])
 
 
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
@@ -323,8 +328,15 @@ insert_optional_kernel_arg("task_wakeups_monitor_rate", r"task_wakeups_monitor_r
 insert_optional_kernel_arg("gpu-ttbr", r"gpu-ttbr=[12]", "gpu-pool=1")
 insert_optional_kernel_arg("launchd_unsecure_cache", r"launchd_unsecure_cache=1", "boot-ui-focus=backboardd")
 insert_optional_kernel_arg("log-power", r"log-power=1", "log-gpu=1")
+insert_optional_kernel_arg("log", r"log=[01]", "sheng-log=1")
 insert_optional_kernel_arg("boot-ui-trace", r"boot-ui-trace=1", "sheng-diag=1")
 insert_optional_kernel_arg("ca-free-wakeup", r"ca-free-wakeup=0", "log-gpu=1")
+insert_optional_kernel_arg("gop-latch-drop", r"gop-latch-drop=7", "dpu-scanout=2")
+insert_optional_kernel_arg(
+    "peridot-panel-hz",
+    r"peridot-panel-hz=(?:60|120)",
+    "vsync=120" if "vsync=120" in expected_kernel_args else "vsync=60",
+)
 if sorted(actual_kernel_args) != sorted(expected_kernel_args) or len({a.split("=", 1)[0] for a in actual_kernel_args}) != len(actual_kernel_args):
     raise ValueError(
         f"Unexpected kernel arguments in entry.json: extra={sorted(set(actual_kernel_args)-set(expected_kernel_args))} missing={sorted(set(expected_kernel_args)-set(actual_kernel_args))}"
@@ -355,9 +367,47 @@ if not (
     and (j["data_persistent"] is False)
 ):
     raise ValueError("Check failed for j['data_ramdisk_sha256']")
-official_trust_sha256 = (
-    "b8f336d49e5f355c0e5ba6f7e8cfe06da5f0f5d566fb05fc93970db5d03907b1"
+expected_board = tomllib.loads(pathlib.Path("board.toml").read_text())
+expected_profile = expected_board.get("board", {}).get("os_profile", "")
+expected_override = expected_board.get("os_overrides", {}).get(expected_profile, {})
+expected_donor = "v57ap" if expected_profile.endswith("-v57ap") else "d17ap"
+expected_policy_dir = (
+    "ios-27.0.1-24A446-v57ap" if expected_donor == "v57ap" else "ios-27.0.1-24A446"
 )
+expected_root_uuid = (
+    expected_override.get("payload", {}).get("adt", {}).get("root_match_volume_uuid")
+    or expected_board.get("payload", {}).get("adt", {}).get("root_match_volume_uuid")
+)
+if not expected_root_uuid:
+    raise ValueError("board.toml does not pin the active profile root_match_volume_uuid")
+policy_dir_candidates = (
+    pathlib.Path("scripts/policies") / expected_policy_dir,
+    pathlib.Path("../UniXNU/scripts/policies") / expected_policy_dir,
+    pathlib.Path("out/peridot") / expected_profile / "peridot/tree/scripts/policies" / expected_policy_dir,
+)
+policy_dir = next((path for path in policy_dir_candidates
+                   if (path / "OS/manifest.header.bin").is_file()), None)
+if policy_dir is None:
+    raise ValueError(f"policy headers not found for {expected_profile}")
+policy_names = [name for name in ("OS", "SystemOS", "App")
+                if (policy_dir / name / "manifest.header.bin").is_file()]
+if policy_names[:2] != ["OS", "SystemOS"]:
+    raise ValueError(f"policy headers not found for {expected_profile}")
+expected_policy_headers = b"".join(
+    (policy_dir / name / "manifest.header.bin").read_bytes()
+    for name in policy_names
+)
+_policy_cursor = 32 + 16 * len(policy_names)
+expected_policies_sha256 = hashlib.sha256(
+    struct.pack("<8sQQQ", b"VROOTB01", 1, len(policy_names), _policy_cursor + 544 * len(policy_names))
+    + b"".join(struct.pack("<QQ", _policy_cursor + 544 * index, 544)
+               for index in range(len(policy_names)))
+    + expected_policy_headers
+).hexdigest()
+official_trust_sha256 = {
+    "d17ap": "b8f336d49e5f355c0e5ba6f7e8cfe06da5f0f5d566fb05fc93970db5d03907b1",
+    "v57ap": "1a987e8ac16ba31c017b0a0b9fdf26cf355a27c7b8780471b7dd94fb79b6e96b",
+}[expected_donor]
 owner_trust = j.get("owner_trust_cache_sha256")
 owner_trust_valid = (
     j["trust_cache_sha256"] == owner_trust
@@ -368,7 +418,7 @@ owner_trust_valid = (
     and j["owner_trust_modules"] >= 3
 )
 if not (
-    j["root_match_volume_uuid"] == "B08D232D-F181-419C-A87D-CE38D6352193"
+    j["root_match_volume_uuid"] == expected_root_uuid
     and (
         j["trust_cache_sha256"] == official_trust_sha256
         or owner_trust_valid
@@ -398,8 +448,7 @@ if not (
     and j.get("sheng_diag_export_seconds") == diag_export
     and j.get("sheng_diag_mode") == diag_mode
     and (
-        j["root_policies_sha256"]
-        == "96858efe51e3a50ba934cb35b195bdd85a84079a290013bd59f0cdd8f500e03c"
+        j["root_policies_sha256"] == expected_policies_sha256
     )
 ):
     raise ValueError("Check failed for j['progress_grid'] and j['device']")

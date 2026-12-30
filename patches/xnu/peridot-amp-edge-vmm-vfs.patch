@@ -1,0 +1,279 @@
+diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
+--- a/bsd/kern/hvg_sysctl.c
++++ b/bsd/kern/hvg_sysctl.c
+@@ -30,6 +30,8 @@
+ #include <libkern/libkern.h>
+ #include <kern/hvg_hypercall.h>
+ #include <stdbool.h>
++#include <sys/proc.h>
++#include <pexpert/pexpert.h>
+ 
+ /* Translate hypercall error code to syscall error code */
+ static int
+@@ -132,6 +134,32 @@
+ 	return SYSCTL_OUT(req, &uuid, sizeof(uuid));
+ }
+ 
++extern const char *proc_best_name(proc_t p);
++volatile uint32_t native_vmm_hide_hits = 0;
++static const char native_vmm_hide_default[] = "adid,fairplaydeviceidentityd,akd,absd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,Preferences,AppStore,appstored,itunesstored,itunescloudd,storekitd,amsaccountsd,appleaccountd,Music,audiomxd,hapticd,mediaplaybackd,mediaserverd,AudioConverterService,cameracaptured,ControlCenter,wifip2pd,sharingd,rapportd,Weather,WeatherWidget,jetpackassetd,amsengagementd,accountsd,promotedcontentd,adprivacyd,appstorecomponentsd,clipserviced";
++
++static bool
++native_vmm_present_hidden_in_list(const char *list, const char *pname)
++{
++	if (list == NULL || pname == NULL || pname[0] == '\0' ||
++	    list[0] == '\0' || strcmp(list, "0") == 0 || strcmp(list, "none") == 0) {
++		return false;
++	}
++	size_t plen = strlen(pname);
++	for (const char *item = list; *item != '\0';) {
++		const char *comma = strchr(item, ',');
++		size_t len = comma != NULL ? (size_t)(comma - item) : strlen(item);
++		if (len == plen && strncmp(item, pname, len) == 0) {
++			return true;
++		}
++		if (comma == NULL) {
++			break;
++		}
++		item = comma + 1;
++	}
++	return false;
++}
++
+ static int
+ sysctl_vmm_present(__unused struct sysctl_oid *oidp,
+     __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+@@ -147,6 +175,20 @@
+ #endif
+ 
+ 	vmm_present = !!vmm_present;
++	if (vmm_present != 0 && req != NULL && req->p != NULL) {
++		/* Parsed per call into a buffer owned by this frame, so no list pointer outlives its scope. */
++		char vmm_hide[768];
++		const char *active_list = native_vmm_hide_default;
++		if (PE_parse_boot_arg_str("vmm-hide", vmm_hide, sizeof(vmm_hide))) {
++			vmm_hide[sizeof(vmm_hide) - 1] = '\0';
++			active_list = vmm_hide;
++		}
++		if (active_list != NULL &&
++		    native_vmm_present_hidden_in_list(active_list, proc_best_name(req->p))) {
++			vmm_present = 0;
++			__atomic_fetch_add(&native_vmm_hide_hits, 1, __ATOMIC_RELAXED);
++		}
++	}
+ 	return SYSCTL_OUT(req, &vmm_present, sizeof(vmm_present));
+ }
+ 
+diff --git a/bsd/vfs/kpi_vfs.c b/bsd/vfs/kpi_vfs.c
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -3719,6 +3719,12 @@ VNOP_CREATE(vnode_t dvp, vnode_t * vpp, struct componentname * cnp, struct vnode
+ {
+ 	int _err;
+ 	struct vnop_create_args a;
++	/* peridot: defensive class-D clear matching peridot-dataprotect-d-compat.patch */
++	if (vap != NULL && VATTR_IS_ACTIVE(vap, va_dataprotect_class) &&
++	    dvp != NULLVP && dvp->v_mount != NULL &&
++	    !(vfs_flags(dvp->v_mount) & MNT_CPROTECT)) {
++		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
++	}
+ 
+ 	a.a_desc = &vnop_create_desc;
+ 	a.a_dvp = dvp;
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -843,7 +843,9 @@
+ 	pmap_cpu_data_ptr->pv_free_spill_marker = NULL;
+ #if !CONFIG_SPTM
+ 	pmap_cpu_data_ptr->cpu_nested_pmap = (struct pmap *) NULL;
++#if !HAS_16BIT_ASID
+ 	bzero(&(pmap_cpu_data_ptr->cpu_sw_asids[0]), sizeof(pmap_cpu_data_ptr->cpu_sw_asids));
++#endif
+ #endif
+ #endif /* !XNU_MONITOR */
+ 	cpu_data_ptr->halt_status = CPU_NOT_HALTED;
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -1380,6 +1380,37 @@ sched_clutch_bucket_init(
+ 	queue_init(&clutch_bucket->scb_thread_timeshare_queue);
+ }
+ 
++#if CONFIG_SCHED_EDGE
++/*
++ * sheng: no performance controller recommends clusters here, so a thread group starts with its fixed priority
++ * to default buckets on the first P cluster and its utility and background buckets on the boot cluster.
++ */
++static pset_id_t
++sched_edge_default_preferred_pset(sched_bucket_t bucket)
++{
++	if (bucket >= TH_BUCKET_SHARE_UT) {
++		return sched_boot_pset->pset_id;
++	}
++	/* The first pset of a cluster takes the cluster ID. */
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	for (unsigned int i = 0; i < topology->num_clusters; i++) {
++		if (topology->clusters[i].cluster_type == CLUSTER_TYPE_P) {
++			return (pset_id_t)topology->clusters[i].cluster_id;
++		}
++	}
++	return sched_boot_pset->pset_id;
++}
++
++/*
++ * sheng: what the two cluster types do for each other, index 0 for an E pset and 1 for a P pset.
++ */
++volatile uint32_t sheng_edge_cross_type_steals[2];
++volatile uint32_t sheng_edge_idle_beside_excess[2];
++#define SHENG_EDGE_QUEUED_NONE  TH_BUCKET_SCHED_MAX
++#define SHENG_EDGE_QUEUED_OWN   (TH_BUCKET_SCHED_MAX + 1)
++volatile uint32_t sheng_edge_idle_beside_queued[2][TH_BUCKET_SCHED_MAX + 2];
++#endif /* CONFIG_SCHED_EDGE */
++
+ /*
+  * sched_clutch_bucket_group_init()
+  *
+@@ -1402,7 +1433,11 @@ sched_clutch_bucket_group_init(
+ 
+ 	os_atomic_store(&clutch_bucket_group->scbg_timeshare_tick, 0, relaxed);
+ 	os_atomic_store(&clutch_bucket_group->scbg_pri_shift, INT8_MAX, relaxed);
++#if CONFIG_SCHED_EDGE
++	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_edge_default_preferred_pset(bucket), relaxed);
++#else /* CONFIG_SCHED_EDGE */
+ 	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_boot_pset->pset_id, relaxed);
++#endif /* CONFIG_SCHED_EDGE */
+ 	/*
+ 	 * All thread groups should be initialized to be interactive; this allows the newly launched
+ 	 * thread groups to fairly compete with already running thread groups.
+@@ -1474,7 +1509,12 @@ sched_clutch_bucket_group_init(
+ static pset_id_t
+ sched_edge_clutch_bucket_group_preferred_pset(sched_clutch_bucket_group_t clutch_bucket_group)
+ {
+-	return os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
++	pset_id_t pset_id = os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
++	/* sheng: the P pset exists only once its first core registers; until then threads run on the boot pset */
++	if (os_atomic_load(&pset_array[pset_id], acquire) == PROCESSOR_SET_NULL) {
++		return sched_boot_pset->pset_id;
++	}
++	return pset_id;
+ }
+ 
+ static pset_id_t
+@@ -5047,6 +5087,9 @@ sched_edge_steal_thread(processor_set_t idle_pset, uint64_t candidate_pset_bitma
+ 			sched_clutch_thread_remove(&steal_from_pset->pset_clutch_root, stolen_thread, current_timestamp, SCHED_CLUTCH_BUCKET_OPTIONS_NONE);
+ 			SCHED(update_pset_load_average)(steal_from_pset, current_timestamp);
+ 			KDBG(MACHDBG_CODE(DBG_MACH_SCHED_CLUTCH, MACH_SCHED_EDGE_STEAL) | DBG_FUNC_NONE, thread_tid(stolen_thread), idle_pset->pset_id, steal_from_pset->pset_id, 0);
++			if (steal_from_pset->pset_type != idle_pset->pset_type) {
++				os_atomic_inc(&sheng_edge_cross_type_steals[idle_pset->pset_type == PSET_AMP_P], relaxed);
++			}
+ 		}
+ 
+ 		pset_unlock(steal_from_pset);
+@@ -5095,6 +5138,46 @@ sched_edge_processor_idle(processor_set_t pset)
+ 
+ 	/* No foreign-enqueued threads found; find a thread to steal from all psets based on weights/loads etc. */
+ 	thread = sched_edge_steal_thread(pset, pset->native_psets[0] | pset->foreign_psets[0]);
++	if (thread == THREAD_NULL) {
++		/* sheng: this core has nothing to run; note when a pset of the other type has threads waiting for a core */
++		for (pset_id_t other_id = 0; other_id < sched_num_psets; other_id++) {
++			processor_set_t other = os_atomic_load(&pset_array[other_id], acquire);
++			if ((other == PROCESSOR_SET_NULL) || (other->pset_type == pset->pset_type)) {
++				continue;
++			}
++			int other_cpus = pset_available_cpu_count(other);
++			if ((other_cpus > 0) &&
++			    (os_atomic_load(&other->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed) > (uint32_t)other_cpus)) {
++				int type_index = (pset->pset_type == PSET_AMP_P);
++				os_atomic_inc(&sheng_edge_idle_beside_excess[type_index], relaxed);
++				bitmap_t silos = os_atomic_load(other->pset_clutch_root.scr_populated_steal_silos, relaxed);
++				bitmap_t kept_buckets = 0;
++				bool own_queued = false;
++				for (int silo_id = lsb_first(silos); silo_id >= 0; silo_id = lsb_next(silos, silo_id)) {
++					processor_set_t silo_pset = os_atomic_load(&pset_array[silo_id], relaxed);
++					sched_edge_steal_silo_t steal_silo =
++					    sched_edge_steal_silo_from_pset_id((pset_id_t)silo_id, &other->pset_clutch_root);
++					bitmap_t populated_queues = os_atomic_load(steal_silo->sess_populated_steal_queues, relaxed);
++					if ((silo_pset != PROCESSOR_SET_NULL) && (silo_pset->pset_type == pset->pset_type)) {
++						own_queued = own_queued || (populated_queues != 0);
++					} else {
++						kept_buckets |= populated_queues;
++					}
++				}
++				if (kept_buckets == 0) {
++					os_atomic_inc(&sheng_edge_idle_beside_queued[type_index][SHENG_EDGE_QUEUED_NONE], relaxed);
++				}
++				for (int bucket = lsb_first(kept_buckets); (bucket >= 0) && (bucket < TH_BUCKET_SCHED_MAX);
++				    bucket = lsb_next(kept_buckets, bucket)) {
++					os_atomic_inc(&sheng_edge_idle_beside_queued[type_index][bucket], relaxed);
++				}
++				if (own_queued) {
++					os_atomic_inc(&sheng_edge_idle_beside_queued[type_index][SHENG_EDGE_QUEUED_OWN], relaxed);
++				}
++				break;
++			}
++		}
++	}
+ 	return thread;
+ }
+ 
+@@ -6494,10 +6577,18 @@ sched_edge_cpu_init_completed(void)
+ 	edge_config_defaults[PSET_AMP_P][PSET_AMP_P] = free_spill;
+ 	/* E -> E */
+ 	edge_config_defaults[PSET_AMP_E][PSET_AMP_E] = free_spill;
++	/*
++	 * sheng: P -> E is closed unless edge-pe-spill=1 so FP/FG/IN/DF stay on P cores.
++	 * E -> P allows stealing across buckets (weighted_spill weight); migration is opened below
++	 * for PERMISSIVE_MIGRATION_BUCKET alone so the steal search admits E threads without failing
++	 * sched_edge_config_verify_non_decreasing_qos_strictness.
++	 */
+ 	/* P -> E */
+-	edge_config_defaults[PSET_AMP_P][PSET_AMP_E] = weighted_spill;
++	uint32_t sheng_edge_pe_spill = 0;
++	PE_parse_boot_argn("edge-pe-spill", &sheng_edge_pe_spill, sizeof(sheng_edge_pe_spill));
++	edge_config_defaults[PSET_AMP_P][PSET_AMP_E] = sheng_edge_pe_spill ? weighted_spill : no_spill;
+ 	/* E -> P */
+-	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = no_spill;
++	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = (sched_clutch_edge){.sce_migration_weight = weighted_spill.sce_migration_weight, .sce_migration_allowed = 0, .sce_steal_allowed = 1};
+ #if HAS_MCORE
+ 	/* M -> M */
+ 	edge_config_defaults[PSET_AMP_M][PSET_AMP_M] = free_spill;
+@@ -6581,6 +6672,11 @@ sched_edge_cpu_init_completed(void)
+ 				 * values when deciding to enforce performance islands for certain buckets.
+ 				 */
+ #endif /* CONFIG_SCHED_PERF_ISLANDS */
++				if ((src_pset->pset_type == PSET_AMP_E) && (dst_pset->pset_type == PSET_AMP_P) &&
++				    (bucket == PERMISSIVE_MIGRATION_BUCKET)) {
++					/* sheng: the steal gate of the E -> P edge, see above */
++					edge_config.sce_migration_allowed = 1;
++				}
+ 				sched_edge_config_set(src_pset_id, dst_pset_id, bucket, edge_config);
+ 				if (edge_config.sce_migration_allowed) {
+ 					src_pset->max_parallel_cores[bucket] += dst_pset->cpu_set_count;
+diff --git a/libkern/os/atomic_private.h b/libkern/os/atomic_private.h
+--- a/libkern/os/atomic_private.h
++++ b/libkern/os/atomic_private.h
+@@ -148,7 +148,8 @@
+  * @discussion
+  * OS_ATOMIC_USE_LLSC implies OS_ATOMIC_HAS_LLSC.
+  */
+-#if defined(__arm64__) && defined(__ARM_ARCH_8_2__)
++/* peridot: arm64e on LLVM 18 defines __ARM_FEATURE_ATOMICS (LSE/CAS) without __ARM_ARCH_8_2__. */
++#if defined(__arm64__) && (defined(__ARM_ARCH_8_2__) || defined(__ARM_FEATURE_ATOMICS))
+ #define OS_ATOMIC_USE_LLSC  0
+ #else
+ #define OS_ATOMIC_USE_LLSC  OS_ATOMIC_HAS_LLSC
+diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -39,6 +39,10 @@
+ #define CPMU_PMC_COUNT 10
+ #endif /* ! ASSEMBLER */
+ 
++/* peridot: the ADT marks A520 cores as an E cluster and A720/X4 as a P cluster, scheduled by Edge. */
++#define __ARM_AMP__               1
++#define HAS_16BIT_ASID            1 /* SM8635 supports 16-bit HW ASIDs */
++
+ #if defined(XNU_ARM64_16K_PAGES) && XNU_ARM64_16K_PAGES
+ /* Optional native 16 KiB CPU granule with independent 47-bit user / 39-bit kernel L1. */
+ #undef __ARM64_PMAP_SUBPAGE_L1__

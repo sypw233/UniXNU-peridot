@@ -24,6 +24,10 @@ volatile uint32_t native_touch_seq, native_touch_count, native_touch_stage_req, 
 volatile int native_touch_error;
 volatile int native_touch_last_x = -1, native_touch_last_y = -1;
 volatile int native_touch_xs[TB_TOUCH_SLOTS], native_touch_ys[TB_TOUCH_SLOTS], native_touch_ids[TB_TOUCH_SLOTS];
+// [0]=ctrl [1]=loops [2]=poll_errs [3]=recovers [4]=last_poll [5]=swipes
+// [6]=tx_phys_pfn [7]=rx_phys_pfn [8]=snap_irq [9]=snap_dma_tx [10]=snap_dma_rx [11]=snap_status
+// [12]=gpio129_low [13]=fts_read_ok [14]=fts_non_ff [15]=fts_sample_b0_b3
+volatile uint32_t native_touch_diag[16];
 }
 
 namespace {
@@ -174,10 +178,15 @@ bool smmuBypassStream(uint16_t stream)
     return smrRb == (0x80000000u | stream) && s2crRb == bank;
 }
 
+// V57AP is a 16 KiB page kernel: the SE DMA master resolves whole pages, so TX
+// and RX each own one full page instead of sharing one 4 KiB granule of the same
+// physical page (whose cache lines the CPU and the engine then fight over).
+constexpr size_t kDmaBufBytes = 16384;
+
 bool allocDmaBuf(OSSharedPtr<IOBufferMemoryDescriptor> &holder, uint8_t *&virt, uint64_t &phys)
 {
     IOBufferMemoryDescriptor *md = IOBufferMemoryDescriptor::withOptions(
-        kIODirectionInOut | kIOMemoryPhysicallyContiguous, 4096, 4096);
+        kIODirectionInOut | kIOMemoryPhysicallyContiguous, kDmaBufBytes, kDmaBufBytes);
     if (!md) {
         return false;
     }
@@ -188,7 +197,7 @@ bool allocDmaBuf(OSSharedPtr<IOBufferMemoryDescriptor> &holder, uint8_t *&virt, 
     IOByteCount segLen = 0;
     phys = md->getPhysicalSegment(0, &segLen);
     virt = static_cast<uint8_t *>(md->getBytesNoCopy());
-    if (!phys || !virt || segLen < 4096) {
+    if (!phys || !virt || segLen < kDmaBufBytes) {
         md->complete(kIODirectionInOut);
         md->release();
         return false;
@@ -473,7 +482,9 @@ bool geniSetup(unsigned hz)
         gSpi.dma.rx_virt = rxVirt;
         gSpi.dma.tx_phys = txPhys;
         gSpi.dma.rx_phys = rxPhys;
-        gSpi.dma.size = 4096;
+        gSpi.dma.size = kDmaBufBytes;
+        native_touch_diag[6] = static_cast<uint32_t>(txPhys >> 12);
+        native_touch_diag[7] = static_cast<uint32_t>(rxPhys >> 12);
         printf("tp:dma %llx %llx\n", txPhys, rxPhys);
     }
     rc = geni_spi_init(&gSpi);
@@ -581,10 +592,18 @@ enum goodix_berlin_poll ftsPoll(struct goodix_berlin_contact *contacts, unsigned
     if (!ftsReadReg(0x01, buf, sizeof(buf))) {
         return GOODIX_BERLIN_POLL_ERROR;
     }
+    native_touch_diag[13] = native_touch_diag[13] + 1;
+    uint32_t sample = (static_cast<uint32_t>(buf[0]) << 24) | (static_cast<uint32_t>(buf[1]) << 16) |
+                      (static_cast<uint32_t>(buf[2]) << 8) | static_cast<uint32_t>(buf[3]);
     if (buf[1] == 0xffu && buf[2] == 0xffu && buf[3] == 0xffu && buf[4] == 0xffu) {
+        if (!native_touch_diag[15]) {
+            native_touch_diag[15] = sample;
+        }
         *countOut = 0;
         return GOODIX_BERLIN_POLL_IDLE;
     }
+    native_touch_diag[14] = native_touch_diag[14] + 1;
+    native_touch_diag[15] = sample;
     uint8_t etype = (buf[1] >> 4) & 0x0fu;
     unsigned active = 0;
     if (etype == 0x02u) {
@@ -707,6 +726,33 @@ bool probeChip()
     return false;
 }
 
+// The controller can drop off the bus after an unexpected reset. Rebuilding only
+// the chip left the thread dead (native_touch_error=-9/-10 and a bare return), so
+// the panel stayed unresponsive for the rest of the boot. Rebuild the whole GENI
+// path (SMMU bypass + DMA buffers + engine setup) and retry with backoff instead.
+void recoverTouch(unsigned hz, int failCode)
+{
+    for (unsigned attempt = 1;; attempt++) {
+        native_touch_diag[3] = native_touch_diag[3] + 1;
+        chipReset(nullptr);
+        bool geni = geniSetup(hz);
+        if (geni && probeChip()) {
+            printf("peridot-touch: recovered on attempt %u\n", attempt);
+            native_touch_diag[0] = static_cast<uint32_t>(gController);
+            gSpi.snap_valid = 0;
+            return;
+        }
+        native_touch_error = failCode;
+        native_touch_diag[8] = gSpi.snap_irq;
+        native_touch_diag[9] = gSpi.snap_dma_tx;
+        native_touch_diag[10] = gSpi.snap_dma_rx;
+        native_touch_diag[11] = gSpi.snap_status;
+        printf("peridot-touch: recovery %u failed (geni=%d) dma tx=%llx rx=%llx irq=%#x\n",
+            attempt, geni ? 1 : 0, gSpi.dma.tx_phys, gSpi.dma.rx_phys, gSpi.snap_irq);
+        IOSleep(500);
+    }
+}
+
 void touchThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "peridot-touch");
@@ -757,14 +803,21 @@ void touchThread(void *, wait_result_t)
     }
     if (!probeChip()) {
         native_touch_error = -8;
+        native_touch_diag[8] = gSpi.snap_irq;
+        native_touch_diag[9] = gSpi.snap_dma_tx;
+        native_touch_diag[10] = gSpi.snap_dma_rx;
+        native_touch_diag[11] = gSpi.snap_status;
         return;
     }
+    native_touch_diag[0] = static_cast<uint32_t>(gController);
     if (stage < 4) {
         return;
     }
     unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0, swipes = 0, tapped = 0;
     uint64_t nextSwipeNs = 0, tapAtNs = 0;
     for (;;) {
+        native_touch_diag[1] = native_touch_diag[1] + 1;
+        native_touch_diag[5] = swipes;
         if (swipeAt) {
             uint64_t uptimeNs = 0;
             absolutetime_to_nanoseconds(mach_absolute_time(), &uptimeNs);
@@ -851,6 +904,9 @@ void touchThread(void *, wait_result_t)
         }
         if (gController == kCtrlFocalTech && lastCount == 0) {
             bool irqLow = (rd32(tlmm, tb_tlmm_ctl(TB_GPIO_INT) + 4) & 1u) == 0;
+            if (irqLow) {
+                native_touch_diag[12] = native_touch_diag[12] + 1;
+            }
             if (!irqLow && (++idleSkip < 8)) {
                 IOSleep(16);
                 continue;
@@ -862,6 +918,13 @@ void touchThread(void *, wait_result_t)
         enum goodix_berlin_poll poll = (gController == kCtrlFocalTech)
             ? ftsPoll(contacts, &count)
             : goodix_berlin_poll(&gChip, contacts, &count);
+        native_touch_diag[4] = static_cast<uint32_t>(poll);
+        if (gSpi.snap_valid) {
+            native_touch_diag[8] = gSpi.snap_irq;
+            native_touch_diag[9] = gSpi.snap_dma_tx;
+            native_touch_diag[10] = gSpi.snap_dma_rx;
+            native_touch_diag[11] = gSpi.snap_status;
+        }
 
         if (poll == GOODIX_BERLIN_POLL_TOUCH) {
             native_touch_valid = native_touch_valid + 1;
@@ -883,16 +946,16 @@ void touchThread(void *, wait_result_t)
             printf("peridot-touch: the chip asked for a reset\n");
             chipReset(nullptr);
             if (!probeChip()) {
-                native_touch_error = -9;
-                return;
+                recoverTouch(hz, -9);
             }
             lastCount = ~0u;
+            errors = 0;
         } else if (++errors >= 8) {
+            native_touch_diag[2] = native_touch_diag[2] + 1;
             printf("peridot-touch: %u read errors; resetting\n", errors);
             chipReset(nullptr);
             if (!probeChip()) {
-                native_touch_error = -10;
-                return;
+                recoverTouch(hz, -10);
             }
             lastCount = ~0u;
             errors = 0;

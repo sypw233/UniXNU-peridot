@@ -43,16 +43,29 @@ def clear_free_clusters(path):
     # mformat can leave host-dependent bytes in the last free sector.
     volume = bytearray(path.read_bytes())
     sector, spc, reserved, fats, entries = struct.unpack_from('<HBHBH', volume, 11)
-    fat_size = struct.unpack_from('<H', volume, 22)[0] * sector
-    first = reserved * sector + fats * fat_size + ((entries * 32 + sector - 1) // sector) * sector
+    fat16_sectors = struct.unpack_from('<H', volume, 22)[0]
     cluster = spc * sector
-    count = (len(volume) - first) // cluster
-    if not 4085 <= count < 65525 or (count + 2) * 2 > fat_size:
-        raise ValueError('Expected a FAT16 volume')
-    for index in range(count):
-        if not struct.unpack_from('<H', volume, reserved * sector + 2 * (index + 2))[0]:
-            offset = first + index * cluster
-            volume[offset:offset + cluster] = bytes(cluster)
+    if fat16_sectors:
+        fat_size = fat16_sectors * sector
+        first = reserved * sector + fats * fat_size + ((entries * 32 + sector - 1) // sector) * sector
+        count = (len(volume) - first) // cluster
+        if not 4085 <= count < 65525 or (count + 2) * 2 > fat_size:
+            raise ValueError('Expected a FAT16 volume')
+        for index in range(count):
+            if not struct.unpack_from('<H', volume, reserved * sector + 2 * (index + 2))[0]:
+                offset = first + index * cluster
+                volume[offset:offset + cluster] = bytes(cluster)
+    else:
+        fat32_sectors = struct.unpack_from('<I', volume, 36)[0]
+        fat_size = fat32_sectors * sector
+        first = reserved * sector + fats * fat_size
+        count = (len(volume) - first) // cluster
+        if fat32_sectors == 0 or count < 65525 or (count + 2) * 4 > fat_size:
+            raise ValueError('Expected a FAT16 or FAT32 volume')
+        for index in range(count):
+            if not (struct.unpack_from('<I', volume, reserved * sector + 4 * (index + 2))[0] & 0x0FFFFFFF):
+                offset = first + index * cluster
+                volume[offset:offset + cluster] = bytes(cluster)
     path.write_bytes(volume)
 
 
@@ -91,9 +104,10 @@ def normalize_kernel_args(values):
 parser = argparse.ArgumentParser()
 parser.add_argument('--status', type=Path,
                     help='unixnu status JSON (default: driver-fileset status with --fileset, otherwise out/logs/status.json)')
-parser.add_argument('--ipsw-trust', action='store_true', help='include both pinned D17AP trust caches')
+parser.add_argument('--ipsw-trust', action='store_true',
+                    help='include both pinned official trust caches for the selected OS donor')
 parser.add_argument('--owner-trust-cache', type=Path,
-                    help='trust bundle whose first two modules are the pinned D17AP caches followed by owner modules')
+                    help='trust bundle whose first two modules are the pinned official caches followed by owner modules')
 parser.add_argument('--gpu-addon', type=Path, help='NGPUADD2 owner GPU addon passed to the kernel payload')
 parser.add_argument('--cpu-init', type=int, choices=(3, 16), help='reset delay after the selected call')
 parser.add_argument('--panic-only', action='store_true',
@@ -164,7 +178,7 @@ storage.add_argument('--ufs-inspect', action='store_true', help='read-only Nativ
 storage.add_argument('--ufs-layout', action='store_true', help='NativeUfs probe 10: adopt queue and read GPT and userdata header')
 storage.add_argument('--ufs-windows', action='store_true', help='NativeUfs probe 11: read dedicated unixnu manifest and volume headers')
 storage.add_argument('--ufs-media', action='store_true', help='NativeUfs probe 12: publish verified media')
-storage.add_argument('--ufs-root', action='store_true', help='Start read-only OS windows and select the D17AP root UUID')
+storage.add_argument('--ufs-root', action='store_true', help='Start read-only OS windows and select the profile root UUID')
 parser.add_argument('--caller-shift', type=int, choices=range(2, 25))
 parser.add_argument('--sheng-log', action='store_true',
                     help='enable the persistent 32 MiB BootLog window in the unixnu tail')
@@ -218,18 +232,44 @@ if not status_path.is_file():
 status = json.loads(status_path.read_text())
 board = status['board']
 device_config = tomllib.loads((repo / 'board.toml').read_text())
+OS_DONORS = (('ios-27.0.1-24A446', 'd17ap'), ('ios-27.0.1-24A446-v57ap', 'v57ap'))
+profile = board.get('board', {}).get('os_profile')
+donor_by_profile = dict(OS_DONORS)
+if status['name'] != 'peridot' or profile not in donor_by_profile:
+    raise SystemExit(f'Rebuild peridot for a supported 24A446 OS profile first (got {profile!r})')
+donor = donor_by_profile[profile]
+profile_override = device_config.get('os_overrides', {}).get(profile, {})
 if device_config.get('payload', {}).get('pmgr_arg'):
     board.setdefault('payload', {})['pmgr_arg'] = device_config['payload']['pmgr_arg']
 merge_dict(board.setdefault('payload', {}).setdefault('adt', {}),
            device_config.get('payload', {}).get('adt', {}))
 merge_dict(board.setdefault('adt', {}),
            device_config.get('adt', {}))
+# Re-apply the selected profile override after the top-level D17AP-compatible
+# fields so root UUID, system-volume auth and kernel args follow the donor.
+for section in ('payload', 'adt'):
+    if isinstance(profile_override.get(section), dict):
+        merge_dict(board.setdefault(section, {}), profile_override[section])
+if profile_override.get('payload', {}).get('adt'):
+    merge_dict(board.setdefault('payload', {}).setdefault('adt', {}),
+               profile_override['payload']['adt'])
 if device_config.get('device_tree'):
     board['device_tree'] = dict(device_config['device_tree'])
 if device_config.get('board', {}).get('soc_source'):
     board['soc_source'] = device_config['board']['soc_source']
-if status['name'] != 'peridot' or board['board']['os_profile'] != 'ios-27.0.1-24A446':
-    raise SystemExit('Rebuild peridot 24A446 first')
+OFFICIAL_TRUST_MEMBERS = {
+    'd17ap': ('043-69323-664.dmg.aea.trustcache', '043-70208-711.dmg.aea.trustcache'),
+    'v57ap': ('043-70219-666.dmg.aea.trustcache', '043-69319-711.dmg.aea.trustcache'),
+}
+POLICY_DIRS = {
+    'd17ap': 'ios-27.0.1-24A446',
+    'v57ap': 'ios-27.0.1-24A446-v57ap',
+}
+PROFILE_DIRS = {
+    'd17ap': repo / 'profiles/os/ios-27.0.1-24A446',
+    'v57ap': repo / 'os-profiles/ios-27.0.1-24A446-v57ap',
+}
+policy_dir_name = POLICY_DIRS[donor]
 uefi = cache / 'fw/Mu-Silicium'
 tree = Path(status['output']) / 'tree'
 native = tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
@@ -248,7 +288,7 @@ if args.panic_only:
         parser.error('--panic-only cannot be combined with --timer')
     args.panic_screen = True
 if args.owner_trust_cache and not args.ipsw_trust:
-    parser.error('--owner-trust-cache requires --ipsw-trust to verify the two D17AP modules')
+    parser.error('--owner-trust-cache requires --ipsw-trust to verify the two official modules')
 if args.gpu_addon and not args.owner_trust_cache:
     parser.error('--gpu-addon requires --owner-trust-cache for the exact addon executables')
 if args.gpu_addon and not args.gpu_addon.is_file():
@@ -429,7 +469,8 @@ if args.data_ramdisk:
     if args.pmgr_check and b'PERIDOT_DATA_UUID_READY' not in collection.read_bytes():
         raise SystemExit('Rebuild with the Data publication diagnostic')
 out.mkdir(exist_ok=True)
-auth_sha256 = device_config['payload'].get('system_volume_auth_sha256')
+auth_sha256 = (profile_override.get('payload', {}).get('system_volume_auth_sha256')
+               or device_config['payload'].get('system_volume_auth_sha256'))
 if not auth_sha256:
     raise SystemExit('board.toml [payload] must pin system_volume_auth_sha256')
 base_kernel_args = [] if args.ufs_root else ['-v', 'serial=3']
@@ -438,8 +479,10 @@ board['payload'] = dict(volume='PERIDOT', size_mib=32, title='peridot XNU MMU te
                         timeout=5, kernel_args=base_kernel_args,
                         entry_probe_reset_delay=0 if args.panic_only else 8,
                         adt=board['payload']['adt'], dram_size=board['payload']['dram_size'],
+                        text_fixups=board['payload'].get('text_fixups', []),
                         system_volume_auth_sha256=auth_sha256,
-                        system_volume_auth_source=device_config['payload'].get('system_volume_auth_source'))
+                        system_volume_auth_source=(profile_override.get('payload', {}).get('system_volume_auth_source')
+                                                   or device_config['payload'].get('system_volume_auth_source')))
 if device_config['payload'].get('pmgr_arg'):
     board['payload']['pmgr_arg'] = device_config['payload']['pmgr_arg']
 if device_config['payload'].get('root_policies'):
@@ -465,28 +508,49 @@ if args.fileset:
     if args.ufs_root:
         append_unique(
             board['payload']['kernel_args'],
-            device_config['payload'].get('kernel_args', []),
+            profile_override.get('payload', {}).get('kernel_args')
+            or device_config['payload'].get('kernel_args', []),
         )
-    board['payload'].update(size_mib=112, probe_symbols=str(probe_symbols), caller_shift=args.caller_shift)
+    raw_configured_size_mib = (
+        profile_override.get('payload', {}).get('size_mib')
+        or device_config.get('payload', {}).get('size_mib')
+    )
+    configured_size_mib = int(raw_configured_size_mib) if raw_configured_size_mib is not None else None
+    board['payload'].update(
+        size_mib=configured_size_mib if configured_size_mib is not None else 124,
+        probe_symbols=str(probe_symbols),
+        caller_shift=args.caller_shift,
+    )
     if ufs_probe is not None:
         policies = tree / 'build/sheng-source-storage/root-policies.bin'
-        headers = [(repo / 'scripts/policies/ios-27.0.1-24A446' / name / 'manifest.header.bin').read_bytes()
-                   for name in ('OS', 'SystemOS')]
-        expected = struct.pack('<8s7Q', b'VROOTB01', 1, 2, 1152, 64, 544, 608, 544) + b''.join(headers)
+        policy_roots = (repo / 'scripts/policies', tree / 'scripts/policies',
+                        repo.parent / 'UniXNU/scripts/policies')
+        policy_root = next((root / policy_dir_name for root in policy_roots
+                            if (root / policy_dir_name / 'OS/manifest.header.bin').is_file()), None)
+        if policy_root is None:
+            raise SystemExit(f'Missing policy headers for {policy_dir_name}')
+        # Batch 2B: an App cryptex window adds one signed 544-byte header to the
+        # same VROOTB01 bundle; two-window donors keep the exact same bytes.
+        names = [name for name in ('OS', 'SystemOS', 'App')
+                 if (policy_root / name / 'manifest.header.bin').is_file()]
+        if names[:2] != ['OS', 'SystemOS']:
+            raise SystemExit(f'Missing policy headers for {policy_dir_name}')
+        headers = [(policy_root / name / 'manifest.header.bin').read_bytes() for name in names]
+        cursor = 32 + 16 * len(names)
+        table = b''.join(struct.pack('<QQ', cursor + 544 * index, 544)
+                         for index in range(len(names)))
+        expected = (struct.pack('<8sQQQ', b'VROOTB01', 1, len(names),
+                                cursor + 544 * len(names)) + table + b''.join(headers))
         if policies.read_bytes() != expected:
-            raise SystemExit('Unexpected D17AP root policy bundle')
+            raise SystemExit(f'Unexpected {donor} root policy bundle')
         board['payload'].update(root_policies=str(policies))
         board['payload'].update(ufs_grid=args.ufs_inspect, layout_grid=args.ufs_layout)
         storage_arg = 'native-ufs-root=1' if args.ufs_root else f'native-ufs-probe={ufs_probe}'
         board['payload']['kernel_args'].extend(['native-source-storage=1', storage_arg])
         if args.pmgr_check:
             board['payload']['kernel_args'].append('peridot-pmgr-check=1')
-        if args.data_ramdisk:
-            if args.pmgr_check:
-                board['payload']['kernel_args'].append('peridot-data-check=1')
-            board['payload'].update(size_mib=112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000))
-        if args.gpu_addon:
-            board['payload']['size_mib'] += 4
+        if args.data_ramdisk and args.pmgr_check:
+            board['payload']['kernel_args'].append('peridot-data-check=1')
         if args.ufs_root:
             board['payload']['kernel_args'].append('sheng-pmgr=2')
             if args.sheng_log:
@@ -532,12 +596,21 @@ if args.fileset:
                     'vsync=60',
                     'vsync-fixed=1',
                 ])
-            profile = repo / 'profiles/os/ios-27.0.1-24A446/profile.toml'
-            root_uuid = tomllib.loads(profile.read_text())['root']['os_volume_uuid']
-            proof = repo / 'scripts/policies/ios-27.0.1-24A446/OS/verification.json'
-            if root_uuid != json.loads(proof.read_text())['volume_uuid']:
-                raise SystemExit('D17AP OS policy does not match root UUID')
+            profile_file = PROFILE_DIRS[donor] / 'profile.toml'
+            root_uuid = tomllib.loads(profile_file.read_text())['root']['os_volume_uuid']
+            proof_roots = (repo / 'scripts/policies', tree / 'scripts/policies',
+                           repo.parent / 'UniXNU/scripts/policies')
+            proof = next((root / policy_dir_name / 'OS/verification.json' for root in proof_roots
+                          if (root / policy_dir_name / 'OS/verification.json').is_file()), None)
+            if proof is None or root_uuid != json.loads(proof.read_text())['volume_uuid']:
+                raise SystemExit(f'{donor} OS policy does not match root UUID')
             board['payload']['adt']['root_match_volume_uuid'] = root_uuid
+    if args.data_ramdisk:
+        data_needed_mib = 112 + 4 * ((args.data_ramdisk.stat().st_size + 3999999) // 4000000)
+        base_size_mib = configured_size_mib if configured_size_mib is not None else 124
+        board['payload']['size_mib'] = max(base_size_mib, data_needed_mib)
+    if args.gpu_addon:
+        board['payload']['size_mib'] += 4
 if delay:
     board['payload'].update(title=f'peridot XNU {symbol} - reset {delay}s',
                             entry_probe_reset_delay=delay, entry_probe_reset_after=iokit.get(symbol, '_' + symbol),
@@ -572,7 +645,7 @@ if args.kernel_arg:
     board['payload']['kernel_args'].extend(args.kernel_arg)
 if args.timer:
     board['payload'].update(
-        peridot_timer=True,
+        timer_profile='peridot',
         timeout=3,
         watchdog_idle_seconds=args.watchdog_idle,
         watchdog_max_seconds=args.watchdog_max,
@@ -601,8 +674,13 @@ with tempfile.TemporaryDirectory() as tmp:
         for source in feed_sources
         if source.get('kind') == 'soc' and source.get('local')
     }
-    profile_roots = {'device': repo, 'arch': repo / 'profiles/arch/arm64e',
-                     'os': repo / 'profiles/os/ios-27.0.1-24A446'}
+    arch_root = next(
+        (p for p in (repo / 'profiles/arch/arm64e', tree / 'profiles/arch/arm64e',
+                     repo.parent / 'UniXNU/profiles/arch/arm64e')
+         if (p / 'profile.toml').is_file()),
+        repo / 'profiles/arch/arm64e',
+    )
+    profile_roots = {'device': repo, 'arch': arch_root, 'os': PROFILE_DIRS[donor]}
     soc_root = soc_roots.get(device_config.get('board', {}).get('soc_source'))
     if soc_root is None or not (soc_root / 'dts').is_dir():
         raise SystemExit(f'SoC source missing for {device_config.get("board", {}).get("soc_source")!r}: {soc_root}')
@@ -617,8 +695,10 @@ with tempfile.TemporaryDirectory() as tmp:
                           profile_roots=profile_roots)
     original_caches = []
     if args.ipsw_trust:
-        for member in ('043-69323-664.dmg.aea.trustcache', '043-70208-711.dmg.aea.trustcache'):
+        for member in OFFICIAL_TRUST_MEMBERS[donor]:
             path = repo / 'out/ipsw/24A446' / member
+            if not path.is_file():
+                raise SystemExit('Missing IPSW trust cache: ' + member)
             if sha256_file(path) != board['ipsw']['sha256'][member]:
                 raise SystemExit('Unexpected IPSW trust cache: ' + member)
             data = ipsw.im4p_payload(path.read_bytes())
@@ -626,8 +706,9 @@ with tempfile.TemporaryDirectory() as tmp:
             if version != 2 or len(data) != 24 + 24 * count:
                 raise SystemExit('Invalid v2 trust cache: ' + member)
             original_caches.append(data)
-        trust = work / 'd17.trustcache'
+        trust = work / f'{donor}.trustcache'
         trust.write_bytes(struct.pack('<III', 2, 12, 12 + len(original_caches[0])) + b''.join(original_caches))
+        official_trust_sha256 = sha256_file(trust)
         if args.owner_trust_cache:
             owner = args.owner_trust_cache.read_bytes()
             owner_count = struct.unpack_from('<I', owner)[0]
@@ -642,7 +723,7 @@ with tempfile.TemporaryDirectory() as tmp:
             owner_modules = [owner[owner_offsets[index]:owner_offsets[index + 1]]
                              for index in range(owner_count)]
             if owner_modules[:2] != original_caches:
-                raise SystemExit('Owner trust bundle does not preserve both pinned D17AP modules byte for byte')
+                raise SystemExit(f'Owner trust bundle does not preserve both pinned {donor} modules byte for byte')
             owner_hashes = []
             for index, module in enumerate(owner_modules[2:], 2):
                 version, entries = struct.unpack_from('<I', module)[0], struct.unpack_from('<I', module, 20)[0]
@@ -658,7 +739,7 @@ with tempfile.TemporaryDirectory() as tmp:
             board['payload']['trust_cache_sha256'] = [sha256_file(args.owner_trust_cache)]
         else:
             ctx.args.trust_cache = str(trust)
-            board['payload']['trust_cache_sha256'] = ['b8f336d49e5f355c0e5ba6f7e8cfe06da5f0f5d566fb05fc93970db5d03907b1']
+            board['payload']['trust_cache_sha256'] = [official_trust_sha256]
     original = collection if args.fileset else kernel.stage_native(native, work / 'native.macho')
     cpu_owner = args.fileset and device_config['payload'].get('native_cpu_owner', False)
     if cpu_owner:

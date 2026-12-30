@@ -13,7 +13,7 @@ for header in ('ShengGmuSource.h', 'ShengGmuVotesSource.h', 'ShengGmuCommandDbSo
         sys.exit('build/sheng-gmu/%s is missing; run prepare-peridot-gmu.py first' % header)
 c_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))
 cxx_recipe = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
-out = ROOT / 'build/adreno740'
+out = ROOT / 'build/adreno735'
 out.mkdir(parents=True, exist_ok=True)
 sources = [ROOT / 'kits/Sm8635Platform' / name for name in
            ('ShengGmu.c', 'ShengGmuVotes.c', 'ShengGmuCommandDb.c')]
@@ -23,7 +23,7 @@ sources += [ROOT / 'kits/AdrenoFirmware' / name for name in
 sources += sorted(p for p in (ROOT / 'kits/ArmSmmu4K').glob('ArmSmmu4K*.c'))
 sources += [ROOT / 'kits/AdrenoPM4/AdrenoPM4.c']
 objects = []
-sources += sorted(p for p in (ROOT / 'drivers/Adreno740').glob('NativeAdreno*.cpp')
+sources += sorted(p for p in (ROOT / 'drivers/Adreno735').glob('NativeAdreno*.cpp')
                   if p.name not in ('NativeAdrenoClient.cpp', 'NativeAdrenoService.cpp', 'NativeAdrenoAccelerator.cpp'))
 # NativeAdrenoAccelerator.cpp is built staged by build-native-adreno-accelerator.py (its initializer must not run at boot).
 # NativeAdrenoService.cpp is the archive's NativeAdreno.o from build-arm-driver.py; start from that object only.
@@ -50,7 +50,7 @@ for source in sources:
         i += 1
     command += ['-I', str(ROOT / 'kits/Sm8635Platform'), '-I', str(ROOT / 'kits/peridot'), '-I', str(ROOT / 'kits/AdrenoFirmware'),
                 '-I', str(ROOT / 'build/sheng-gmu'), '-I', str(ROOT / 'kits/AdrenoPM4'), '-I', str(ROOT / 'kits/ArmSmmu4K'), '-I', str(ROOT / '.cache/xnu-work/osfmk'),
-                '-I', str(ROOT / 'drivers/Adreno740'), '-Wall', '-Wextra', '-Werror',
+                '-I', str(ROOT / 'drivers/Adreno735'), '-Wall', '-Wextra', '-Werror',
                 '-Wno-unused-parameter', '-Wno-incompatible-sysroot', '-Wno-c99-designator',
                 '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-unnecessary-virtual-specifier']
@@ -105,7 +105,7 @@ if present:
     # the archive index resolves every firmware image to the embedded bytes.
     objects.remove(out / 'firmware.o')
     objects.insert(0, out / 'firmware.o')
-archive = out / 'libAdreno740.a'
+archive = out / 'libAdreno735.a'
 archive.unlink(missing_ok=True)
 subprocess.run(['xcrun', 'ar', 'rcs', archive, *objects], check=True)
 defined = subprocess.run(['xcrun', 'llvm-nm', '-g', archive],

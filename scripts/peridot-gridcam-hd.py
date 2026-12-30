@@ -77,11 +77,12 @@ def capture(folder):
     try:
         camera.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        # Default to the camera's own automatic exposure. A manual value
-        # (PERIDOT_CAMERA_EXPOSURE=-13..-1) is still accepted for a specific
-        # diagnostic, and the driver's responses are saved as evidence.
+        # A bright OLED screen against a dark room makes the driver's auto
+        # exposure wash the panel out (reported -5.0 was still blown out), so
+        # default to a fixed manual exposure. PERIDOT_CAMERA_EXPOSURE still
+        # accepts "auto" or -13..-1 for a specific diagnostic.
         exposure = configure_exposure(
-            camera, os.environ.get("PERIDOT_CAMERA_EXPOSURE", "auto")
+            camera, os.environ.get("PERIDOT_CAMERA_EXPOSURE", "-8")
         )
         image = None
         for _ in range(40):

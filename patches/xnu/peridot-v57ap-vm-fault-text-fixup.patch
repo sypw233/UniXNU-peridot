@@ -1,0 +1,31 @@
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -2884,6 +2884,27 @@
+ 	 *   code can be created
+ 	 */
+ 	if (cs_bypass) {
++#if __arm64__
++		/*
++		 * peridot V57AP: a cs-bypassed executable page never reaches
++		 * vm_page_validate_cs(), so the /chosen/text-fixups of
++		 * native-text-fixup.patch would not be applied to it.  Apply them
++		 * here, before the page is mapped (cs_text_fixup_page() only writes
++		 * when the original bytes match).
++		 */
++		if (!object->internal && object->alive && !object->terminating &&
++		    object->pager != NULL && object->pager_ready) {
++			struct vnode *fvnode = vnode_pager_lookup_vnode(object->pager);
++			if (fvnode != NULL) {
++				memory_object_offset_t fmo_off = m->vmp_offset + object->paging_offset;
++				uint32_t fn = cs_text_fixup_page(fvnode, fmo_off,
++				    (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT));
++				if (fn != 0) {
++					cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++				}
++			}
++		}
++#endif
+ 		/* code-signing is bypassed */
+ 		*cs_violation = FALSE;
+ 	} else if (VMP_CS_TAINTED(m, fault_page_size, fault_phys_offset)) {

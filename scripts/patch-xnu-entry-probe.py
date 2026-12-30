@@ -1761,7 +1761,7 @@ _start:
             # Also capture native panic callers. Keep PACIBSP at entry for BTI.
             # Both paths are fatal and park until CPU1 resets the device.
             panic = kernel_names['_panic']
-            if (draw[8:12] != struct.pack('<I', 0xb94003e0) or
+            if (draw[8:12] not in (struct.pack('<I', 0xb94003e0), struct.pack('<I', 0x2a1e03e0)) or
                     word(panic) != 0xd503237f or word(panic + 4) != 0xd10083ff):
                 raise SystemExit('Unexpected panic prologue or caller grid entry')
             struct.pack_into('<I', data, file_offset(panic + 4), branch(panic + 4, grid + 8))
@@ -1790,8 +1790,10 @@ _start:
             if (word(fault - 0xc0) != 0xf9408688 or word(fault - 0x10) != 0xa900b3e8 or
                     word(fault - 4) != 0xf90003f3 or
                     draw[16:20] != struct.pack('<I', branch(grid + 16, grid + len(draw) - 20)) or
-                    draw[-20:-16] != struct.pack('<I', 0xb9413be0) or
-                    draw[-16:-12] != struct.pack('<I', 0x53047c00)):
+                    draw[-20:-12] not in (
+                        struct.pack('<II', 0xb9413be0, 0x53047c00),
+                        struct.pack('<II', 0xb9400be0, 0xd503201f),
+                    )):
                 raise SystemExit('Unexpected fault frame or PC grid entry')
             struct.pack_into('<I', data, file_offset(fault), branch(fault, grid + 16))
             description += f', fatal caller grid at {grid:#x}, panic at {panic:#x}, fault PC at {fault:#x}'
