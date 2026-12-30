@@ -1,0 +1,18 @@
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1878,7 +1878,13 @@
+ ml_io_unmap(vm_offset_t addr, vm_size_t sz)
+ {
+-	pmap_remove(kernel_pmap, addr, addr + sz);
+-	kmem_free(kernel_map, addr, sz);
++	/* Match io_map's page allocation, including any offset into the first page. */
++	const vm_offset_t base = trunc_page(addr);
++	const vm_offset_t end = round_page(addr + sz);
++	if (sz == 0 || addr + sz < addr || end < addr + sz) {
++		panic("ml_io_unmap: invalid IO range");
++	}
++	pmap_remove(kernel_pmap, base, end);
++	kmem_free(kernel_map, base, end - base);
+ }
+ 
+ vm_map_address_t

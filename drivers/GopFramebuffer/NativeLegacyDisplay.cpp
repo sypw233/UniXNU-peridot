@@ -22,6 +22,7 @@
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IODeviceMemory.h>
 #include <kern/clock.h>
+#include <mach/vm_param.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
 #include <libkern/c++/OSData.h>
@@ -1731,10 +1732,12 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         return false;
 #endif
     }
+    // The current Adreno backend needs 4 KiB CPU pages. On 16 KiB use the
+    // single-layer GOP copy path for synchronous software-rendered surfaces.
     uint32_t desiredDirectLayers(const NativeDpuBackendOps **outOps=nullptr) const {
         if(outOps)*outOps=nullptr;
         unsigned mode=2;nativeLegacyBootArg("dpu-scanout","sheng-dpu-scanout",&mode,sizeof(mode));
-        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return 1u;
+        if(page_size==16384 || mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return 1u;
         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
         if(!ops || !(ops->capabilities & native_dpu::kCapMultiLayer))return 1u;
         unsigned dpuLayers=0;
@@ -1772,7 +1775,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     void startDirect() {
         unsigned mode=2;nativeLegacyBootArg("dpu-scanout","sheng-dpu-scanout",&mode,sizeof(mode));
-        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
+        if(page_size==16384 || mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
             publishOneLayer();removeProperty("IOMFBDisableFlip");return;
         }
         IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);
