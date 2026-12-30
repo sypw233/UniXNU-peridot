@@ -1,10 +1,10 @@
 # AdrenoMetal
 
-Metal frontend through `UniXNU/metal2vulkan` and Turnip.
+Legacy Metal frontend through `UniXNU/metal2vulkan` and Turnip. The [NativeMetal V2 device tests](../../docs/device-tests/native-metal-v2-addon.md) use a separate addon.
 
 ## Translator and runtime
 
-This repository targets the `UniXNU/metal2vulkan` fork (`development` branch, pinned in `UniXNU/scripts/data/gpu-metal-vulkan-inputs.json` at `28b527f39` (local merge retaining `87a869f7`), based on upstream `steelbrain/metal2vulkan` `89fb4207967f7a354d3ae96b9d5f09d3ba852ad4`).
+The companion core's `scripts/data/gpu-metal-vulkan-inputs.json` pins the `development` branch of `UniXNU/metal2vulkan` at `87a869f7fc4b73265d4812c40d8cccb6a83c7b17`. The original snapshot also references a local merge (`28b527f39`) and the upstream `steelbrain/metal2vulkan` baseline `89fb4207967f7a354d3ae96b9d5f09d3ba852ad4`.
 
 The five UniXNU runtime and translator changes are maintained directly in `UniXNU/metal2vulkan` rather than as carried files under `bridge/patches/`:
 

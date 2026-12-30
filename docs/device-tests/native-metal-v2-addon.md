@@ -1,5 +1,7 @@
 # peridot NativeMetal V2 GPU addon 构建与验证
 
+> 本文保留当时的 D17AP 构建输入和分轮记录。下列 `d3eaca6` 是测试使用的 NativeMetal 版本，`build-native-metal-ios27.py` 来自文中指定的 Uke 工具树。设备仓库提供的是 `scripts/pack-native-metal-addon.py`。V57AP 的实际测试范围见 [porting.toml](../../porting.toml) 的 `packaging` 记录。
+
 本文记录 peridot（SM8635 / Adreno 735 `0x43030b00`）进入 Metal/WindowServer
 阶段的 GPU addon 构建路径。只允许 `fastboot boot` 临时验证，禁止 `fastboot flash`；
 不改 `super`、`userdata`、`vbmeta`，不持久化测试镜像。
