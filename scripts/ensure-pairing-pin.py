@@ -21,23 +21,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-PIN_DIR = Path('/home/sypw/.cache/peridot27/helpers/pairing-pin')
-V57AP_PIN_DIR = Path('/home/sypw/.cache/peridot27/helpers/pairing-pin-v57ap')
+PIN_DIR = Path.home() / '.cache/peridot27/helpers/pairing-pin'
+V57AP_PIN_DIR = Path.home() / '.cache/peridot27/helpers/pairing-pin-v57ap'
 V57AP_KC_SHA256 = '349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3'
-HELPER_MAP = Path('/home/sypw/.cache/peridot27/helpers/aligned-kernel.map.json')
-V57AP_HELPER_MAP = Path('/home/sypw/.cache/peridot27/helpers/aligned-kernel-v57ap.map.json')
+HELPER_MAP = Path.home() / '.cache/peridot27/helpers/aligned-kernel.map.json'
+V57AP_HELPER_MAP = Path.home() / '.cache/peridot27/helpers/aligned-kernel-v57ap.map.json'
 DEFAULT_WORK_MAP = Path(
-    '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json'
+    Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/kernel/kernel.map.json'
 )
 DEFAULT_NATIVE = Path(
-    '/home/sypw/.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
+    Path.home() / '.cache/peridot27/port/out/peridot/ios-27.0.1-24A446/peridot/tree/build/xnu/'
     'ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf'
 )
-DEFAULT_KC = Path('/home/sypw/.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed')
+DEFAULT_KC = Path.home() / '.cache/peridot27/port/out/ipsw/24A446/kernelcache.decompressed'
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEVICE_ART = REPO_ROOT / 'out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 PORT_ART = Path(
-    '/home/sypw/.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
+    Path.home() / '.cache/peridot27/port/out/artifacts/driver-fileset/kernel/peridot-ios27-kernel.map.json'
 )
 
 

@@ -602,6 +602,7 @@ inputs = [
 configuration = [
   "board.toml [kernel] lists ordered archives for CoreCrypto, libpthread, ArmDTPlatform, ArmCpu, SoftwareAES, Adreno735 (via build-adreno740-kits.py and build-adreno740-accelerator.py), legacy display, source storage, touch, power and the fileset reference kernel.",
   "The peridot kernel stubs archive supplies weak defaults only for optional providers absent from the pinned component set. File-backed UFS reads fan out through the real single-read implementation, and cached writes use the real forced-write path instead of reporting unsupported persistence as success.",
+  "2026-12-30: pass XNU_ARM64_16K_PAGES to the device baseline and record page mode. RELEASE inherits JOBS. Pairing scripts resolve their cache from HOME for isolated rebuilds. Verify startup.o.json and ubc_subr.o.json before boot.",
   "configs/peridot_defconfig force-loads the source-storage and peridot stub archives. board.toml [arch] declares 16384-byte CPU pages (native 16 KiB), so XnuPrelink emits a 16 KiB-page fileset matching the V57AP ABI.",
   "kernel.patch_series applies arch, SoC, OS and device series in that order. patches/xnu/series contains the device series after the shared profiles.",
   "board.toml [payload] defines a 124 MiB PERIDOTES diagnostic volume (size_mib = 124), panic_screen = false, system-volume-auth inputs and SMP/DPU/GPU/EPSS kernel_args. [bootimg] defines the temporary Android boot image parameters.",
