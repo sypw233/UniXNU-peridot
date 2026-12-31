@@ -295,15 +295,21 @@ class SegmentedEmit(Emit):
                 struct.pack_into('<I', self.data, site + 4 - self.cache.base,
                                  0x14000000 | ((delta >> 2) & 0x3ffffff))
                 imports[site] = target
-        for i in range(207):
-            new = self.native_pointers[table + 8*i]
-            old = original[base + 8*i]
-            if (new[1], new[2], new[4]) != (old[1], old[2], old[4]):
-                raise ValueError(f'HID slot {i} auth differs from original ABI')
-            # Use original slot PAC diversity for all slots (including opaque/pure virtual slots).
-            self.native_pointers[table + 8*i] = (new[0], old[1], old[2], old[3], old[4])
-            if new[0] in imports and imports[new[0]] != old[0]:
-                raise ValueError(f'HID slot {i} target differs from original ABI')
+        # The donor calls inherited methods through the sensor vtable too.
+        # Preserve native overrides and use the same ABI as NativeHidInput.
+        tables = [table]
+        if '__ZTV16PeridotSensorHid' in names:
+            tables.append(self.layout.translate(names['__ZTV16PeridotSensorHid']) + 16)
+        for hid_table in tables:
+            for i in range(207):
+                new = self.native_pointers[hid_table + 8*i]
+                old = original[base + 8*i]
+                if (new[1], new[2], new[4]) != (old[1], old[2], old[4]):
+                    raise ValueError(f'HID slot {i} auth differs from original ABI')
+                # Use original slot PAC diversity for all slots (including opaque/pure virtual slots).
+                self.native_pointers[hid_table + 8*i] = (new[0], old[1], old[2], old[3], old[4])
+                if new[0] in imports and imports[new[0]] != old[0]:
+                    raise ValueError(f'HID slot {i} target differs from original ABI')
         got, = [s for s in self.native.sections if s['name'] == '__got']
         refs = {names['__ZN14NativeHidInput10superClassE']: meta}
         for target in (meta, base - 16):
