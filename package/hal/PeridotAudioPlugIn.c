@@ -162,7 +162,7 @@ static uint64_t gMicStartHost = 0ULL;
 static uint64_t gMicSeed = 1ULL;
 #define kPeridotInChannels 4u
 #define kPeridotZtsPeriodFrames 32768u
-static UInt32   gBufferFrames = PERIDOT_AUDIO_PERIOD_FRAMES;
+static UInt32   gBufferFrames = 512u;
 static uint64_t gFallbackStartHost = 0ULL;
 static uint64_t gFallbackSeed = 1ULL;
 static _Atomic uint32_t gZtsLogCnt = 0u;
@@ -1733,7 +1733,7 @@ static OSStatus STDMETHODCALLTYPE pdGetPropertyData(AudioServerPlugInDriverRef i
             return kAudioHardwareNoError;
         case kAudioDevicePropertyBufferFrameSizeRange: {
             AudioValueRange *r = (AudioValueRange *)outData;
-            r->mMinimum = 256.0;
+            r->mMinimum = 512.0;
             r->mMaximum = 16384.0;
             *outDataSize = sizeof(AudioValueRange);
             return kAudioHardwareNoError;
@@ -1741,7 +1741,7 @@ static OSStatus STDMETHODCALLTYPE pdGetPropertyData(AudioServerPlugInDriverRef i
         case kPropCalcBufferFrames: {
             if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
             UInt32 req = *(const UInt32 *)outData;
-            if (req < 256u) req = 256u;
+            if (req < 512u) req = 512u;
             if (req > 16384u) req = 16384u;
             *(UInt32 *)outData = req;
             *outDataSize = sizeof(UInt32);
@@ -2678,7 +2678,8 @@ static OSStatus STDMETHODCALLTYPE pdSetPropertyData(AudioServerPlugInDriverRef i
             }
         } else if (inAddr->mSelector == kAudioDevicePropertyBufferFrameSize && inDataSize >= sizeof(UInt32)) {
             UInt32 bf = *(const UInt32 *)inData;
-            if (bf >= 256u && bf <= 16384u) {
+            if (bf >= 16u && bf <= 16384u) {
+                if (bf < 512u) bf = 512u;
                 gBufferFrames = bf;
                 changed = true;
                 notifyAddrs[0] = (AudioObjectPropertyAddress){ kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };

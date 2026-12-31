@@ -34,10 +34,10 @@ static const char lite_jobs[]=
  // Advice and statistics services with nothing to advise on here (untagged-3f2bd680: PerfPowerServices alone held 1.8 of 7 CPUs while it
  // wrote its power database, BackgroundShortcutRunner 0.3 to 0.5 all boot, duetexpertd 0.17 in Safari). Temporarily disabled to measure.
  "com.apple.PerfPowerServices,com.apple.PerfPowerServicesExtended,com.apple.perfpowermetricd,com.apple.siriinferenced,"
- "com.apple.siriknowledged,com.apple.siriactionsd,com.apple.duetexpertd,com.apple.modelcatalogd,"
+ "com.apple.siriknowledged,com.apple.duetexpertd,com.apple.modelcatalogd,"
  "com.apple.routined,com.apple.nearbyd,com.apple.lskdd,com.apple.centaurid,"
- // Excluded / deferred subsystems: NFC (excluded), audiomxd (Batch 5).
- "com.apple.nfcd,com.apple.audiomxd";
+ // Excluded / deferred subsystems: NFC (excluded), audiomxd (Batch 5), gamed (Phase 3C).
+ "com.apple.nfcd,com.apple.audiomxd,com.apple.gamed";
 // The board's always-on switches (pexpert/gen/bootargs.c reads them after the command line, which wins), so the boot loader's line,
 // at most 1000 bytes, carries only what changes between images: the staged system apps' view over /Applications (their icons), the
 // data-protection class kept on the unencrypted Data volume (PosterBoard's wallpaper store), and the camera daemon off (no camera:

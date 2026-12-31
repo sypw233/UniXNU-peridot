@@ -23,7 +23,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	if (!error && resid) {
  		error = EIO;
  	}
-@@ -8703,6 +8708,186 @@
+@@ -8703,6 +8708,261 @@
  }
  /* PERIDOT_F300_MASK_BTAUDIO_HAL: mask BTAudioHALPlugin.driver to stop audiomxd<->launchd 121% CPU loop */
  volatile int native_bt_hal_mask_rc = 0, native_bt_hal_mask_probe = 0;
@@ -171,16 +171,20 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	if (!error) {
 +		vnode_t vp = NULLVP;
 +		if (!vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_current())) {
-+			struct vnode_attr va;
-+			VATTR_INIT(&va);
-+			VATTR_SET(&va, va_mode, mode);
-+			if (uid != (uid_t)-1) {
-+				VATTR_SET(&va, va_uid, uid);
++			if (vnode_vtype(vp) == VDIR) {
++				struct vnode_attr va;
++				VATTR_INIT(&va);
++				VATTR_SET(&va, va_mode, mode);
++				if (uid != (uid_t)-1) {
++					VATTR_SET(&va, va_uid, uid);
++				}
++				if (gid != (gid_t)-1) {
++					VATTR_SET(&va, va_gid, gid);
++				}
++				(void)vnode_setattr(vp, &va, vfs_context_current());
++			} else {
++				printf("peridot-air-cache: skip chmod %s: not a directory\n", path);
 +			}
-+			if (gid != (gid_t)-1) {
-+				VATTR_SET(&va, va_gid, gid);
-+			}
-+			(void)vnode_setattr(vp, &va, vfs_context_current());
 +			vnode_put(vp);
 +		}
 +	}
@@ -207,10 +211,81 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +	return "NativeAdrenoMetalV2.bundle";
 +}
 +
++/* PERIDOT_P3C9: shard directories of the shared AIR/PSO shader cache were created 0755 by uid 501 processes, so uid 88
++ * (backboardd/_windowserver) and other uids got EACCES on every store. Make each direct child directory of the cache
++ * root world-writable + sticky (01777) at boot, before any daemon runs. Returns the number of directories fixed. */
++static int
++native_air_cache_chmod_subdirs(const char *root_path)
++{
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t dvp = NULLVP;
++	if (vnode_lookup(root_path, VNODE_LOOKUP_NOFOLLOW, &dvp, ctx) != 0 || !dvp) {
++		return -1;
++	}
++	if (vnode_vtype(dvp) != VDIR) {
++		vnode_put(dvp);
++		return -1;
++	}
++	char *buf = kalloc_data(4096, Z_WAITOK);
++	uio_t uio = buf ? uio_create(1, 0, UIO_SYSSPACE, UIO_READ) : NULL;
++	if (!buf || !uio) {
++		if (uio) {
++			uio_free(uio);
++		}
++		if (buf) {
++			kfree_data(buf, 4096);
++		}
++		vnode_put(dvp);
++		return -1;
++	}
++	int fixed = 0;
++	int eof = 0;
++	for (int iter = 0; iter < 64 && !eof; ++iter) {
++		uio_reset(uio, uio_offset(uio), UIO_SYSSPACE, UIO_READ);
++		uio_addiov(uio, CAST_USER_ADDR_T(buf), 4096);
++		int entries = 0;
++		if (VNOP_READDIR(dvp, uio, 0, &eof, &entries, ctx)) {
++			break;
++		}
++		const size_t used = 4096 - (size_t)uio_resid(uio);
++		if (!used) {
++			break;
++		}
++		for (size_t at = 0; at + sizeof(struct dirent) - sizeof(((struct dirent *)0)->d_name) <= used;) {
++			const struct dirent *e = (const struct dirent *)(buf + at);
++			if (!e->d_reclen) {
++				break;
++			}
++			const uint16_t nlen = e->d_namlen;
++			if (nlen && nlen < 32 &&
++				!((nlen == 1 && e->d_name[0] == '.') || (nlen == 2 && e->d_name[0] == '.' && e->d_name[1] == '.'))) {
++				char sub[160];
++				snprintf(sub, sizeof(sub), "%s/%.*s", root_path, (int)nlen, e->d_name);
++				vnode_t svp = NULLVP;
++				if (vnode_lookup(sub, VNODE_LOOKUP_NOFOLLOW, &svp, ctx) == 0 && svp) {
++					if (vnode_vtype(svp) == VDIR) {
++						struct vnode_attr va;
++						VATTR_INIT(&va);
++						VATTR_SET(&va, va_mode, 01777);
++						if (!vnode_setattr(svp, &va, ctx)) {
++							fixed++;
++						}
++					}
++					vnode_put(svp);
++				}
++			}
++			at += e->d_reclen;
++		}
++	}
++	uio_free(uio);
++	kfree_data(buf, 4096);
++	vnode_put(dvp);
++	return fixed;
++}
  static void
  native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
  {
-@@ -8711,12 +8896,60 @@
+@@ -8711,12 +8971,68 @@
  		return;
  	}
  	native_gpu_addon_install(p, scratch);
@@ -230,6 +305,14 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache", 0755, 501, 501);
 +		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache/air-v3", 01777, 501, 501);
 +		ac_err |= native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache", 01777, 0, 0);
++		(void)native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache/pso-v1", 01777, 0, 0);
++		{
++			int ac_fix = native_air_cache_chmod_subdirs("/private/var/ngpu/air-cache");
++			int pso_fix = native_air_cache_chmod_subdirs("/private/var/ngpu/air-cache/pso-v1");
++			char _msg[160];
++			snprintf(_msg, sizeof(_msg), "peridot-air-cache: chmod 01777 air_dirs=%d pso_dirs=%d\n", ac_fix, pso_fix);
++			printf("%s", _msg);
++		}
 +		ac_err |= native_air_cache_mkdir(p, scratch, bundle_ac_dir, 0755, 0, 0);
 +		native_air_cache_status = mc_err ? mc_err : ac_err;
 +		if (!ac_err) {
@@ -271,7 +354,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	native_gpu_addon_mount(p, scratch, 0x600, daemons_source, sizeof(daemons_source), daemons_point, sizeof(daemons_point),
  	    "/System/Library/LaunchDaemons/com.apple.backboardd.plist",
  	    "/System/Library/LaunchDaemons/org.blu-sharky.adrenoprobed.plist", &native_gpu_addon2_stage, &native_gpu_addon2_status);
-@@ -8764,6 +8997,26 @@
+@@ -8764,6 +9080,26 @@
  			native_bt_hal_mask_rc = -2;
  			native_bt_hal_mask_probe = -2;
  		}

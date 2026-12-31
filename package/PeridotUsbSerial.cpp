@@ -271,6 +271,12 @@ extern volatile uint32_t peridot_disp_pm_calls[2] __attribute__((weak_import));
 extern volatile uint32_t peridot_disp_state_calls[4] __attribute__((weak_import));
 extern volatile int native_bt_hal_mask_rc __attribute__((weak_import));
 extern volatile int native_bt_hal_mask_probe __attribute__((weak_import));
+/* PERIDOT_3C12_MEM_DIAG: runtime physical memory readout */
+extern "C" {
+extern uint64_t gPhysBase __attribute__((weak_import));
+extern uint64_t gPhysSize __attribute__((weak_import));
+extern uint32_t vm_page_excluded_pages __attribute__((weak_import));
+}
 /* PERIDOT_F303_PHASE_B_DIAG: WCN6750 Wi-Fi PS + PSCI capability telemetry in [k] */
 extern volatile uint32_t peridot_wifi_ps_stats[5] __attribute__((weak_import));
 extern volatile uint32_t peridot_psci_info[2] __attribute__((weak_import));
@@ -1773,6 +1779,20 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
                              (&native_air_cache_dir_vp && native_air_cache_dir_vp != nullptr) ? 1 : 0,
                              (unsigned long long)(&native_air_cache_mac_allows ? native_air_cache_mac_allows : 0ULL),
                              ng_d, ng_f, mc_d, mc_f, tmp_d, tmp_f, bnd_d, bnd_f, fb_d, fb_f);
+                ringStr(u, ln);
+            }
+            {
+                const uint64_t pb = &gPhysBase ? (uint64_t)gPhysBase : 0ULL;
+                const uint64_t ps = &gPhysSize ? (uint64_t)gPhysSize : 0ULL;
+                const uint64_t mm = (uint64_t)max_mem;
+                const uint64_t ma = (uint64_t)max_mem_actual;
+                const uint64_t ss = (uint64_t)sane_size;
+                const uint32_t ex = &vm_page_excluded_pages ? vm_page_excluded_pages : 0u;
+                usb_snprintf(ln, sizeof(ln),
+                             "MEM: phys=0x%llx+0x%llx(%lluMiB) max=%lluMiB actual=%lluMiB sane=%lluMiB excl_pg=%u\r\n",
+                             (unsigned long long)pb, (unsigned long long)ps, (unsigned long long)(ps >> 20),
+                             (unsigned long long)(mm >> 20), (unsigned long long)(ma >> 20),
+                             (unsigned long long)(ss >> 20), ex);
                 ringStr(u, ln);
             }
             if (&native_legacy_copy_cache) {

@@ -227,14 +227,14 @@ native_cpu_owner = true
 # kits/peridot/PeridotPower.cpp (the board kit in package/) reads sheng-pmgr=2.
 pmgr_arg = "sheng-pmgr"
 volume = "PERIDOTES"
-size_mib = 124
+size_mib = 90
 # Signed OS and SystemOS root-policy bundle built by build-sheng-source-storage.py;
 # DarwinBoot hands it to XNU as the kernel.macho.vroot sidecar.
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
 loader = "firmware"
 timeout = 3
 title = "peridot D17AP kernel diagnostics"
-dram_size = "0x80000000"
+dram_size = "0x380000000"
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
 panic_screen = false
 # Entry-probe timer profile; board probe_env maps debug env vars to probe flags.
@@ -249,6 +249,7 @@ kernel_args = [
   "use_contiguous_hint=0",
   "debug=0x14e",
   "kt_fixed_zones=120",
+  "vm_compression_limit=163840",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
   "offline-legacy-unit-scale=3",
@@ -330,6 +331,8 @@ persistent_data = false
 # Relative to this device repository. The local layout keeps the personal
 # UniXNU fork and this repository as siblings.
 unixnu = "../UniXNU"
+# Hardware boot_a / boot_b partition limit on Xiaomi peridot (96.00 MiB).
+boot_partition_bytes = 100663296
 
 [package.defconfig]
 "ios-27.0.1-24A446" = "peridot_defconfig"
@@ -397,6 +400,7 @@ system-volume-auth-blob = "020000000000000001000000200000008715aeb9bf3a1d798b94e
 kernel_args = [
   "debug=0x14e",
   "kt_fixed_zones=120",
+  "vm_compression_limit=163840",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
   "offline-legacy-unit-scale=3",
