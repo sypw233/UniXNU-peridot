@@ -323,6 +323,7 @@ def insert_optional_kernel_arg(name, pattern, anchor):
 
 
 insert_optional_kernel_arg("sheng-gpu-zap", r"sheng-gpu-zap=[0-4]", "sheng-gpu-power=9")
+insert_optional_kernel_arg("vm_compression_limit", r"vm_compression_limit=[0-9]{1,7}", "kt_fixed_zones=120")
 insert_optional_kernel_arg("gpu-delay-ms", r"gpu-delay-ms=[0-9]{1,6}", "sheng-gpu-power=9")
 insert_optional_kernel_arg("sheng-gpu-preempt", r"sheng-gpu-preempt=[0-2]", "sheng-gpu-metal=2")
 insert_optional_kernel_arg("task_wakeups_monitor_rate", r"task_wakeups_monitor_rate=[0-9]{1,3}", "boot-ui-focus=backboardd")

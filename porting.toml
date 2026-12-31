@@ -183,7 +183,7 @@ inputs = [
 ]
 configuration = [
   "dts/peridot.dts describes board reserved-memory regions and hardware resources. The standalone chip repository's kits/Sm8635Platform/ShengGpuSmmu.c and Sm7675Llcc.h (linked as kits/Sm8635Platform) plus package/GpuMemoryPool.cpp and KernelAdapters.cpp implement SM8635 GPU SMMU, cache and memory-pool helpers.",
-  "board.toml [payload.adt] sets owned_memory_size = 0x180000000 (6 GiB), packed_data_ramdisk = true and persistent_data = false.",
+  "board.toml [payload.adt] sets owned_memory_size = 0x180000000 (6 GiB), packed_data_ramdisk = true and persistent_data = false; [payload] sets size_mib = 90, dram_size = \"0x380000000\" and boot_partition_bytes = 100663296, and both payload and system kernel args include vm_compression_limit=163840.",
 ]
 procedure = [
   "Review dts/peridot.dts together with board.toml [payload.adt] and [bootimg.dtb_node] before changing any reserved-memory range.",
@@ -191,7 +191,11 @@ procedure = [
 ]
 findings = [
   "SM8635-specific GPU SMMU and LLCC helpers moved to the standalone UniXNU-sm8635-common Sm8635Platform kit instead of living in the SM8550 kit; package/ retains memory-pool and board policy helpers.",
-  "The payload reserves a 124 MiB FAT volume (board.toml [payload] size_mib = 124) and declares no persistent Data. RAM Data used by the diagnostics is volatile.",
+  "The payload minimum is 90 MiB in board.toml [payload] size_mib = 90, and declares no persistent Data. RAM Data used by the diagnostics is volatile. Because build-peridot-entry.py raises size_mib to 112 MiB plus data-ramdisk sizing when --data-ramdisk is passed (then adds 4 MiB for the GPU addon), the 2026-12-31 B2 images were packed with a 120 MiB payload and measured 128,106,496 bytes (addon) and 123,912,192 bytes (no addon), both larger than boot_partition_bytes = 100663296.",
+  "2026-12-31 B2 integration commit 55c288ed0c44ceab60dc0fcb45f1dd0abb640a20 built a 16 KiB DEVELOPMENT kernel (kernel.macho 98,779,136 bytes, SHA-256 8354ba64383f13be910ce7a597a1a8da80cdafdbd213d9a4c7b91a149431c326, missing_modules=0, missing_references=0, mapping_complete=true) and Mu-Silicium firmware SILICIUM_UEFI.fd (3,145,728 bytes, SHA-256 4fbccecf094a80ea8f6cf55580f3c79deddc01b9b85365bae2d40b6d573fbd60); the addon image is 91f481d5f183a3be6a4e82d07ded01dbfe4dbc4b9e551678aadabfadd7cf400f and the no-addon image is ac73acf6df0591ee88b35e71b874dc35ac137ed0ed983469e82630c4af1b3ba9.",
+  "2026-12-31 temporary fastboot boot of addon image 91f481d5 passed OKAYperidot probes and fresh persistent BootLog attribution: capture 20261231-171109-91f481d5f1 boot_id 429498340, 79 slots, 156 s, write_errors=0, cryptex stage=5 status=0, staged apps union stage=5 status=0, DPU flips=136 copy=0 mapfail=0 latch>50ms=0, DFPS st=4 hz 58.7->117.6 err=0, GPU hangs=0 restarts=0 faults=0, BT stg=6 err=0, sensor stg=6 fail=0, fastrpc smmu flt=0, USB smmu 3/3 err=0, UF reads=70938 failures=0. Capture 20261231-170550-91f481d5f1 repeated the same baseline with boot_id 430392098, 79 slots, flips=5618 and copy=0 mapfail=0.",
+  "2026-12-31 no-addon image ac73acf6 temporary boot passed OKAYperidot probes and fresh persistent BootLog attribution: capture 20261231-170009-ac73acf6df boot_id 430295482, 79 slots, 156 s, write_errors=0, cryptex stage=5 status=0, staged apps union stage=5 status=0, DPU flips=5338 copy=0 mapfail=0 latch>50ms=0, DFPS st=4 hz 58.7->117.5 err=0, GPU hangs=0 restarts=0 faults=0, BT stg=6 err=0, sensor stg=6 fail=0, fastrpc smmu flt=0, USB smmu 3/3 err=0, UF reads=70365 failures=0.",
+  "2026-12-31 CDC 'g' serial capture during addon boot 91f481d5 recorded early kernel printf 'peridot-air-cache: chmod 01777 air_dirs=1 pso_dirs=0' and 'peridot-air-cache: bundle=NativeAdrenoMetalV2.bundle stage=4 status=0', plus MEM phys=0x881004000+0x280000000(10240MiB) max=10117MiB actual=10117MiB sane=10019MiB excl_pg=7809 and AIR_CACHE stage=4 st=0 pin=1 mac=0 ng=1/0. The high-bank window 0x280000000 is confirmed by the kernel MEM output; the DarwinBoot UEFI Print line 'window auto 0x280000000' itself was not captured in the persistent log, CDC output or camera frames, and pso_dirs=0 means no pso-v1 directory was created in this boot.",
   "dts/peridot.dts keeps an empty top-level reserved-memory parent so the bootimg DTB patch can append splash_region under it; this adds no reserved range of its own.",
   "Development notes discuss 43-bit user VA and 4 KiB shared-region patches in the shared iOS profile. Those shared patches are not owned by this repository and are not claimed as verified memory qualification here.",
 ]
@@ -200,9 +204,11 @@ completion = [
 ]
 limits = [
   "Memory ownership and SMMU behavior have not been revalidated from this standalone snapshot. No persistent Data guarantee is made.",
+  "The 2026-12-31 B2 images are larger than boot_partition_bytes=100663296 because --data-ramdisk forces a 120 MiB payload; only temporary fastboot boot from RAM was tested, not partition write or partition boot. A standalone RELEASE kernel binary was not built (only DEVELOPMENT kernel plus RELEASE fileset reference), the DarwinBoot 'window auto' UEFI line was not directly captured, and pso-v1 directory creation was not observed.",
 ]
 next_action = [
   "Audit every peridot reserved-memory range and SMMU stream ID against hardware documentation and device observations using the pinned core branch.",
+  "Repack the B2 image without the data ramdisk or with a smaller payload so it fits within boot_partition_bytes=100663296 before any partition-write test, and capture the UEFI console separately if the DarwinBoot window line is required.",
 ]
 
 [[area.evidence]]
@@ -219,6 +225,20 @@ result = "SM8635 GPU SMMU helper implementation."
 kind = "source"
 reference = "package/GpuMemoryPool.cpp"
 result = "Board GPU memory-pool helper implementation."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20261231-cm-b2.md"
+command = "PYTHONUTF8=1 python -B scripts/peridot-timed-test.py --boot 91f481d5f183a3be6a4e82d07ded01dbfe4dbc4b9e551678aadabfadd7cf400f --artifact-dir out/captures --source-kernel out/entry.json"
+revision = "55c288ed0c44ceab60dc0fcb45f1dd0abb640a20"
+result = "Temporary fastboot boot of B2 addon image 91f481d5 completed OKAYperidot probes and returned a fresh persistent BootLog (capture 20261231-171109-91f481d5f1, boot_id 429498340, 79 slots, 156 s, write_errors=0) with APFS/Cryptex stage 5, DPU flips=136 copy=0 mapfail=0, GPU/DFPS/BT/sensor/fastrpc/USB baselines clean; CDC 'g' captured MEM 0x280000000 (10240 MiB) max/actual 10117 MiB sane 10019 MiB excl_pg=7809, air-cache chmod 01777 air_dirs=1 pso_dirs=0 and bundle stage=4 status=0. A second addon boot 20261231-170550-91f481d5f1 (boot_id 430392098, flips=5618, copy=0 mapfail=0) matched. Image size 128,106,496 exceeds boot_partition_bytes 100663296, so only RAM boot was tested."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20261231-cm-b2.md"
+command = "PYTHONUTF8=1 python -B scripts/peridot-timed-test.py --boot ac73acf6df0591ee88b35e71b874dc35ac137ed0ed983469e82630c4af1b3ba9 --artifact-dir out/captures --source-kernel out/entry.json"
+revision = "55c288ed0c44ceab60dc0fcb45f1dd0abb640a20"
+result = "Temporary fastboot boot of B2 no-addon image ac73acf6 completed OKAYperidot probes and returned a fresh persistent BootLog (capture 20261231-170009-ac73acf6df, boot_id 430295482, 79 slots, 156 s, write_errors=0) with APFS/Cryptex stage 5, DPU flips=5338 copy=0 mapfail=0, GPU/DFPS/BT/sensor/fastrpc/USB baselines clean; image size 123,912,192 exceeds boot_partition_bytes 100663296, so only RAM boot was tested."
 
 [[area]]
 id = "storage"
@@ -848,6 +868,7 @@ findings = [
   "2026-12-26/28 diagnostic tooling expanded with scripts/peridot-set-boot-args.py (in-place fixed-length boot-args editing with entry.json refresh), peridot_recovery.py / peridot-timed-test.py support for --panic-only 8-core entries relying on sheng-autoreset without a CPU1 timer watchdog, synthetic swipe/tap stress injection, and PID1 open/read/fcntl/spawn tracing patches (peridot-pid1-io-stats.patch, peridot-pid1-spawn-fcntl-stats.patch).",
   "2026-12-29 capture 20261229-133850-c1cc0b18c6 attribution: the missing persistent/ directory was caused by host peridot-timed-test.py terminating at ~160s (13:41:52, after full159.jpg) before the 320s autoreset return; the device did write a full 280s BootLog (untagged-1d4739dc, boot_id 491207132, 141 slots, 32692B msgbuf, 0 errors) recovered live from unixnu after rebooting from bootloader fastboot. Both independent camera grid decodes (full-frames 144 frames, crop 430 frames) and untagged-1d4739dc showed the boot stalled at mount('/private/var') (0xfffffff00b0d0de8, after spaceman_metazone_init, A files=-1) with [process probe] attempts=1 busy=1 because peridot-phase3c-vmm-amp-edge.patch enabled __ARM_AMP__=1 (CONFIG_SCHED_EDGE) shifting struct thread fields before sched_lock while build-sheng-source-storage.py reused stale pre-AMP .o objects (BootProcessProbe.o/BootUiTraceProbe.o) without header dependency invalidation. peridot-timed-test.py and pull-peridot-log.py now pass CREATE_NO_WINDOW on Windows subprocess calls.",
   "2026-12-31 M3 peripheral boot-args: scripts/peridot-timed-test.py passes peridot-bt and peridot-bt-baud (plus wpss, sensor-hid and iris) through the optional kernel argument whitelist. peridot-bt=1 validation with peridot-timed-test.py on image cf2e0f18014c passed two consecutive temporary boots (captures 20261231-112928-cf2e0f1801 and 20261231-113352-cf2e0f1801).",
+  "2026-12-31 CM B2 validation: scripts/peridot-timed-test.py accepts an optional vm_compression_limit=... token from the boot image, and images 91f481d5 and ac73acf6 passed temporary boots with captures 20261231-171109-91f481d5f1, 20261231-170550-91f481d5f1 and 20261231-170009-ac73acf6df. A CDC 'g' command capture (COM port, peridot-usb=2) provided early kernel air-cache printf and the MEM/AIR_CACHE snapshot that are not present in persistent BootLog; camera frames did not contain a readable DarwinBoot console.",
 ]
 completion = [
   "Each claimed milestone has a reproducible host or device command, matching source and image revision, attributable persistent log or clearly separated fallback report, and an accessible result.",
