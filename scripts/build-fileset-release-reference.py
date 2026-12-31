@@ -57,6 +57,7 @@ REFERENCE_ARCHIVE_PATHS = (
     'build/peridot-iris/libPeridotIris.a',
     'build/peridot-peripherals/libPeridotPeripheralsB4.a',
     'build/peridot-peripherals/libPeridotPeripheralsB6.a',
+    'build/peridot-wpss/libPeridotAth11k.a',
     'build/peridot-kernel-stubs/libPeridotKernelStubs.a',
 )
 
@@ -87,6 +88,12 @@ REQUIRED_STRONG_BOARD_SYMBOLS = {
     '_native_legacy_swap_timeline',
     '_native_touch_probe',
     '_sheng_gpu_power_probe',
+    '_nw_wifi_start',
+    '_nw_wifi_step',
+    '_nw_wifi_stop',
+    '_nw_wifi_control_transport_set',
+    '_nw_ahb_start',
+    '_nw_wifi_set_platform',
 }
 
 REQUIRED_BOARD_SYMBOLS = REQUIRED_STRONG_BOARD_SYMBOLS | {

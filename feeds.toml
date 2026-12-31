@@ -26,3 +26,11 @@ name = "ShengUfs"
 kind = "driver"
 git = "https://github.com/UniXNU/ShengUfs.git"
 commit = "d9cdb02ce0f9a601224612cbbc791dc71c101801"
+
+# WCN6750 AHB ath11k backend (fork with NW_PLATFORM_AHB); the code commit used
+# by UniXNU-uke; the later main commits only change documentation.
+[[source]]
+name = "Ath12kWifi"
+kind = "driver"
+git = "https://github.com/Allenwdk/Ath11kWifi.git"
+commit = "122631d048186a7a15c18421b6f7ab1e4d4ff11a"

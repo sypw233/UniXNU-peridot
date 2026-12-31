@@ -499,10 +499,6 @@ def main() -> int:
         for ath_inc in (base / 'drivers/Ath12kWifi/include', base / 'Ath12kWifi/include'):
             if ath_inc.is_dir() and ath_inc not in extra_inc:
                 extra_inc.append(ath_inc)
-    # Fallback offline compatibility headers (shadowed by real Ath12kWifi/include above).
-    for base in (device / 'package/wifi_abi', device / 'kits/peridot/wifi_abi', tree / 'package/wifi_abi', tree / 'kits/peridot/wifi_abi'):
-        if base.is_dir() and base not in extra_inc:
-            extra_inc.append(base)
     tmp_abi_dir: Path | None = None
     if 'batch6' in selected:
         gen_root = (args.out_dir or (tree / 'build/peridot-peripherals')).resolve() / 'batch6'

@@ -44,9 +44,10 @@ extern "C" {
 #include "nw_abi.h"
 #include "nw_control_endpoint.h"
 
-void nw_wifi_qrtr_set_endpoint(int (*xmit)(void *ctx, const void *pkt, size_t len), void *ctx);
-void nw_wifi_qrtr_rx(const void *pkt, size_t len);
+void nw_ahb_qrtr_input(const void *packet, size_t length);
 void sheng_wifi_net_start(const uint8_t mac[6]);
+/* nw_ahb.c weak-imports this NativeUfs export; zero makes it use nw_board_msi_iova(). */
+extern "C" volatile uint32_t native_ufs_msi_iova = 0;
 /* PERIDOT_F303_WIFI_PS: link screen-off STANDBY to WCN6750 Wi-Fi Power Save & relaxed poll */
 extern volatile uint32_t peridot_display_off __attribute__((weak_import));
 volatile uint32_t peridot_wifi_ps_stats[5]; /* [0]=enabledArg [1]=curPs [2]=onOk [3]=offOk [4]=lastErr */
@@ -1558,7 +1559,7 @@ void drainAthInputs() {
             gAthRxHead = (gAthRxHead + 1) % kRxSlots;
             gAthRxCount--;
             IOLockUnlock(gAthRxLock);
-            nw_wifi_qrtr_rx(local.data, local.len);
+            nw_ahb_qrtr_input(local.data, local.len);
         }
         gDrainDepth--;
     }
@@ -1623,8 +1624,8 @@ void injectSyntheticNewServer(uint32_t svc, uint32_t inst, uint32_t node, uint32
     putLe32(pkt + 40, inst);
     putLe32(pkt + 44, node);
     putLe32(pkt + 48, port);
-    nw_wifi_qrtr_rx(pkt, sizeof(pkt));
-    logf("[ath11k] Injected NEW_SERVER(svc=0x%x inst=0x%x %u:%u) into nw_qrtr\n", svc, inst, node, port);
+    nw_ahb_qrtr_input(pkt, sizeof(pkt));
+    logf("[ath11k] Injected NEW_SERVER(svc=0x%x inst=0x%x %u:%u) into nw_ahb_qrtr\n", svc, inst, node, port);
 }
 
 void publishMac(const uint8_t mac[6]) {
@@ -2135,13 +2136,14 @@ void ath11kWorker(void *, wait_result_t) {
         .bar_len = 0,
         .device_id = 0x6750,
         .msi_cap = 0,
-        .irq_base = (int)kWlanIrqBase,
+        .irq_base = 0x400,
         .cfg_read = nullptr,
         .cfg_write = nullptr,
         .msi_target = nullptr,
         .map_phys = boardMapPhys,
         .diagnostics = 0,
     };
+    nw_wifi_set_platform(&kPlat);
     int ctlRc = controlStart();
     gAthStage = 3;
     logf("[ath11k] S3: ctl_register(%s) rc=%d, calling nw_wifi_start...\n", NW_CONTROL_NAME, ctlRc);
@@ -2155,7 +2157,6 @@ void ath11kWorker(void *, wait_result_t) {
     }
     nw_wifi_irq_mode(1); // Hardware SPIs deliver MSI vectors directly
     __atomic_store_n(&gAthActive, true, __ATOMIC_RELEASE);
-    nw_wifi_qrtr_set_endpoint(glinkQrtrXmit, nullptr);
     injectSyntheticNewServer(0x45u, gWlfwInst, gWlfwNode, gWlfwPort);
     gAthStage = 4;
     updateWifiHud();
@@ -2196,15 +2197,9 @@ void ath11kWorker(void *, wait_result_t) {
         if (wifiPsEnable && gNetStarted && st.state == NW_STA_UP) {
             const uint32_t wantPs = dispOff ? 1u : 0u;
             if (wantPs != curWifiPs && now >= nextPsRetryMs) {
-                int psRc = nw_wifi_set_powersave(wantPs ? 1 : 0, wantPs ? 100 : -1);
-                peridot_wifi_ps_stats[4] = static_cast<uint32_t>(psRc);
-                if (psRc == 0) {
-                    curWifiPs = wantPs;
-                    peridot_wifi_ps_stats[1] = curWifiPs;
-                    __atomic_fetch_add(&peridot_wifi_ps_stats[wantPs ? 2u : 3u], 1u, __ATOMIC_RELAXED);
-                } else {
-                    nextPsRetryMs = now + 2000ull;
-                }
+                // The WCN6750 AHB backend has no display-off powersave control API.
+                peridot_wifi_ps_stats[4] = static_cast<uint32_t>(-ENOTSUP);
+                nextPsRetryMs = now + 2000ull;
             }
         } else if (curWifiPs != 0u && st.state < NW_STA_UP) {
             curWifiPs = 0u;
@@ -2438,6 +2433,37 @@ void wpssWorker(void *, wait_result_t) {
 }
 
 }  // namespace
+
+extern "C" {
+
+void *nw_board_bar(void) {
+    static void *bar = nullptr;
+    if (!bar) bar = boardMapPhys(0x61e00000ull, 0x200000u);
+    return bar;
+}
+
+int nw_board_wpss_start(void) { return 0; }
+
+int nw_board_glink_xmit(const void *packet, size_t length) {
+    return glinkQrtrXmit(nullptr, packet, length);
+}
+
+void *nw_board_map_phys(uint64_t pa, size_t n) {
+    return boardMapPhys(pa, n);
+}
+
+int nw_board_mac(unsigned char *address) {
+    static const unsigned char kBoardMac[6] = {0x02, 0x86, 0x35, 0x67, 0x50, 0x01};
+    if (address) memcpy(address, kBoardMac, sizeof(kBoardMac));
+    return 0;
+}
+
+uint64_t nw_board_msi_iova(void) {
+    // SMMU page 0xb8000000 maps PA 0x17110000; the WCN6750 MSI doorbell is at PA 0x17110040.
+    return 0xb8000040ull;
+}
+
+}  // extern "C"
 
 extern "C" void native_wifi_logf(int, const char *fmt, ...) {
     char msg[220];

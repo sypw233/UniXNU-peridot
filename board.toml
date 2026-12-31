@@ -92,6 +92,7 @@ archives = [
   "build-peridot-touch.py",
   "build-peridot-power.py",
   "build-peridot-peripherals.py --all",
+  "build-peridot-ath11k.py",
   "build-peridot-iris.py",
   "build-peridot-kernel-stubs.py",
   "build-fileset-release-reference.py --tree .",
@@ -110,7 +111,7 @@ include = [
   "ArmDTPlatform", "ArmCpu", "SoftwareAES", "GopFramebuffer", "QcomGeniSpi",
   "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "AirNir",
   "ShengUfs", "RamBlock", "Adreno735", "AdrenoMetal", "AdrenoFirmware",
-  "AdrenoPM4", "ArmSmmu4K", "Sm8635Platform",
+  "AdrenoPM4", "ArmSmmu4K", "Sm8635Platform", "Ath12kWifi",
 ]
 
 [device_tree]
@@ -383,6 +384,7 @@ archives = [
   "build-peridot-touch.py",
   "build-peridot-power.py",
   "build-peridot-peripherals.py --all",
+  "build-peridot-ath11k.py",
   "build-peridot-iris.py",
   "build-peridot-kernel-stubs.py",
   "build-fileset-release-reference.py --tree .",
