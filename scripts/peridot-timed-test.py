@@ -248,7 +248,8 @@ expected_kernel_args += [
 ]
 if "boot-progress=2" in actual_kernel_args:
     expected_kernel_args.append("boot-progress=2")
-expected_kernel_args.append("sheng-diag-full=1")
+if diag_full:
+    expected_kernel_args.append("sheng-diag-full=1")
 if legacy_display_scale is None:
     expected_kernel_args.append("log-display=1")
 expected_kernel_args.append("log-gpu=1")
@@ -334,6 +335,14 @@ insert_optional_kernel_arg("ca-free-wakeup", r"ca-free-wakeup=0", "log-gpu=1")
 insert_optional_kernel_arg("gop-latch-drop", r"gop-latch-drop=7", "dpu-scanout=2")
 insert_optional_kernel_arg("peridot-usb", r"peridot-usb=[0-2]", "sheng-log=1")
 insert_optional_kernel_arg("peridot-usb-always", r"peridot-usb-always=[01]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-thermal", r"peridot-thermal=[0-2]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-adsp", r"peridot-adsp=[0-3]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-battery", r"peridot-battery=[01]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-audio", r"peridot-audio=[0-3]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-wpss", r"peridot-wpss=[0-3]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-sensor-hid", r"peridot-sensor-hid=[01]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-fastrpc", r"peridot-fastrpc=[01]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-iris", r"peridot-iris=[0-2]", "sheng-log=1")
 insert_optional_kernel_arg(
     "peridot-panel-hz",
     r"peridot-panel-hz=(?:60|120)",

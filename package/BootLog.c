@@ -282,6 +282,11 @@ extern unsigned native_legacy_swap_timeline(char *, unsigned) __attribute__((wea
 extern unsigned native_legacy_prepare_report(char *, unsigned) __attribute__((weak_import));
 extern volatile uint64_t native_legacy_dfps[16] __attribute__((weak_import));
 extern volatile uint32_t native_usb_serial_stats[8] __attribute__((weak_import));
+extern volatile int32_t native_thermal_stats[16] __attribute__((weak_import));
+extern uint32_t peridot_thermal_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern uint32_t peridot_wpss_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern uint32_t peridot_sensor_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern uint32_t peridot_fastrpc_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern char native_adreno_metal_rows[48][96] __attribute__((weak_import));
 extern unsigned native_legacy_state_words(char *, unsigned) __attribute__((weak_import));
 extern volatile uint32_t native_adreno_view_diag[6] __attribute__((weak_import));
@@ -1031,6 +1036,65 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              native_usb_serial_stats[5], native_usb_serial_stats[6],
              native_usb_serial_stats[7]);
     at = put(out, at, cap, row, sizeof row);
+  }
+  if (&native_thermal_stats && native_thermal_stats[0] != 0) {
+    char row[240];
+    if (&peridot_thermal_status_text && peridot_thermal_status_text(row + 10, sizeof(row) - 10) > 0u) {
+      memcpy(row, "[thermal] ", 10);
+      at = put(out, at, cap, row, sizeof row);
+    } else {
+      snprintf(row, sizeof row, "[thermal] st=%d max=%d soc=%d",
+               native_thermal_stats[0], native_thermal_stats[1], native_thermal_stats[2]);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  }
+  if (&native_adsp_stats && native_adsp_stats[0] != 0) {
+    char row[220];
+    snprintf(row, sizeof row, "[m3-adsp] st=%d err=%d glink=%d/%d ch=%d rx=%d tx=%d %s",
+             native_adsp_stats[0], native_adsp_stats[1], native_adsp_stats[2], native_adsp_stats[3],
+             native_adsp_stats[4], native_adsp_stats[5], native_adsp_stats[6],
+             (&native_adsp_text && native_adsp_text[0]) ? native_adsp_text : "");
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&native_battery_stats && native_battery_stats[0] != 0) {
+    char row[192];
+    snprintf(row, sizeof row, "[m3-batt] st=%d cap=%d mv=%d ma=%d temp=%d ext=%d chg=%d err=%d",
+             native_battery_stats[0], native_battery_stats[1], native_battery_stats[2],
+             native_battery_stats[3], native_battery_stats[4], native_battery_stats[5],
+             native_battery_stats[6], native_battery_stats[7]);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&native_audio_stats && native_audio_stats[0] != 0) {
+    char row[192];
+    snprintf(row, sizeof row, "[m3-audio] st=%d err=%d s2=%d s3=%d s4=%d s5=%d svc=%d",
+             native_audio_stats[0], native_audio_stats[1], native_audio_stats[2],
+             native_audio_stats[3], native_audio_stats[4], native_audio_stats[5],
+             (&native_audio_service) ? native_audio_service[0] : -1);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&peridot_wpss_status_text) {
+    char row[240];
+    uint32_t n = peridot_wpss_status_text(row + 7, sizeof(row) - 7);
+    if (n > 0u && row[7] != 'u') { /* skip "uninit" */
+      memcpy(row, "[wpss] ", 7);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  }
+  if (&peridot_sensor_status_text) {
+    char row[240];
+    uint32_t n = peridot_sensor_status_text(row + 9, sizeof(row) - 9);
+    if (n > 0u && row[9] != 'u') {
+      memcpy(row, "[sensor] ", 9);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  }
+  if (&peridot_fastrpc_status_text) {
+    char row[240];
+    uint32_t n = peridot_fastrpc_status_text(row + 10, sizeof(row) - 10);
+    if (n > 0u && row[10] != 'u') {
+      memcpy(row, "[fastrpc] ", 10);
+      at = put(out, at, cap, row, sizeof row);
+    }
   }
   if (&sheng_sigp_recovered) {
     char row[48];
