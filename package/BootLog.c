@@ -280,6 +280,7 @@ extern unsigned native_legacy_properties_now(char *, unsigned) __attribute__((we
 extern unsigned native_legacy_clients_dump(char *, unsigned) __attribute__((weak_import));
 extern unsigned native_legacy_swap_timeline(char *, unsigned) __attribute__((weak_import));
 extern unsigned native_legacy_prepare_report(char *, unsigned) __attribute__((weak_import));
+extern volatile uint64_t native_legacy_dfps[16] __attribute__((weak_import));
 extern char native_adreno_metal_rows[48][96] __attribute__((weak_import));
 extern unsigned native_legacy_state_words(char *, unsigned) __attribute__((weak_import));
 extern volatile uint32_t native_adreno_view_diag[6] __attribute__((weak_import));
@@ -1002,6 +1003,19 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
     char row[220];
     native_legacy_prepare_report(row, sizeof row);
     at = put(out, at, cap, "[scanout prepare]", 18); at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_group_enabled(LogDisplay) && &native_legacy_dfps) {
+    char row[240];
+    snprintf(row, sizeof row,
+             "[dfps] st=%llu panel=%llu intf=%llx dsi=%llx->%llx hz=%llu.%llu->%llu.%llu pf=%llx->%llx err=%llx",
+             (unsigned long long)native_legacy_dfps[0], (unsigned long long)native_legacy_dfps[1],
+             (unsigned long long)native_legacy_dfps[2], (unsigned long long)native_legacy_dfps[3],
+             (unsigned long long)native_legacy_dfps[4],
+             (unsigned long long)(native_legacy_dfps[12] / 10ull), (unsigned long long)(native_legacy_dfps[12] % 10ull),
+             (unsigned long long)(native_legacy_dfps[13] / 10ull), (unsigned long long)(native_legacy_dfps[13] % 10ull),
+             (unsigned long long)native_legacy_dfps[8], (unsigned long long)native_legacy_dfps[9],
+             (unsigned long long)native_legacy_dfps[15]);
+    at = put(out, at, cap, row, sizeof row);
   }
   if (&sheng_sigp_recovered) {
     char row[48];
