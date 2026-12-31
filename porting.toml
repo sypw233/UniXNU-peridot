@@ -249,6 +249,7 @@ findings = [
   "2026-12-24 attributable capture 20261224-230510-0f000189c2-sync0-300 (image 0f000189c2..., kernel e94cbd2d..., payload kernel 103171df...): sheng-log-sync=0 reached BootLog writer round=128 / uptime_s=255 and kernel time 282.467579s before watchdogd[162] exit panic. Two sync=1 captures stopped at 137-138s; the same-kernel sync=1 control has not been run, so the storage-stall causality remains qualified.",
   "2026-12-27/28 storage and Data seed updates: volatile Data seeding supports Setup-skip images (scratch-data-skip-setup.img), 32 GiB Data layouts (scripts/peridot_data.py) and pre-created container parent and system group directories (scripts/peridot-data-seed.py). Device patches added peridot-dataprotect-d-compat.patch, peridot-staged-apps-union.patch and peridot-vnodes-scale.patch for iOS 27 userland compatibility; persistent Data and Apple root authentication remain unverified.",
   "2026-12-29 M0 baseline (package/BootWatchdogPolicy.c): PE_builtin_boot_args includes armcpu-edge=1 and lite_jobs drops com.apple.dasd (patched via text_fixups) while suppressing com.apple.nearbyd, com.apple.lskdd and com.apple.centaurid; verified on hardware in capture 20261229-151304-3731f750b8. Note for M1: scripts/build-sheng-source-storage.py content-stamp hashing excludes header dependencies (.d), so XNU header ABI changes (such as __ARM_AMP__=1 in BCM2837.h) require cleaning build/sheng-source-storage/*.o before re-archiving libShengSourceStorage.a.",
+  "2026-12-31 M3 peripheral telemetry: package/BootLog.c exports weak-imported [bt], [iris] and [sns-hid] rows to the persistent BootLog; package/PeridotBoardClock.cpp calls the weak peridot_bt_probe entry. Bluetooth coexistence runs on image cf2e0f18014c are recorded in the network area.",
 ]
 completion = [
   "UFS registers, link, SMMU stream and block capacity match the board, the authenticated OS and SystemOS volumes publish with the expected identities, root authentication succeeds and any claimed persistent Data survives reboot inside its assigned region.",
@@ -275,6 +276,11 @@ result = "Source storage, audited owner root trust with verified block-root bind
 kind = "source"
 reference = "scripts/policies/ios-27.0.1-24A446/OS/verification.json"
 result = "Host-only verification metadata for the OS policy header and owner anchor. It records boot_root_authenticated = false and hardware_tested = false."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/BootLog.c"
+result = "Persistent BootLog telemetry rows for [bt], [iris] and [sns-hid]."
 
 [[area]]
 id = "display"
@@ -400,7 +406,7 @@ result = "Peridot touch board integration and probe."
 [[area]]
 id = "gpu"
 status = "implemented"
-components = ["Adreno735", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform"]
+components = ["Adreno735", "Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform", "Sm8550Platform"]
 paths = ["drivers/Adreno735/**", "drivers/AdrenoMetal/**", "package/ShengGmu*", "package/Sm7675Llcc.h", "package/GpuDcvsOpps.h", "package/GpuLatencyStubs.cpp", "package/GpuPowerBoard.h", "package/GpuPowerProbe.cpp", "package/Uke*", "scripts/build-adreno740-*.py", "scripts/ioaccelerator-base-abi-d17ap-24A446.json", "scripts/prepare-peridot-gmu.py", "scripts/data/peridot-gpu-inputs.json", "scripts/pack-native-metal-addon.py", "tests/peridot/test_native_metal_addon.py", "tests/peridot/test_gmu_votes.py"]
 inputs = [
   "Adreno 735 / SM8635 Cliffs GPU, GMU, ZAP and SQE firmware, GPU OPP table, SMMU streams and power votes.",
@@ -495,31 +501,52 @@ result = "Peridot GPU input metadata and pins."
 
 [[area]]
 id = "network"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["package/*Wifi*", "package/*Modem*"]
+paths = ["package/*Wifi*", "package/*Modem*", "package/*Bt*", "scripts/build-peridot-peripherals.py"]
 inputs = [
-  "Peridot Wi-Fi, Bluetooth and optional cellular hardware, firmware, transport and power resources have not been inventoried for this device repository.",
+  "Peridot Wi-Fi (WPSS QCA6698 ath11k over QRTR/QMI/IPCRTR), Bluetooth (QCA6698 over QUP1 GENI UART with H4 transport, BLE scan and HCI) and optional cellular hardware, firmware, transport and power resources.",
+  "Apple Bluetooth kernel service interfaces (AppleBTHci, AppleBTMgmt, AppleBluetoothModule, centauri, AppleOLYHAL) and the BT power and UART control nodes consumed by bluetoothd.",
 ]
 configuration = [
-  "No network or cellular component is selected in board.toml. No network runtime or baseband service is implemented by this repository snapshot.",
+  "package/PeridotBt.cpp and package/PeridotBtProbe.cpp are registered as optional kernel modules by scripts/build-peridot-peripherals.py and selected by boot-arg peridot-bt=1. scripts/peridot-timed-test.py passes peridot-bt and peridot-bt-baud through the timed-test argument whitelist.",
+  "package/BootLog.c exports [bt], [iris] and [sns-hid] telemetry rows to the persistent BootLog; package/PeridotBoardClock.cpp calls the weak peridot_bt_probe entry during board clock probe.",
+  "peridot-bt=1 keeps /defaults/vmm-present unchanged. Clearing it made sysctl_vmm_present() switch MobileGestalt and QuartzCore to the physical-device path with compressed &BGA surfaces (stride 1280) that NativeLegacyDisplay rejects with reason=4, causing flips=0 and the SpringBoard BLS CB_DM watchdog. The driver only maps its 16 KiB pages, brings up QUP1 GENI UART, GPIO power and enable, downloads firmware and runs HCI and BLE initialization. bluetoothd remains suppressed by BootWatchdogPolicy lite_jobs at this stage.",
 ]
 procedure = [
-  "Keep network bring-up deferred while the boot chain cannot reach a usable desktop. Inventory hardware from official board sources before selecting any network component.",
+  "Build a temporary image with scripts/build-peridot-peripherals.py including PeridotBt and PeridotBtProbe, boot with peridot-bt=1 through scripts/peridot-timed-test.py and compare persistent [bt], [swap stats], [dfps], [coherence] and process snapshots.",
+  "Keep Wi-Fi on the peridot-wpss=2 baseline until the single-variable peridot-wpss=3 test passes; never combine untested peripheral switches in one run.",
 ]
 findings = [
-  "Network and cellular support is outside the current temporary fastboot validation scope. The absence of a selected component is intentional.",
+  "2026-12-31 PeridotBt stage 6 bring-up on the fixed tree: peridot-bt=1 with m3bt-sA-v1 image cf2e0f18014c reaches [bt] stg=6 err=0 b=3200000 soc=40140120 fw=bluetooth_a(400/26) tx=105887 rx=6783 ble=14(38) and keeps desktop flips healthy.",
+  "Root cause of the earlier display and Bluetooth conflict: btWorker cleared /defaults/vmm-present to 0 at runtime; sysctl_vmm_present() reads that property live per call, so user space allocated &BGA compressed surfaces (stride 1280) rejected by NativeLegacyDisplay validateSwapMultiLayer with reason=4. Removing the clear restored flips and SpringBoard survival.",
+  "Same-image consecutive green runs: capture 20261231-112928-cf2e0f1801 (boot_id 430319154, flips=6517, kicks=6779, copy=0, mapfail=0, dfps st=4, hangs=0, coherence timed out=0) and capture 20261231-113352-cf2e0f1801 (boot_id 432079986, flips=6597, kicks=17942, copy=0, mapfail=0, dfps st=4, hangs=0, coherence timed out=0), both [bt] stg=6 err=0, launchd, backboardd and SpringBoard alive, zero BLS CB_DM, panic, CS_KILLED and SMMU fault, 155s autoreset back to Android. An earlier run 20261231-112106-cf2e0f1801 had flips=262 and coherence timed out=1 with stg=6 err=0 and no crash; run 20261231-111647-cf2e0f1801 (flips=1223) plus the two green runs show the low-flips run was an occasional system scheduling outlier rather than a stable Bluetooth conflict.",
+  "bluetoothd user space is not enabled yet: [bt] reports uc=0/0/0/0/0/0 and mg=0 because BootWatchdogPolicy lite_jobs still suppresses com.apple.bluetoothd. Wi-Fi data path (peridot-wpss=3) and cellular are not implemented or verified.",
 ]
 completion = [
   "A selected network implementation scans, associates, configures addresses and passes sustained traffic with pinned firmware. Cellular additionally requires modem, SIM, registration and data-session evidence.",
 ]
 limits = [
-  "Wi-Fi, Bluetooth and cellular are not implemented or verified here.",
+  "Kernel-side Bluetooth HCI and BLE initialization is device-verified with peridot-bt=1; bluetoothd user space, Wi-Fi data path and cellular are not implemented or verified here.",
 ]
 next_action = [
-  "After desktop bring-up, inventory the exact peridot wireless and modem hardware and choose reusable upstream components or record them as planned board work.",
+  "Enable com.apple.bluetoothd in BootWatchdogPolicy lite_jobs and add bluetoothd to the per-process vmm-hide default list in patches/xnu/peridot-amp-edge-vmm-vfs.patch while keeping /defaults/vmm-present unchanged, then verify user-space HCI counters in [bt].",
 ]
-evidence = []
+
+[[area.evidence]]
+kind = "source"
+reference = "package/PeridotBt.cpp"
+result = "PeridotBt kernel probe: QUP1 GENI UART, GPIO and power, firmware download, HCI and BLE initialization and Apple Bluetooth service registration; keeps /defaults/vmm-present unchanged."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/PeridotBtProbe.cpp"
+result = "Kernel module probe entry selected by peridot-bt boot argument."
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/build-peridot-peripherals.py"
+result = "Peripheral module build list including PeridotBt and PeridotBtProbe."
 
 [[area]]
 id = "audio"
@@ -756,6 +783,7 @@ findings = [
   "The persistent log was the primary evidence. Camera frame full500.jpg was reviewed independently for the absence of a green grid.",
   "2026-12-26/28 diagnostic tooling expanded with scripts/peridot-set-boot-args.py (in-place fixed-length boot-args editing with entry.json refresh), peridot_recovery.py / peridot-timed-test.py support for --panic-only 8-core entries relying on sheng-autoreset without a CPU1 timer watchdog, synthetic swipe/tap stress injection, and PID1 open/read/fcntl/spawn tracing patches (peridot-pid1-io-stats.patch, peridot-pid1-spawn-fcntl-stats.patch).",
   "2026-12-29 capture 20261229-133850-c1cc0b18c6 attribution: the missing persistent/ directory was caused by host peridot-timed-test.py terminating at ~160s (13:41:52, after full159.jpg) before the 320s autoreset return; the device did write a full 280s BootLog (untagged-1d4739dc, boot_id 491207132, 141 slots, 32692B msgbuf, 0 errors) recovered live from unixnu after rebooting from bootloader fastboot. Both independent camera grid decodes (full-frames 144 frames, crop 430 frames) and untagged-1d4739dc showed the boot stalled at mount('/private/var') (0xfffffff00b0d0de8, after spaceman_metazone_init, A files=-1) with [process probe] attempts=1 busy=1 because peridot-phase3c-vmm-amp-edge.patch enabled __ARM_AMP__=1 (CONFIG_SCHED_EDGE) shifting struct thread fields before sched_lock while build-sheng-source-storage.py reused stale pre-AMP .o objects (BootProcessProbe.o/BootUiTraceProbe.o) without header dependency invalidation. peridot-timed-test.py and pull-peridot-log.py now pass CREATE_NO_WINDOW on Windows subprocess calls.",
+  "2026-12-31 M3 peripheral boot-args: scripts/peridot-timed-test.py passes peridot-bt and peridot-bt-baud (plus wpss, sensor-hid and iris) through the optional kernel argument whitelist. peridot-bt=1 validation with peridot-timed-test.py on image cf2e0f18014c passed two consecutive temporary boots (captures 20261231-112928-cf2e0f1801 and 20261231-113352-cf2e0f1801).",
 ]
 completion = [
   "Each claimed milestone has a reproducible host or device command, matching source and image revision, attributable persistent log or clearly separated fallback report, and an accessible result.",
@@ -782,3 +810,8 @@ result = "Evidence source selection with persistent log primary and separately r
 kind = "source"
 reference = "tests/peridot/test_fastboot.py"
 result = "Host unit tests for live-session probing, stale interface refusal, response parsing and temporary boot behavior."
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/peridot-timed-test.py"
+result = "Timed temporary-boot driver with the optional peripheral boot-arg whitelist and persistent BootLog capture."

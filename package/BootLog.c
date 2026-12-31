@@ -287,6 +287,17 @@ extern uint32_t peridot_thermal_status_text(char *buf, uint32_t cap) __attribute
 extern uint32_t peridot_wpss_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern uint32_t peridot_sensor_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern uint32_t peridot_fastrpc_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern volatile uint32_t native_bt_stats[16] __attribute__((weak_import));
+extern uint32_t peridot_bt_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern uint32_t peridot_iris_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern uint32_t peridot_sensor_hid_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
+extern volatile uint32_t peridot_sns_hid_stage __attribute__((weak_import));
+extern volatile uint32_t native_hid_as_ok __attribute__((weak_import));
+extern volatile uint32_t native_hid_gs_ok __attribute__((weak_import));
+extern volatile uint32_t native_hid_accel_reports __attribute__((weak_import));
+extern volatile uint32_t native_hid_gyro_reports __attribute__((weak_import));
+extern volatile uint32_t native_hid_als_ok __attribute__((weak_import));
+extern volatile uint32_t native_hid_als_reports __attribute__((weak_import));
 extern char native_adreno_metal_rows[48][96] __attribute__((weak_import));
 extern unsigned native_legacy_state_words(char *, unsigned) __attribute__((weak_import));
 extern volatile uint32_t native_adreno_view_diag[6] __attribute__((weak_import));
@@ -1095,6 +1106,43 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
       memcpy(row, "[fastrpc] ", 10);
       at = put(out, at, cap, row, sizeof row);
     }
+  }
+  if (&native_bt_stats && native_bt_stats[0] != 0u && &peridot_bt_status_text) {
+    char row[240];
+    uint32_t n = peridot_bt_status_text(row + 5, sizeof(row) - 5);
+    if (n > 0u) {
+      memcpy(row, "[bt] ", 5);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  }
+  if (&peridot_iris_status_text) {
+    char row[240];
+    uint32_t n = peridot_iris_status_text(row + 7, sizeof(row) - 7);
+    if (n > 0u && row[7] != 'u' && !(row[7] == 'I' && n >= 16 && row[12] == 'u')) {
+      /* Skip "IRIS-f393: uninit" */
+      if (strnstr(row + 7, "uninit", sizeof(row) - 7) == NULL) {
+        memcpy(row, "[iris] ", 7);
+        at = put(out, at, cap, row, sizeof row);
+      }
+    }
+  }
+  if (&peridot_sns_hid_stage && peridot_sns_hid_stage >= 2u && &peridot_sensor_hid_status_text) {
+    char row[220];
+    uint32_t n = peridot_sensor_hid_status_text(row + 10, sizeof(row) - 10);
+    if (n > 0u) {
+      memcpy(row, "[sns-hid] ", 10);
+      at = put(out, at, cap, row, sizeof row);
+    }
+  } else if (&native_hid_as_ok && (native_hid_as_ok || (&native_hid_gs_ok && native_hid_gs_ok) || (&native_hid_als_ok && native_hid_als_ok))) {
+    char row[160];
+    snprintf(row, sizeof row, "[sns-hid] as=%u gs=%u als=%u rep(acc=%u gyr=%u als=%u)",
+             native_hid_as_ok,
+             (&native_hid_gs_ok) ? native_hid_gs_ok : 0u,
+             (&native_hid_als_ok) ? native_hid_als_ok : 0u,
+             (&native_hid_accel_reports) ? native_hid_accel_reports : 0u,
+             (&native_hid_gyro_reports) ? native_hid_gyro_reports : 0u,
+             (&native_hid_als_reports) ? native_hid_als_reports : 0u);
+    at = put(out, at, cap, row, sizeof row);
   }
   if (&sheng_sigp_recovered) {
     char row[48];

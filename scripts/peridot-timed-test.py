@@ -343,6 +343,8 @@ insert_optional_kernel_arg("peridot-wpss", r"peridot-wpss=[0-3]", "sheng-log=1")
 insert_optional_kernel_arg("peridot-sensor-hid", r"peridot-sensor-hid=[01]", "sheng-log=1")
 insert_optional_kernel_arg("peridot-fastrpc", r"peridot-fastrpc=[01]", "sheng-log=1")
 insert_optional_kernel_arg("peridot-iris", r"peridot-iris=[0-2]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-bt", r"peridot-bt=[0-2]", "sheng-log=1")
+insert_optional_kernel_arg("peridot-bt-baud", r"peridot-bt-baud=[0-9]{5,7}", "sheng-log=1")
 insert_optional_kernel_arg(
     "peridot-panel-hz",
     r"peridot-panel-hz=(?:60|120)",

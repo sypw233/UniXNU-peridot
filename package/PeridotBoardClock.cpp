@@ -171,12 +171,16 @@ void unixToUtc(uint64_t secs, unsigned &Y, unsigned &M, unsigned &D, unsigned &h
 }  // namespace
 
 extern "C" void peridot_usb_probe(void) __attribute__((weak_import));
+extern "C" void peridot_bt_probe(void) __attribute__((weak_import));
 
 extern "C" void peridot_board_clock_probe(void) {
     registerClock();
     clockMode();
     if (&peridot_usb_probe) {
         peridot_usb_probe();
+    }
+    if (&peridot_bt_probe) {
+        peridot_bt_probe();
     }
 }
 

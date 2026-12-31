@@ -95,6 +95,8 @@ BATCH_UNITS: dict[str, tuple[str, tuple[Unit, ...]]] = {
             Unit('PeridotFastrpc', 'PeridotFastrpc.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotSensor', 'PeridotSensor.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotSensorHid', 'PeridotSensorHid.cpp', c_mode=False, late_init=True, record_kind='cpp'),
+            Unit('PeridotBt', 'PeridotBt.cpp', c_mode=False, late_init=True, record_kind='cpp'),
+            Unit('PeridotBtProbe', 'PeridotBtProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
         ),
     ),
 }
