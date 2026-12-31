@@ -1406,6 +1406,11 @@ extern "C" void peridot_sensor_hid_probe(void) {
 
 static void sensorHidBringupThunk(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "peridot-sns-hid");
+    /* bsd_init calls peridot_sensor_hid_probe() from bsd_autoconf(), before the
+     * BootLog ring and the USB CDC console exist. Wait on this normal kernel
+     * thread before taking the kernel kext lock, the same way PeridotBt's
+     * btWorker waits 4s before registering its services. */
+    IOSleep(4000);
     snsHidMark(1u, "thread entered");
 
     snsHidMark(2u, "IOHIDFamily load begin");
