@@ -15,6 +15,8 @@
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 
+#include "UkeClassRegistration.h"
+
 extern "C" kmod_info_t g_kernel_kmod_info;
 
 extern "C" void native_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
@@ -190,16 +192,20 @@ void hidProbeThread(void *, wait_result_t)
     OSReturn r1 = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily");
     OSReturn r2 = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDEventDriver");
     printf("peridot-hid: kexts IOHIDFamily=%d IOHIDEventDriver=%d\n", (int)r1, (int)r2);
-    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+    /* Register through the same kernel entry a kext load uses, so this
+     * deferred registration takes the kernel's own kext lock path rather than
+     * a device-side ordering (package/UkeClassRegistration.h). Kernels without
+     * the helper fall back to preModLoad/postModLoad. */
+    void *handle = ukeClassBegin(g_kernel_kmod_info.name);
     if (!handle) {
-        printf("peridot-hid: preModLoad failed\n");
+        printf("peridot-hid: ukeClassBegin failed\n");
         thread_terminate(current_thread());
         return;
     }
     native_hid_input_static_init();
-    OSReturn postRc = OSMetaClass::postModLoad(handle);
+    OSReturn postRc = ukeClassEnd(handle);
     if (postRc != kOSReturnSuccess) {
-        printf("peridot-hid: postModLoad failed=%d\n", (int)postRc);
+        printf("peridot-hid: ukeClassEnd failed=%d\n", (int)postRc);
         thread_terminate(current_thread());
         return;
     }

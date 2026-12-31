@@ -31,8 +31,13 @@
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
+#include <kern/thread_call.h>
 #include <mach/kmod.h>
+#include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
+
+#include "UkeClassRegistration.h"
+
 #if __has_feature(ptrauth_calls)
 #include <ptrauth.h>
 #endif
@@ -43,6 +48,9 @@ extern "C" int sns_hid_snprintf(char *, size_t, const char *, ...) __asm("_snpri
 extern "C" void peridot_sensor_set_hid_sink(peridot_sensor_hid_sink_t sink, void *ctx) __attribute__((weak_import));
 extern "C" void peridot_power_note_orient_change(void) __attribute__((weak_import));
 extern "C" volatile uint32_t peridot_display_off __attribute__((weak_import));
+/* Counts preModLoad calls that found sKextLock held by another thread; defined
+ * in the kernel by UniXNU/patches/xnu-12377/native-modload-lock-order.patch. */
+extern "C" volatile uint32_t native_modload_kext_waits __attribute__((weak_import));
 
 extern "C" {
 volatile uint32_t peridot_sns_hid_stage = 0;
@@ -50,6 +58,10 @@ volatile int32_t  peridot_sns_hid_load_status = -1;
 volatile uint32_t peridot_sns_hid_pers_ok = 0;
 volatile uint32_t peridot_sns_hid_parent_is_res = 0;
 volatile uint32_t peridot_sns_hid_desc_calls = 0;
+volatile uint32_t peridot_sns_hid_substage = 0;
+volatile int32_t  peridot_sns_hid_waits = -1;
+volatile int32_t  peridot_sns_hid_match_ok = -1;
+volatile uint32_t peridot_sns_hid_match_ms = 0;
 
 volatile uint32_t native_hid_as_ok = 0;
 volatile uint32_t native_hid_gs_ok = 0;
@@ -1323,6 +1335,54 @@ static PeridotSensorHid *spawnSensorDevice(IOService *parent, PeridotSensorHid::
 
 static void sensorHidBringupThunk(void *, wait_result_t);
 
+/* Staged telemetry for the peridot-sensor-hid=1 path. Only this boot argument
+ * reaches it, so the default boot path prints nothing here. Each mark records a
+ * substage number, reads the kernel's native_modload_kext_waits counter and arms
+ * a one-shot delayed call that reports the current substage if the bring-up has
+ * not finished after kSnsHidStallMs. The timer holds no lock and waits for
+ * nothing. */
+static const uint32_t kSnsHidStallMs = 8000u;
+static thread_call_t gSnsHidStallCall = nullptr;
+static volatile uint32_t gSnsHidDone = 0;
+static volatile uint32_t gSnsHidWatchdogLost = 0;
+static const char * volatile gSnsHidSubName = "none";
+
+static void snsHidStandDown(void) {
+    gSnsHidDone = 1u;
+    if (gSnsHidStallCall != nullptr) thread_call_cancel(gSnsHidStallCall);
+}
+
+static void snsHidStallReport(thread_call_param_t, thread_call_param_t) {
+    if (gSnsHidDone) return;
+    printf("peridot-sns-hid: stall sub=%u (%s) stg=%u w=%d ld=%d pers=%u m=%d ms=%u parent=%u\n",
+           peridot_sns_hid_substage, gSnsHidSubName, peridot_sns_hid_stage, peridot_sns_hid_waits,
+           (int)peridot_sns_hid_load_status, peridot_sns_hid_pers_ok,
+           peridot_sns_hid_match_ok, peridot_sns_hid_match_ms,
+           peridot_sns_hid_parent_is_res);
+}
+
+static void snsHidMark(uint32_t sub, const char *what) {
+    peridot_sns_hid_substage = sub;
+    gSnsHidSubName = what;
+    peridot_sns_hid_waits = (&native_modload_kext_waits) ? (int32_t)native_modload_kext_waits : -1;
+    printf("peridot-sns-hid: sub=%u %s w=%d\n", sub, what, peridot_sns_hid_waits);
+    /* Mark 11 and 12 run inside the ukeClassBegin/ukeClassEnd window, where the
+     * kernel kext lock is held. They only print; the timer armed at mark 9 stays
+     * pending and reports the current substage if that window never finishes. */
+    if (sub == 11u || sub == 12u) return;
+    if (gSnsHidStallCall == nullptr) {
+        gSnsHidStallCall = thread_call_allocate(snsHidStallReport, nullptr);
+    }
+    if (gSnsHidStallCall == nullptr) return;
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(kSnsHidStallMs, kMillisecondScale, &deadline);
+    thread_call_cancel(gSnsHidStallCall);
+    if (thread_call_enter_delayed(gSnsHidStallCall, deadline)) {
+        gSnsHidWatchdogLost = gSnsHidWatchdogLost + 1u;
+        printf("peridot-sns-hid: watchdog busy sub=%u lost=%u\n", sub, gSnsHidWatchdogLost);
+    }
+}
+
 extern "C" void peridot_sensor_hid_probe(void) {
     if (peridot_sns_hid_stage) return;
     unsigned enabled = 0;
@@ -1330,12 +1390,33 @@ extern "C" void peridot_sensor_hid_probe(void) {
         peridot_sns_hid_stage = 1u;
         return;
     }
+    /* Only the boot-argument check stays synchronous. The kext loads, deferred
+     * matching and class registration run on their own thread so this call does
+     * not hold the boot thread (bsd_init) on a kext load. */
     peridot_sns_hid_stage = 2u;
+    thread_t bth = THREAD_NULL;
+    if (kernel_thread_start(&sensorHidBringupThunk, nullptr, &bth) == KERN_SUCCESS) {
+        thread_deallocate(bth);
+        printf("peridot-sns-hid: bring-up thread started\n");
+    } else {
+        peridot_sns_hid_stage = 7u;
+        printf("peridot-sns-hid: bring-up thread start failed\n");
+    }
+}
+
+static void sensorHidBringupThunk(void *, wait_result_t) {
+    thread_set_thread_name(current_thread(), "peridot-sns-hid");
+    snsHidMark(1u, "thread entered");
+
+    snsHidMark(2u, "IOHIDFamily load begin");
     peridot_sns_hid_load_status = OSKext::loadKextWithIdentifier(
         "com.apple.iokit.IOHIDFamily", false, false,
         kOSKextExcludeNone, kOSKextExcludeNone);
+    snsHidMark(3u, "IOHIDFamily load end");
+    printf("peridot-sns-hid: IOHIDFamily load=%d\n", (int)peridot_sns_hid_load_status);
     if (peridot_sns_hid_load_status != 0) {
         peridot_sns_hid_stage = 3u;
+        snsHidStandDown();
         return;
     }
     (void)OSKext::loadKextWithIdentifier(
@@ -1344,42 +1425,68 @@ extern "C" void peridot_sensor_hid_probe(void) {
     (void)OSKext::loadKextWithIdentifier(
         "com.apple.iokit.IOHIDEventDriver", false, false,
         kOSKextExcludeNone, kOSKextExcludeNone);
+    snsHidMark(4u, "event driver load end");
+
+    snsHidMark(5u, "startDeferredMatches begin");
     IOService::startDeferredMatches();
+    snsHidMark(6u, "startDeferredMatches end");
+
+    snsHidMark(7u, "personality register begin");
     peridot_sns_hid_pers_ok = registerSensorHidPersonality() ? 1u : 0u;
     peridot_sns_hid_stage = 4u;
+    snsHidMark(8u, "personality register end");
+    printf("peridot-sns-hid: personality=%u\n", peridot_sns_hid_pers_ok);
 
-    void *handle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
-    if (!handle) { peridot_sns_hid_stage = 5u; return; }
-    peridot_sensor_hid_static_init();
-    OSMetaClass::postModLoad(handle);
-    peridot_sns_hid_stage = 6u;
-
-    /* Do not block bsd_autoconf() waiting for IOHIDResource: hand bring-up to a background kernel thread. */
-    thread_t bth = THREAD_NULL;
-    if (kernel_thread_start(&sensorHidBringupThunk, nullptr, &bth) == KERN_SUCCESS) {
-        thread_deallocate(bth);
-        peridot_sns_hid_stage = 9u;
-    } else {
-        peridot_sns_hid_stage = 7u;
+    /* Register this module's classes through the same kernel entry a kext load
+     * uses, so this deferred registration takes the kernel's kext lock path
+     * instead of a separate one (package/UkeClassRegistration.h). Kernels
+     * without the helper fall back to preModLoad/postModLoad. */
+    snsHidMark(9u, "ukeClassBegin begin");
+    void *handle = ukeClassBegin(g_kernel_kmod_info.name);
+    if (!handle) {
+        peridot_sns_hid_stage = 5u;
+        snsHidMark(10u, "ukeClassBegin=null");
+        printf("peridot-sns-hid: ukeClassBegin failed\n");
+        snsHidStandDown();
+        return;
     }
-}
+    snsHidMark(11u, "ukeClassBegin=ok");
+    peridot_sensor_hid_static_init();
+    snsHidMark(12u, "ukeClassEnd begin");
+    OSReturn postRc = ukeClassEnd(handle);
+    peridot_sns_hid_stage = 6u;
+    snsHidMark(13u, "ukeClassEnd end");
+    printf("peridot-sns-hid: ukeClassEnd=%d\n", (int)postRc);
 
-static void sensorHidBringupThunk(void *, wait_result_t) {
     IOService *parent = nullptr;
+    uint64_t matchNs = 0;
+    snsHidMark(14u, "waitForMatchingService begin");
     if (OSDictionary *resMatch = IOService::serviceMatching("IOHIDResource")) {
+        const uint64_t began = mach_absolute_time();
         parent = IOService::waitForMatchingService(resMatch, 5000000000ULL);
+        absolutetime_to_nanoseconds(mach_absolute_time() - began, &matchNs);
         resMatch->release();
     }
+    peridot_sns_hid_match_ok = parent ? 1 : 0;
+    peridot_sns_hid_match_ms = (uint32_t)(matchNs / 1000000u);
+    snsHidMark(15u, "waitForMatchingService end");
+    printf("peridot-sns-hid: match IOHIDResource=%s %ums\n",
+           parent ? "ok" : "timeout", peridot_sns_hid_match_ms);
     const bool releaseParent = (parent != nullptr);
     peridot_sns_hid_parent_is_res = releaseParent ? 1u : 0u;
     if (!parent) parent = IOService::getResourceService();
 
+    snsHidMark(16u, "device create begin");
     activeAccelDevice     = spawnSensorDevice(parent, PeridotSensorHid::kRoleAccel,        native_hid_as_ok);
     activeGyroDevice      = spawnSensorDevice(parent, PeridotSensorHid::kRoleGyro,         native_hid_gs_ok);
     activeOrientDevice    = spawnSensorDevice(parent, PeridotSensorHid::kRoleOrientation,  native_hid_os_ok);
     activeDevMotionDevice = spawnSensorDevice(parent, PeridotSensorHid::kRoleDeviceMotion, native_hid_dm_ok);
     activeProxDevice      = spawnSensorDevice(parent, PeridotSensorHid::kRoleProximity,    native_hid_prx_ok);
     activeAlsDevice       = spawnSensorDevice(parent, PeridotSensorHid::kRoleAls,          native_hid_als_ok);
+    snsHidMark(17u, "device create end");
+    printf("peridot-sns-hid: devices as=%u gs=%u os=%u dm=%u prx=%u als=%u\n",
+           native_hid_as_ok, native_hid_gs_ok, native_hid_os_ok,
+           native_hid_dm_ok, native_hid_prx_ok, native_hid_als_ok);
 
     if (activeAccelDevice || activeGyroDevice || activeOrientDevice ||
         activeDevMotionDevice || activeProxDevice || activeAlsDevice) {
@@ -1396,6 +1503,8 @@ static void sensorHidBringupThunk(void *, wait_result_t) {
     }
 
     if (releaseParent) parent->release();
+    snsHidMark(18u, "done");
+    snsHidStandDown();
 }
 
 extern "C" uint32_t peridot_sensor_hid_status_text(char *buf, uint32_t cap) {
