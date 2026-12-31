@@ -419,6 +419,52 @@ reference = "patches/xnu/device/peridot-sensors-probe.patch"
 result = "bsd_init hook calling peridot_sensor_hid_probe and related weak-import probes."
 
 [[area]]
+id = "video"
+status = "implemented"
+components = []
+paths = ["package/PeridotIris.cpp", "package/PeridotIris.h", "package/PeridotIrisAbi.h", "package/PeridotIrisService.cpp", "package/PeridotIrisTestStream.h", "scripts/build-peridot-iris.py", "patches/xnu/device/peridot-iris-probe.patch"]
+inputs = [
+  "Qualcomm Iris VPU30 (vpu30_2v.mbn, ELF32 relocatable, 2.33 MiB) H.264 encoder on SM8635 cliffs, including its GCC/VideoCC clocks, RPMh video rails, SMMU streams and HFI2 firmware interface.",
+  "libPeridotIris.a built by scripts/build-peridot-iris.py and force-loaded through configs/peridot_defconfig (CONFIG_XNU_PERIDOT_IRIS=y); patches/xnu/device/peridot-iris-probe.patch calls the weak peridot_iris_probe from bsd_init.",
+]
+configuration = [
+  "peridot-iris=1 enables package/PeridotIris.cpp; peridot_iris_probe starts irisWorkerThread, which waits 3s, loads /private/var/ngpu/firmware/vpu30_2v.mbn, waits for WPSS, sets up SMMU queues and only then publishes the PeridotIris IOService and ARMED state.",
+  "package/BootLog.c emits the [iris] persistent row through the weak peridot_iris_status_text symbol and filters out the uninit state.",
+]
+procedure = [
+  "Build and boot a single-variable image on the peridot-bt=1 baseline with peridot-iris=1; read the [iris] row from the persistent BootLog and check SMMU fault, GPU recovery and display swap statistics.",
+]
+findings = [
+  "2026-12-31 round m3bt-20261231-1130-ds1 ran peridot-iris=1 as the only new peripheral switch on top of the peridot-bt=1 baseline (image sha256 7d0a31694cb3223eca3033a8e2ff40f220ece428a16d49a33717f5c4352e883c, 988-byte cmdline, capture F:\\other_project\\UniXNU-Group\\UniXNU-peridot\\out\\captures\\20261231-151725-7d0a31694c). The persistent BootLog untagged-1a27ec1c (79 slots, 156s) reported [iris] IRIS-f393: stg=1 err=-1 cst=0x0 hfi=0/0 irq=0 fsr=0/0 uc=0 hw=0 test=0(yuv=00/00/00) ver=-, so the worker stopped in stage 1 firmware load before rails, clocks, SMMU mapping or HFI.",
+  "loadFirmwareFile retries vnode_open of /private/var/ngpu/firmware/vpu30_2v.mbn for 60s and returns false with lastErr=-1 when the file is unavailable; no vpu30_2v.mbn exists in the repository, UniXNU-peridot/out, the round artifacts, the WSL pack-root or /home/sypw/.cache/peridot27, so the firmware was not staged for this boot. The msgbuf ring wrapped to 131072 bytes and lost the early S1 logf lines, while the persistent [iris] row preserved the stage and error.",
+  "The same capture showed no regression from the iris switch: flips=6626, copy=0, [dfps] st=4, summarize_capture hangs_faults=0, SMMU_fault=0, panic=0, [bt] stg=6 err=0, [wpss] ath11k stg=0; the device returned to bootloader at 178.54s and Android reported boot at 216.79s slot _b.",
+]
+completion = [
+  "The VPU30 firmware loads, video rails and clocks power up, SMMU mappings are established without faults, HFI initializes and the H.264 self-test passes without regressing display or GPU metrics.",
+]
+limits = [
+  "peridot-iris=1 is not verified: stage 1 fails with err=-1 because vpu30_2v.mbn is missing, so firmware load, power state, SMMU SID mapping, HFI and H.264 encode remain untested; only absence of SMMU/IO-PGFAULT and non-regression of the desktop metrics were confirmed.",
+]
+next_action = [
+  "Stage vpu30_2v.mbn at /private/var/ngpu/firmware/ in the boot fileset or data image, then rerun peridot-iris=1 to observe S2 rails, S3 clocks, S4 SMMU mapping and the self-test.",
+]
+
+[[area.evidence]]
+kind = "source"
+reference = "package/PeridotIris.cpp"
+result = "Iris VPU30 probe, firmware load, power/SMMU setup and HFI implementation."
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/build-peridot-iris.py"
+result = "Builds libPeridotIris.a for the peridot kernel."
+
+[[area.evidence]]
+kind = "source"
+reference = "patches/xnu/device/peridot-iris-probe.patch"
+result = "bsd_init hook calling peridot_iris_probe."
+
+[[area]]
 id = "gpu"
 status = "implemented"
 components = ["Adreno735", "Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "AirNir", "Sm8635Platform", "Sm8550Platform"]
