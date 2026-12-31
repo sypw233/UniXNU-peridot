@@ -2742,11 +2742,28 @@ int runStep5BootAndHfi(IrisState *s) {
 }
 
 void irisWorkerThread(void *arg, wait_result_t) {
-    IrisState *s = reinterpret_cast<IrisState *>(arg);
-    if (!s) return;
+    (void)arg;
 
-    // Wait 3s after boot so ADSP/WPSS/UFS/OwnerData settle cleanly
-    IOSleep(3000);
+    // Wait 5s after boot so bsd_init finishes, the BootLog ring and the USB CDC
+    // console are up, and ADSP/WPSS/UFS/OwnerData settle cleanly. The >64 KiB
+    // IrisState allocation, both IOLocks and the firmware/SMMU/mailbox work all
+    // run here in a normal kernel thread, never inside peridot_iris_probe(),
+    // which bsd_init still calls from bsd_autoconf().
+    IOSleep(5000);
+
+    IrisState *s = reinterpret_cast<IrisState *>(IOMallocData(sizeof(IrisState)));
+    if (!s) return;
+    bzero(s, sizeof(IrisState));
+    s->logLock = IOLockAlloc();
+    s->hfiLock = IOLockAlloc();
+    if (!s->logLock || !s->hfiLock) {
+        if (s->logLock) IOLockFree(s->logLock);
+        if (s->hfiLock) IOLockFree(s->hfiLock);
+        IOFreeData(s, sizeof(IrisState));
+        return;
+    }
+    gIris = s;
+
     logf("[iris] f393 on-demand worker start (SM8635 cliffs VPU30 vpu30_2v.mbn + PeridotIrisUserClient)\n");
 
     s->stage = StWaitFw;
@@ -3755,24 +3772,14 @@ extern "C" void peridot_iris_probe(void) {
         return;
     }
 
-    IrisState *s = reinterpret_cast<IrisState *>(IOMallocData(sizeof(IrisState)));
-    if (!s) return;
-    bzero(s, sizeof(IrisState));
-    s->logLock = IOLockAlloc();
-    s->hfiLock = IOLockAlloc();
-    if (!s->logLock || !s->hfiLock) {
-        if (s->logLock) IOLockFree(s->logLock);
-        if (s->hfiLock) IOLockFree(s->hfiLock);
-        IOFreeData(s, sizeof(IrisState));
-        return;
-    }
-    gIris = s;
-
-    // PeridotIris IOService registration + start is deferred to irisWorkerThread
-    // after firmware load and SMMU setup (armedReady), never during early boot.
-
+    // bsd_init calls this from bsd_autoconf(), before BootLog and the USB CDC
+    // console exist, so nothing but the boot-argument check happens here. The
+    // >64 KiB IrisState allocation, both IOLocks and all firmware/mailbox work
+    // run on irisWorkerThread after its opening IOSleep (same shape as PeridotBt).
+    // PeridotIris IOService registration + start stays deferred to that thread
+    // until firmware load and SMMU setup (armedReady) are done.
     thread_t th = nullptr;
-    if (kernel_thread_start(irisWorkerThread, s, &th) == KERN_SUCCESS && th) {
+    if (kernel_thread_start(irisWorkerThread, nullptr, &th) == KERN_SUCCESS && th) {
         thread_deallocate(th);
     }
 }
