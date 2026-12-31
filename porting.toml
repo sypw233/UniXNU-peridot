@@ -38,6 +38,7 @@ findings = [
   "board.toml [payload] pmgr_arg = sheng-pmgr tells payload.py which PMGR boot argument the board bridge in package/PeridotPower.cpp reads.",
   "scripts/build-peridot-entry.py now merges the full board ADT, including adt.defaults.u32, into kernel.macho.adt. Extracted ADTs for cb03916513, 137a998af2 and 7646316351 each contain vmm-present=1 and sleep-disabled=1 as 32-bit values.",
   "2026-12-29 M0 baseline: board.toml [payload] size_mib increased from 112 to 124 MiB for the V57AP 16 KiB bring-up payload window; temporary diagnostic patches and unverified Phase 3C AMP/Edge patch were excluded from the clean baseline.",
+  "2026-12-31: .github/workflows/porting-record.yml also runs tests/peridot/test_iris_firmware_addon.py on every push and pull request, so a missing or mismatched pinned Iris firmware constant fails the device documentation job.",
 ]
 completion = [
   "Device identity in board.toml and porting.toml matches, the porting record check reports all structured areas, and every source pin resolves against the supported UniXNU base.",
@@ -442,7 +443,7 @@ result = "bsd_init hook calling peridot_sensor_hid_probe and related weak-import
 id = "video"
 status = "implemented"
 components = []
-paths = ["package/PeridotIris.cpp", "package/PeridotIris.h", "package/PeridotIrisAbi.h", "package/PeridotIrisService.cpp", "package/PeridotIrisTestStream.h", "scripts/build-peridot-iris.py", "patches/xnu/device/peridot-iris-probe.patch"]
+paths = ["package/PeridotIris.cpp", "package/PeridotIris.h", "package/PeridotIrisAbi.h", "package/PeridotIrisService.cpp", "package/PeridotIrisTestStream.h", "scripts/build-peridot-iris.py", "scripts/pack-iris-firmware-addon.py", "tests/peridot/test_iris_firmware_addon.py", "patches/xnu/device/peridot-iris-probe.patch"]
 inputs = [
   "Qualcomm Iris VPU30 (vpu30_2v.mbn, ELF32 relocatable, 2.33 MiB) H.264 encoder on SM8635 cliffs, including its GCC/VideoCC clocks, RPMh video rails, SMMU streams and HFI2 firmware interface.",
   "libPeridotIris.a built by scripts/build-peridot-iris.py and force-loaded through configs/peridot_defconfig (CONFIG_XNU_PERIDOT_IRIS=y); patches/xnu/device/peridot-iris-probe.patch calls the weak peridot_iris_probe from bsd_init.",
@@ -458,6 +459,7 @@ findings = [
   "2026-12-31 round m3bt-20261231-1130-ds1 ran peridot-iris=1 as the only new peripheral switch on top of the peridot-bt=1 baseline (image sha256 7d0a31694cb3223eca3033a8e2ff40f220ece428a16d49a33717f5c4352e883c, 988-byte cmdline, capture F:\\other_project\\UniXNU-Group\\UniXNU-peridot\\out\\captures\\20261231-151725-7d0a31694c). The persistent BootLog untagged-1a27ec1c (boot_id 438823964, 79 slots, 156s) reported [iris] IRIS-f393: stg=1 err=-1 cst=0x0 hfi=0/0 irq=0 fsr=0/0 uc=0 hw=0 test=0(yuv=00/00/00) ver=-, so the worker stopped in stage 1 firmware load before rails, clocks, SMMU mapping or HFI.",
   "loadFirmwareFile retries vnode_open of /private/var/ngpu/firmware/vpu30_2v.mbn for 60s and returns false with lastErr=-1 when the file is unavailable; no vpu30_2v.mbn exists in the repository, UniXNU-peridot/out, the round artifacts, the WSL pack-root or /home/sypw/.cache/peridot27, so the firmware was not staged for this boot. The msgbuf ring wrapped to 131072 bytes and lost the early S1 logf lines, while the persistent [iris] row preserved the stage and error.",
   "The same capture showed no regression from the iris switch: flips=6626, copy=0, [dfps] st=4, summarize_capture hangs_faults=0, SMMU_fault=0, panic=0, [bt] stg=6 err=0, [wpss] ath11k stg=0; the device returned to bootloader at 178.54s and Android reported boot at 216.79s slot _b.",
+  "2026-12-31 Iris firmware staging (offline): scripts/pack-iris-firmware-addon.py appends the pinned 2,331,336-byte vpu30_2v.mbn (SHA-256 6eea23c7c5e93be08b5b4032c86c5893d4992aabd50143ef7d48d6a169c0ae4a, LineageOS 23.2 peridot ODM dump published by redzrush101/firmware-xiaomi-peridot) to an existing NGPUADD2 addon as firmware/vpu30_2v.mbn mode 0644, so native_gpu_addon_install writes /private/var/ngpu/firmware/vpu30_2v.mbn. The base 8-entry addon of 3,284,480 bytes grows by 840,744 bytes (840,691 of zlib level 9 payload plus 53 of entry header, name area and padding) to 4,125,224 bytes with SHA-256 8e5bce4d9db117c730f79b8070f1ba6fd769a59547dbaf7ecb2f98f43f55668f; tests/peridot/test_iris_firmware_addon.py covers the pinned constants, append and replace semantics and the CLI, and runs on every push in .github/workflows/porting-record.yml. No device run yet.",
 ]
 completion = [
   "The VPU30 firmware loads, video rails and clocks power up, SMMU mappings are established without faults, HFI initializes and the H.264 self-test passes without regressing display or GPU metrics.",
