@@ -365,6 +365,7 @@ configuration = [
   "package/TouchBoard.h and package/TouchProbe.cpp select QUPv3 wrapper 0xac0000, SE4 0xa90000, 4 MHz GENI SE_DMA and apps_smmu stream 0xa3 with VA64 bypass. FT3683G is probed before Goodix Berlin-D.",
   "scripts/build-gop-legacy-display.py builds drivers/ShengHidInput/NativeHidInput.cpp and package/HidInputProbe.cpp against scripts/hid-device-24A446-d17ap.json. IOHIDDevice::handleReport uses IOHIDReportType at vtable slot 181 with PAC diversity 0xd548.",
   "IOCatalogue::addDrivers registers an in-kernel IOHIDEventDriver personality for IOHIDInterface over SPI (usage page 13, usage 4, probe score 100000) to bypass DriverKit.",
+  "peridot-sensor-hid=1 is implemented in package/PeridotSensorHid.cpp and hooked from patches/xnu/device/peridot-sensors-probe.patch at the end of bsd_init; package/BootLog.c emits the [sns-hid] row only when peridot_sns_hid_stage reaches 2.",
 ]
 procedure = [
   "Build the touch archive from an assembled XNU tree that already contains a completed kernel object record.",
@@ -381,6 +382,8 @@ findings = [
   "All 195 HID reports returned kIOReturnSuccess. The edge hook recorded 25 contacts and 25 lifts.",
   "NativeHidInput.cpp raised kEdgeY from 48 to 200 panel pixels (1220x2712) so natural bottom-edge swipe-ups carry FromEdgeTip (prior swipe started at y=40322, 192 px above bottom 43392).",
   "Capture 20261226-172657-704b6dfe68 logged [touch edge] installed=1 contacts=9 from_edge=5 skipped=0 install=3/220/256 with tp:c1 to hid:tx 1 latency ~0.37 ms. The operator confirmed Lock Screen swipe-up unlock and sliding work, though rendering remains very laggy.",
+  "2026-12-31 round m3bt-20261231-1130-ds1 tested peridot-sensor-hid=1 as a single variable on top of the peridot-bt=1 baseline (image sha256 4fcb9af3c0fc37d30ee13514aa9e03878b236ccb90933a3173ae8ed829179836, 994-byte cmdline, kernel sha256 2387229814b530ddcccbd6a978df976801b267caa0cb80d7db1f51ef6452b29c, capture F:\\other_project\\UniXNU-Group\\UniXNU-peridot\\out\\captures\\20261231-150154-4fcb9af3c0). The device returned to bootloader at 223.88s and recovered Android at 262.48s; the persistent BootLog untagged-19bd292a (boot_id 431827242, slots_written=1, msgbuf 15511 bytes) ends at [ 22.496116]: sheng-log: process stack capture enabled, latest.txt has only [sensor] SENSOR-f348: uninit, and summarize_capture found no [sns-hid] row, no HID device enumeration or reports, dfps st=0, flips null, and no panic or SMMU fault. The desktop was never reached, so [sns-hid] telemetry, HID enumeration and reporting, and any conflict with QSH/SSC sampling remain unverified.",
+  "peridot-sensor-hid=1 runs v1-v5 and controls ctl/ctl2 showed that the earlier BootLog window unchanged/excluded results came from missing log=1 in the cmdline of v2, v3, v4 and ctl (the BootLog writer is only enabled by log=1; v1 lacked sheng-lite=1 and returned to fastboot at 58.31s; v5 also lacked sheng-gpu-preempt=0). ctl2 with log=1 but without peridot-sensor-hid=1 wrote a new persistent log and reached the desktop (flips=6122, copy=0, dfps st=4, bt stg=6 err=0, GPU hangs=1), while v7 with log=1, sheng-lite=1, sheng-gpu-preempt=0 and peridot-sensor-hid=1 still hung at ~22.5s. Both the committed synchronous kext-load probe and the threaded probe variant (archived as stage-c-sensorhid-uncommitted-wip.patch in the round artifacts and reverted) reproduce the same hang.",
 ]
 completion = [
   "Touch contacts and buttons reach the intended iOS input stack with correct coordinates, and interaction on a running desktop is verified on hardware.",
@@ -388,9 +391,11 @@ completion = [
 limits = [
   "The edge hook accepts IOHIDEventDriver and AppleUserHIDEventService. The later capture lacks a driver match line, and the logs alone cannot establish UI gesture response.",
   "The operator reported no UI response in 137a998af2. The probe now publishes Built-In, DisplayIntegrated and 32-bit PrimaryUsagePage 0x0d and PrimaryUsage 4 on IOHIDEventDriver and its IOHIDInterface parent.",
+  "peridot-sensor-hid=1 is not verified: the probe freezes the kernel at about 22.5s before the desktop, so HID device enumeration, sensor reports, QSH/SSC coexistence and desktop impact could not be measured.",
 ]
 next_action = [
   "Measure gesture response time and verify multi-finger input with log-input=1. The verified run recorded at most one finger per report.",
+  "Debug the peridot-sensor-hid=1 hang after the first BootLog tick (startup stack capture message and slot0 write) inside the IOHIDFamily kext load and device spawn path before retesting.",
 ]
 
 [[area.evidence]]
@@ -402,6 +407,16 @@ result = "Goodix Berlin touch protocol implementation."
 kind = "source"
 reference = "package/TouchProbe.cpp"
 result = "Peridot touch board integration and probe."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/PeridotSensorHid.cpp"
+result = "peridot-sensor-hid boot-arg probe, IOHIDFamily kext loading and sensor HID device spawn (currently hangs on hardware)."
+
+[[area.evidence]]
+kind = "source"
+reference = "patches/xnu/device/peridot-sensors-probe.patch"
+result = "bsd_init hook calling peridot_sensor_hid_probe and related weak-import probes."
 
 [[area]]
 id = "gpu"
