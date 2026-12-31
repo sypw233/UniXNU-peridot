@@ -198,16 +198,21 @@ findings = [
   "2026-12-31 no-addon image ac73acf6 temporary boot passed OKAYperidot probes and fresh persistent BootLog attribution: capture 20261231-170009-ac73acf6df boot_id 430295482, 79 slots, 156 s, write_errors=0, cryptex stage=5 status=0, staged apps union stage=5 status=0, DPU flips=5338 copy=0 mapfail=0 latch>50ms=0, DFPS st=4 hz 58.7->117.5 err=0, GPU hangs=0 restarts=0 faults=0, BT stg=6 err=0, sensor stg=6 fail=0, fastrpc smmu flt=0, USB smmu 3/3 err=0, UF reads=70365 failures=0.",
   "2026-12-31 CDC 'g' serial capture during addon boot 91f481d5 recorded early kernel printf 'peridot-air-cache: chmod 01777 air_dirs=1 pso_dirs=0' and 'peridot-air-cache: bundle=NativeAdrenoMetalV2.bundle stage=4 status=0', plus MEM phys=0x881004000+0x280000000(10240MiB) max=10117MiB actual=10117MiB sane=10019MiB excl_pg=7809 and AIR_CACHE stage=4 st=0 pin=1 mac=0 ng=1/0. The high-bank window 0x280000000 is confirmed by the kernel MEM output; the DarwinBoot UEFI Print line 'window auto 0x280000000' itself was not captured in the persistent log, CDC output or camera frames, and pso_dirs=0 means no pso-v1 directory was created in this boot.",
   "dts/peridot.dts keeps an empty top-level reserved-memory parent so the bootimg DTB patch can append splash_region under it; this adds no reserved range of its own.",
+  "2027-01-01 final image 3d0476ac (56 args/998 bytes) restored vm_compression_limit=163840 with peridot-iris=1 and peridot-sensor-hid=1. The previous image without it (d9ccb91b) had no kernel or serial output; this boot wrote a new BootLog header and reached launchd at 28.17 s. The argument is required for this 16 KiB kernel and must not be removed to save cmdline bytes.",
   "Development notes discuss 43-bit user VA and 4 KiB shared-region patches in the shared iOS profile. Those shared patches are not owned by this repository and are not claimed as verified memory qualification here.",
+  "2027-01-01 final boot with image 3d0476ac and kernel 3dc7235b restored vm_compression_limit=163840 while keeping peridot-iris=1 and peridot-sensor-hid=1. The earlier image that removed this argument stopped before BootLog and USB CDC; this image reached launchd at 28.17 s with 49,246 bytes of CDC output. The parameter is required for this 16 KiB kernel and must not be deleted to save command-line bytes. The desktop was not reached, so the boot is only validated up to that point.",
 ]
 completion = [
   "All handoff and reserved regions are accounted for, each DMA engine uses an owned translation context, and cache and ownership rules match hardware observations.",
 ]
 limits = [
+  "Only one boot of the final image was run. The boot still stopped at 28.17 s and no desktop, Cryptex, DFPS, GPU, BT, WPSS or USB metric was observed.",
   "Memory ownership and SMMU behavior have not been revalidated from this standalone snapshot. No persistent Data guarantee is made.",
   "The 2026-12-31 B2 images are larger than boot_partition_bytes=100663296 because --data-ramdisk forces a 120 MiB payload; only temporary fastboot boot from RAM was tested, not partition write or partition boot. A standalone RELEASE kernel binary was not built (only DEVELOPMENT kernel plus RELEASE fileset reference), the DarwinBoot 'window auto' UEFI line was not directly captured, and pso-v1 directory creation was not observed.",
+  "2027-01-01 vm_compression_limit validation is limited to one boot that stopped at 28.17 s; no desktop, no complete persistent BootLog slot and no return-to-Android timing were captured. The parameter removed the early kmem panic, but later memory behavior and long-run stability remain untested.",
 ]
 next_action = [
+  "Keep vm_compression_limit=163840 in every 16 KiB image; remove other optional arguments first when the kernel_args byte limit is tight.",
   "Audit every peridot reserved-memory range and SMMU stream ID against hardware documentation and device observations using the pinned core branch.",
   "Repack the B2 image without the data ramdisk or with a smaller payload so it fits within boot_partition_bytes=100663296 before any partition-write test, and capture the UEFI console separately if the DarwinBoot window line is required.",
 ]
@@ -240,6 +245,13 @@ reference = "docs/device-tests/20261231-cm-b2.md"
 command = "PYTHONUTF8=1 python -B scripts/peridot-timed-test.py --boot ac73acf6df0591ee88b35e71b874dc35ac137ed0ed983469e82630c4af1b3ba9 --artifact-dir out/captures --source-kernel out/entry.json"
 revision = "55c288ed0c44ceab60dc0fcb45f1dd0abb640a20"
 result = "Temporary fastboot boot of B2 no-addon image ac73acf6 completed OKAYperidot probes and returned a fresh persistent BootLog (capture 20261231-170009-ac73acf6df, boot_id 430295482, 79 slots, 156 s, write_errors=0) with APFS/Cryptex stage 5, DPU flips=5338 copy=0 mapfail=0, GPU/DFPS/BT/sensor/fastrpc/USB baselines clean; image size 123,912,192 exceeds boot_partition_bytes 100663296, so only RAM boot was tested."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
+command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
+revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
+result = "Temporary boot of image 3d0476ac with vm_compression_limit=163840 restored: fastboot probes passed, boot acknowledged, CDC 49,246 bytes, kernel output reached 28.17 s; the earlier no-output kmem panic did not recur. Desktop was not reached and the persistent BootLog kept the old 79 slots with only a new header boot_id 438716622."
 
 [[area]]
 id = "storage"
@@ -393,6 +405,7 @@ procedure = [
   "Inspect touch behavior through persistent logs or retained camera evidence without claiming a desktop milestone from input packets alone.",
 ]
 findings = [
+  "2027-01-01 final image 3d0476ac booted with vm_compression_limit=163840 and both switches: CDC 49,246 bytes; [INIT] SENSOR-f348 stg=0; peridot-sns-hid bring-up thread started at 24.176 s; no [sns-hid] row; IRIS-f393 uninit; output ended at 28.174 s. The earlier zero-output failure is removed, but sensor-hid telemetry, HID enumeration and reporting were not observed and the desktop was not reached.",
   "The board kit owns the Goodix Berlin protocol code, TouchBoard mapping and TouchProbe integration. The device patch series contains the peridot touch probe hook.",
   "Capture 20261226-123509-daa0dabf2f logged tp:smmu a3 s5 b70, tp:dma 8d05e8000 8d05e7000, tp:fts 5672 fw 2b and peridot-hid: IOHIDEventDriver matched touch service.",
   "Capture 20261226-133242-137a998af2 logged tp:c1 through tp:c5 at 443.91?443.95s and hid:tx 1 through 3 with r=0 e=3. The reports returned success and the edge hook was installed.",
@@ -407,21 +420,24 @@ findings = [
   "peridot-sensor-hid=1 runs v1-v5 and controls ctl/ctl2 showed that the earlier BootLog window unchanged/excluded results came from missing log=1 in the cmdline of v2, v3, v4 and ctl (the BootLog writer is only enabled by log=1; v1 lacked sheng-lite=1 and returned to fastboot at 58.31s; v5 also lacked sheng-gpu-preempt=0). ctl2 with log=1 but without peridot-sensor-hid=1 wrote a new persistent log and reached the desktop (flips=6122, copy=0, dfps st=4, bt stg=6 err=0, GPU hangs=1), while v7 with log=1, sheng-lite=1, sheng-gpu-preempt=0 and peridot-sensor-hid=1 still hung at ~22.5s. Both the committed synchronous kext-load probe and the threaded probe variant (archived as stage-c-sensorhid-uncommitted-wip.patch in the round artifacts and reverted) reproduce the same hang.",
   "2026-12-31 unified verification image a8d935e4fad7 (Iris firmware addon + sensor-hid patch on top of B6, captures 20261231-230803-a8d935e4fa and 20261231-231334-a8d935e4fa) ran two temporary boots with peridot-sensor-hid=1 and peridot-iris=1 on cbaedb69. Both rounds passed the OKAYperidot probe, downloaded the full 128,106,496-byte image and acknowledged boot, then returned to Android at 234.91s/236.14s (uptime 29.77s/30.19s, slot _b) without returning to fastboot; no fresh persistent BootLog was written (window unchanged, boot_id 429498340, 79 slots, 156s from an earlier image) and no CDC port appeared in round 2 (0-byte capture). No [sns-hid] row was observed, so telemetry, the 22.5s startup hang and HID enumeration remain unverified on this image.",
   "2026-12-31 Round A-D single-variable isolation on cbaedb69: Round A (B6 image df50445f, 1000-byte cmdline without the two new switches, base addon 20633cc8) and Round C (unified kernel 443f3f4c with the same B6 cmdline and addon) both booted, wrote new persistent BootLog windows (Round A untagged-19d6bc61 boot_id 433503329 with CDC 592,512 bytes; Round C untagged-1a0be770 boot_id 436987760 with CDC 598,727 bytes) and returned directly to fastboot with cryptex stage=5 status=0, dfps st=4 hz=58.7->117.5 err=0, bt stg=6 err=0, wpss ath11k stg=5 on ch=102 with link=- bss=0 and zero panic lines in msgbuf; neither log contains an [iris] or [sns-hid] row. Round B (unified kernel, 980-byte cmdline with peridot-iris=1 and peridot-sensor-hid=1, base addon) and Round D (unified kernel, 998-byte cmdline with both switches plus gpu-delay-ms=9000, Iris addon 8e5bce4d) both acknowledged boot, then returned to Android at 234.56s and 236.16s with an unchanged BootLog window and 0-byte CDC capture, so the Iris addon and gpu-delay-ms are excluded and the two new boot switches and their probe paths are the remaining difference; no kernel or serial output exists from the failing rounds.",
+  "2027-01-01 final image 3d0476ac restored vm_compression_limit=163840 and booted with both peridot-iris=1 and peridot-sensor-hid=1. CDC 49,246 bytes showed [INIT] SENSOR-f348 stg=0, then 'peridot-sns-hid: bring-up thread started' at 24.176 s, but no [sns-hid] row, no HID enumeration and no reports; [INIT] IRIS-f393 stayed uninit; output ended at 28.174 s. This removes the earlier zero-output failure and shows the sensor-hid path reaches its bring-up thread, but not telemetry, HID events or a running desktop.",
 ]
 completion = [
   "Touch contacts and buttons reach the intended iOS input stack with correct coordinates, and interaction on a running desktop is verified on hardware.",
 ]
 limits = [
+  "sensor-hid was observed only to the bring-up thread start. No [sns-hid] row, native_modload_kext_waits, watchdog busy/lost, HID enumeration or reports were captured; both switches were on, so the 28.17 s stop cannot be attributed to sensor-hid alone.",
   "The edge hook accepts IOHIDEventDriver and AppleUserHIDEventService. The later capture lacks a driver match line, and the logs alone cannot establish UI gesture response.",
   "The operator reported no UI response in 137a998af2. The probe now publishes Built-In, DisplayIntegrated and 32-bit PrimaryUsagePage 0x0d and PrimaryUsage 4 on IOHIDEventDriver and its IOHIDInterface parent.",
   "peridot-sensor-hid=1 is not verified: the probe freezes the kernel at about 22.5s before the desktop, so HID device enumeration, sensor reports, QSH/SSC coexistence and desktop impact could not be measured.",
   "2026-12-31 unified image a8d935e4fad7 produced no fresh persistent BootLog or CDC serial output across two rounds, so it is not known whether the startup hang remains, changed or was masked by an earlier boot failure; no [sns-hid] telemetry was observed.",
   "2026-12-31 Round A-D isolation: sensor-hid remains unverified. Round A (B6 image) and Round C (unified kernel with the B6 cmdline, no peridot-sensor-hid=1) both booted to the desktop with new persistent logs and CDC output, while Round B and Round D, the only rounds carrying peridot-sensor-hid=1, produced no kernel or serial output; the failing rounds also carried peridot-iris=1, so they cannot separate the sensor-hid probe from the iris probe.",
+  "2027-01-01 final round observed sensor-hid only up to the bring-up thread start: no [sns-hid] row, no native_modload_kext_waits, no watchdog busy/lost, no HID enumeration or reports, and the stop moved from about 22.5 s to 28.17 s but did not disappear. Both switches were on, so this round cannot attribute the 28.17 s stop to sensor-hid or Iris.",
 ]
 next_action = [
   "Measure gesture response time and verify multi-finger input with log-input=1. The verified run recorded at most one finger per report.",
-  "Debug the peridot-sensor-hid=1 hang after the first BootLog tick (startup stack capture message and slot0 write) inside the IOHIDFamily kext load and device spawn path before retesting.",
-  "Add peridot-sensor-hid=1 as the only new switch on the verified unified kernel with the B6 cmdline, and check where peridot_sensor_hid_probe runs in bsd_init relative to the BootLog writer and USB CDC initialization, to explain the silent failing rounds.",
+  "With the deferred probe the boot now reaches 28.17 s but still has no [sns-hid] row; run a single-switch peridot-sensor-hid=1 boot and capture the bring-up thread and HID path before adding more delay.",
+  "Run peridot-sensor-hid=1 alone on image 3d0476ac (deferred probe, B6 arguments plus vm_compression_limit=163840) and capture the [sns-hid] row before testing Iris alone.",
 ]
 
 [[area.evidence]]
@@ -451,6 +467,20 @@ result = "Unified verification record: two temporary boots of image a8d935e4fad7
 command = "PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python -B scripts/peridot-timed-test.py --serial cbaedb69 --boot a8d935e4fad7335cf09c55a0aa430486f8bb89971bf90c2ccb47deea6ac8ae90 --artifact-dir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/images --source-kernel F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/evidence/kernel.macho --host-deadline-seconds 600"
 revision = "1c406dab70425fe911cc34bbdb14bde4b81f16c4"
 
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
+command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
+revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
+result = "Temporary boot of image 3d0476ac with peridot-sensor-hid=1 and peridot-iris=1 reached 28.17 s: CDC printed 'peridot-sns-hid: bring-up thread started' at 24.176 s but no [sns-hid] row, no HID enumeration or reports, and no [iris] row; the run stopped without a desktop."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
+command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
+revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
+result = "Temporary boot of image 3d0476ac with peridot-sensor-hid=1 and peridot-iris=1: CDC 49,246 bytes, [INIT] SENSOR-f348 stg=0, peridot-sns-hid bring-up thread started at 24.176 s, no [sns-hid] row, IRIS-f393 uninit, output ended at 28.174 s; the desktop was not reached."
+
 [[area]]
 id = "video"
 status = "implemented"
@@ -468,23 +498,27 @@ procedure = [
   "Build and boot a single-variable image on the peridot-bt=1 baseline with peridot-iris=1; read the [iris] row from the persistent BootLog and check SMMU fault, GPU recovery and display swap statistics.",
 ]
 findings = [
+  "2027-01-01 final image 3d0476ac carried the Iris addon 8e5bce4d (9 entries, vpu30_2v.mbn) and peridot-iris=1. CDC showed [INIT] IRIS-f393: uninit, no [iris] row; output ended at 28.174 s before the desktop. Firmware load, rails, clocks, SMMU and HFI were not observed.",
   "2026-12-31 round m3bt-20261231-1130-ds1 ran peridot-iris=1 as the only new peripheral switch on top of the peridot-bt=1 baseline (image sha256 7d0a31694cb3223eca3033a8e2ff40f220ece428a16d49a33717f5c4352e883c, 988-byte cmdline, capture F:\\other_project\\UniXNU-Group\\UniXNU-peridot\\out\\captures\\20261231-151725-7d0a31694c). The persistent BootLog untagged-1a27ec1c (boot_id 438823964, 79 slots, 156s) reported [iris] IRIS-f393: stg=1 err=-1 cst=0x0 hfi=0/0 irq=0 fsr=0/0 uc=0 hw=0 test=0(yuv=00/00/00) ver=-, so the worker stopped in stage 1 firmware load before rails, clocks, SMMU mapping or HFI.",
   "loadFirmwareFile retries vnode_open of /private/var/ngpu/firmware/vpu30_2v.mbn for 60s and returns false with lastErr=-1 when the file is unavailable; no vpu30_2v.mbn exists in the repository, UniXNU-peridot/out, the round artifacts, the WSL pack-root or /home/sypw/.cache/peridot27, so the firmware was not staged for this boot. The msgbuf ring wrapped to 131072 bytes and lost the early S1 logf lines, while the persistent [iris] row preserved the stage and error.",
   "The same capture showed no regression from the iris switch: flips=6626, copy=0, [dfps] st=4, summarize_capture hangs_faults=0, SMMU_fault=0, panic=0, [bt] stg=6 err=0, [wpss] ath11k stg=0; the device returned to bootloader at 178.54s and Android reported boot at 216.79s slot _b.",
   "2026-12-31 Iris firmware staging (offline): scripts/pack-iris-firmware-addon.py appends the pinned 2,331,336-byte vpu30_2v.mbn (SHA-256 6eea23c7c5e93be08b5b4032c86c5893d4992aabd50143ef7d48d6a169c0ae4a, LineageOS 23.2 peridot ODM dump published by redzrush101/firmware-xiaomi-peridot) to an existing NGPUADD2 addon as firmware/vpu30_2v.mbn mode 0644, so native_gpu_addon_install writes /private/var/ngpu/firmware/vpu30_2v.mbn. The base 8-entry addon of 3,284,480 bytes grows by 840,744 bytes (840,691 of zlib level 9 payload plus 53 of entry header, name area and padding) to 4,125,224 bytes with SHA-256 8e5bce4d9db117c730f79b8070f1ba6fd769a59547dbaf7ecb2f98f43f55668f; tests/peridot/test_iris_firmware_addon.py covers the pinned constants, append and replace semantics and the CLI, and runs on every push in .github/workflows/porting-record.yml.",
   "2026-12-31 unified verification image a8d935e4fad7 (Iris addon staged in the GPU addon plus peridot-iris=1 on top of B6, captures 20261231-230803-a8d935e4fa and 20261231-231334-a8d935e4fa) ran two temporary boots on cbaedb69. Both rounds passed the OKAYperidot probe, downloaded the full 128,106,496-byte image and acknowledged boot, then returned to Android at 234.91s/236.14s (uptime 29.77s/30.19s, slot _b) without returning to fastboot. No fresh persistent BootLog was written (window unchanged, boot_id 429498340, 79 slots, 156s from an earlier image) and no CDC port appeared in round 2 (0-byte capture), so no [iris] stage row was observed and the firmware load stage remains unknown for this image.",
   "2026-12-31 Round A-D single-variable isolation on cbaedb69: Round D (unified kernel 443f3f4c, 998-byte cmdline with peridot-iris=1 and peridot-sensor-hid=1, Iris addon 8e5bce4d carrying vpu30_2v.mbn) acknowledged boot and then returned to Android at 236.16s with an unchanged BootLog window and a 0-byte CDC capture, exactly like Round B (base addon 20633cc8, 980-byte cmdline with both switches). Round A (B6 image df50445f) and Round C (unified kernel with the B6 cmdline, no Iris switch) both booted and wrote new persistent logs, so the Iris addon and its staged firmware are not the cause of the silent boots and the [iris] stage row remains unobserved.",
+  "2027-01-01 final image 3d0476ac carried the Iris addon 8e5bce4d with vpu30_2v.mbn and peridot-iris=1. CDC printed [INIT] IRIS-f393: uninit and no [iris] row; kernel output ended at 28.174 s before the desktop. Firmware installation, stage 1 load, rails, clocks, SMMU, HFI and the self-test remain unobserved on this image.",
 ]
 completion = [
   "The VPU30 firmware loads, video rails and clocks power up, SMMU mappings are established without faults, HFI initializes and the H.264 self-test passes without regressing display or GPU metrics.",
 ]
 limits = [
+  "IRIS stayed uninit and no [iris] stg/err row was captured. With both switches on, the 28.17 s stop cannot be separated from sensor-hid; the staged addon was not observed being installed by the running kernel.",
   "peridot-iris=1 is not verified: stage 1 fails with err=-1 because vpu30_2v.mbn is missing, so firmware load, power state, SMMU SID mapping, HFI and H.264 encode remain untested; only absence of SMMU/IO-PGFAULT and non-regression of the desktop metrics were confirmed.",
   "The 2026-12-31 unified image a8d935e4fad7 with the staged firmware produced no fresh persistent BootLog or CDC serial output in two temporary boots, so it is not known whether stage 1 passes with the firmware present or an earlier boot fault masked the [iris] row.",
   "Round D staged the firmware in the GPU addon (gpu_addon_sha256 8e5bce4d, 9 entries) and still produced no kernel or serial output, so whether vpu30_2v.mbn reaches /private/var/ngpu/firmware/ and moves stage 1 past the firmware load is unverified; the staged addon was never observed being installed by a running kernel.",
+  "2027-01-01 final image 3d0476ac printed IRIS-f393: uninit and no [iris] stg/err row, so the firmware load and all later Iris stages remain unverified. The 28.17 s stop cannot be attributed to Iris or sensor-hid because both switches were on.",
 ]
 next_action = [
-  "Boot the unified kernel with the B6 cmdline plus peridot-iris=1 alone to separate the Iris probe from the sensor-hid probe; Round B and Round D both carried the two switches and produced no kernel or serial output.",
+  "After the sensor-hid path is separated, boot the unified kernel (image 3d0476ac) with peridot-iris=1 alone and read [iris] stg/err; the earlier Round B/D silent boots are no longer the current failure mode.",
   "Once peridot-iris=1 boots, confirm native_gpu_addon_install writes /private/var/ngpu/firmware/vpu30_2v.mbn and read the [iris] stage row to observe S2 rails, S3 clocks, S4 SMMU mapping and the self-test.",
 ]
 
@@ -509,6 +543,20 @@ reference = "docs/device-tests/20261231-unified.md"
 result = "Unified verification record: two temporary boots of image a8d935e4fad7 with the firmware staged in the GPU addon and peridot-iris=1 returned to Android without a fresh persistent BootLog or CDC serial output, so no [iris] stage row was observed."
 command = "PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 python -B scripts/peridot-timed-test.py --serial cbaedb69 --boot a8d935e4fad7335cf09c55a0aa430486f8bb89971bf90c2ccb47deea6ac8ae90 --artifact-dir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/images --source-kernel F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/evidence/kernel.macho --host-deadline-seconds 600"
 revision = "8c9569a2368d08e0b5c24aa1dcd9ee94430b58cf"
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
+command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
+revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
+result = "Temporary boot of image 3d0476ac with the Iris addon 8e5bce4d and peridot-iris=1 printed [INIT] IRIS-f393: uninit; no [iris] row was observed and the run ended at 28.174 s before the desktop."
+
+[[area.evidence]]
+kind = "device"
+reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
+command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
+revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
+result = "Temporary boot of image 3d0476ac with the Iris addon 8e5bce4d and peridot-iris=1: CDC showed [INIT] IRIS-f393: uninit and no [iris] row; output ended at 28.174 s before the desktop, so firmware load, rails, clocks, SMMU and HFI were not observed."
 
 [[area]]
 id = "gpu"
