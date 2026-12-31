@@ -560,6 +560,12 @@ static void installProx(IOService *driver) { installOnDriver(driver, 2u); }
 
 } // namespace
 
+// First accelerometer start only. Keep the result after later roles replace call=.
+static uint32_t gAccelStart;
+static inline void accelStartMark(uint32_t step) {
+    __atomic_store_n(&gAccelStart, step, __ATOMIC_RELAXED);
+}
+
 class PeridotSensorHid final : public IOHIDDevice {
     OSDeclareDefaultStructors(PeridotSensorHid)
 public:
@@ -623,11 +629,24 @@ public:
     IOWorkLoop *getWorkLoop() const override { return workLoop; }
 
     bool start(IOService *provider) override {
+        // Each next marker also bounds the preceding call. 101..104 identify failures.
+        const bool accel = role == kRoleAccel;
+        if (accel) accelStartMark(1u);
         workLoop = IOWorkLoop::workLoop();
+        if (accel) accelStartMark(2u);
         gate = IOCommandGate::commandGate(this);
+        if (accel) accelStartMark(3u);
         snsBuf = IOBufferMemoryDescriptor::withCapacity(kMaxSnsReportBytes, kIODirectionIn);
-        if (!workLoop || !gate || !snsBuf) return false;
-        if (workLoop->addEventSource(gate) != kIOReturnSuccess) return false;
+        if (!workLoop || !gate || !snsBuf) {
+            if (accel) accelStartMark(!workLoop ? 101u : (!gate ? 102u : 103u));
+            return false;
+        }
+        if (accel) accelStartMark(4u);
+        if (workLoop->addEventSource(gate) != kIOReturnSuccess) {
+            if (accel) accelStartMark(104u);
+            return false;
+        }
+        if (accel) accelStartMark(5u);
 
         setProperty("HIDDefaultBehavior", kOSBooleanTrue);
         setProperty("Built-In", kOSBooleanTrue);
@@ -670,7 +689,13 @@ public:
             setProperty("ReportInterval", (uint64_t)0u, 32u);
             setProperty("BatchInterval", (uint64_t)0u, 32u);
         }
-        if (!IOHIDDevice::start(provider)) return false;
+        if (accel) accelStartMark(6u);
+        if (!IOHIDDevice::start(provider)) {
+            // 106..108 retain the last descriptor boundary on parent failure.
+            if (accel) __atomic_fetch_add(&gAccelStart, 100u, __ATOMIC_RELAXED);
+            return false;
+        }
+        if (accel) accelStartMark(9u);
         running = true;
         return true;
     }
@@ -697,6 +722,10 @@ public:
     }
 
     IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const override {
+        // Only advance from the parent-start interval; later requests cannot overwrite it.
+        uint32_t expected = 6u;
+        const bool track = role == kRoleAccel && __atomic_compare_exchange_n(
+            &gAccelStart, &expected, 7u, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
         __atomic_fetch_add(&peridot_sns_hid_desc_calls, 1, __ATOMIC_RELAXED);
         if (!descriptor) return kIOReturnBadArgument;
         const void *bytes = nullptr;
@@ -712,6 +741,11 @@ public:
         IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withBytes(bytes, len, kIODirectionIn);
         if (!buf) return kIOReturnNoMemory;
         *descriptor = buf;
+        if (track) {
+            expected = 7u;
+            __atomic_compare_exchange_n(&gAccelStart, &expected, 8u, false,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+        }
         return kIOReturnSuccess;
     }
 
@@ -1338,6 +1372,7 @@ static PeridotSensorHid *spawnSensorDevice(IOService *parent, PeridotSensorHid::
         if (att) {
             snsHidCall(base + 4u);
             started = dev->start(parent);
+            if (started && role == PeridotSensorHid::kRoleAccel) accelStartMark(10u);
         }
     }
     if (started) {
@@ -1549,13 +1584,14 @@ extern "C" uint32_t peridot_sensor_hid_status_text(char *buf, uint32_t cap) {
     if (!buf || cap < 64u) return 0u;
     int n = sns_hid_snprintf(
         buf, cap,
-        "SNS-HID: stg=%u ld=%d pers=%u sub=%u call=%u as=%u/%u gs=%u/%u os=%u/%u dm=%u/%u prx=%u/%u als=%u/%u ori=%u chg=%u",
+        "SNS-HID: stg=%u ld=%d pers=%u sub=%u call=%u as=%u/%u gs=%u/%u os=%u/%u dm=%u/%u prx=%u/%u als=%u/%u ori=%u chg=%u acc=%u",
         peridot_sns_hid_stage, peridot_sns_hid_load_status, peridot_sns_hid_pers_ok,
         peridot_sns_hid_substage, __atomic_load_n(&gSnsHidCall, __ATOMIC_RELAXED),
         native_hid_as_ok, native_hid_as_open, native_hid_gs_ok, native_hid_gs_open,
         native_hid_os_ok, native_hid_os_open, native_hid_dm_ok, native_hid_dm_open,
         native_hid_prx_ok, native_hid_prx_open, native_hid_als_ok, native_hid_als_open,
-        native_hid_cur_orient, native_hid_orient_changes);
+        native_hid_cur_orient, native_hid_orient_changes,
+        __atomic_load_n(&gAccelStart, __ATOMIC_RELAXED));
     if (n < 0) return 0u;
     uint32_t pos = ((uint32_t)n < cap) ? (uint32_t)n : (cap - 1u);
     buf[pos] = '\0';
