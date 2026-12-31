@@ -583,8 +583,8 @@ result = "Peridot GPU input metadata and pins."
 [[area]]
 id = "network"
 status = "implemented"
-components = []
-paths = ["package/*Wifi*", "package/*Modem*", "package/*Bt*", "scripts/build-peridot-peripherals.py"]
+components = ["Ath12kWifi"]
+paths = ["package/*Wifi*", "package/*Modem*", "package/*Bt*", "scripts/build-peridot-peripherals.py", "scripts/build-peridot-ath11k.py"]
 inputs = [
   "Peridot Wi-Fi (WPSS QCA6698 ath11k over QRTR/QMI/IPCRTR), Bluetooth (QCA6698 over QUP1 GENI UART with H4 transport, BLE scan and HCI) and optional cellular hardware, firmware, transport and power resources.",
   "Apple Bluetooth kernel service interfaces (AppleBTHci, AppleBTMgmt, AppleBluetoothModule, centauri, AppleOLYHAL) and the BT power and UART control nodes consumed by bluetoothd.",
