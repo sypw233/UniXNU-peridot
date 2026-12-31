@@ -133,3 +133,88 @@ native_hid_hud_set_line(unsigned idx, const char *text, uint32_t bgra_color)
   (void)text;
   (void)bgra_color;
 }
+
+// Weak defaults for optional PeridotUsbSerial cross-batch telemetry hooks
+// (Bluetooth, MPSS/baseband, PSCI, scheduler diagnostics, live profiler, oslog).
+__attribute__((weak, visibility("default"))) volatile uint32_t armcpu_psci_off_cnt;
+__attribute__((weak, visibility("default"))) volatile uint32_t armcpu_psci_resume_cnt;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_bl_vmm_stats[2];
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_disp_pm_calls[2];
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_disp_state_calls[4];
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_fg_a520_evict;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_fg_big_defer;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_fg_cpu_runs[8];
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_rt_cpu_runs[8];
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_iccache_dirs;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_iccache_files;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_iccache_isdata;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_iccache_unlinked;
+__attribute__((weak, visibility("default"))) volatile uint32_t peridot_icon_sw_injected;
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_baseband_trace_dump(char *out, uint32_t cap) { (void)out; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_bt_crash_scan_text(char *buf, uint32_t cap) { (void)buf; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) const char *
+peridot_bt_get_log(uint32_t *outLen) { if (outLen) *outLen = 0; return (const char *)0; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_bt_spatial_diag_text(char *buf, uint32_t cap) { (void)buf; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_bt_status_text(char *buf, uint32_t cap) { (void)buf; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) int
+peridot_bt_trigger_scan(uint32_t durationMs) { (void)durationMs; return -1; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_hid_orient_hist_text(char *dst, uint32_t cap) { (void)dst; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_live_profile_dump(char *out, uint32_t cap) { (void)out; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) const char *
+peridot_mpss_get_log(uint32_t *outLen) { if (outLen) *outLen = 0; return (const char *)0; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_mpss_status_text(char *buf, uint32_t cap) { (void)buf; (void)cap; return 0; }
+
+__attribute__((weak, visibility("default"))) int
+peridot_mpss_step(int step) { (void)step; return -1; }
+
+__attribute__((weak, visibility("default"))) int
+peridot_mpss_trigger_online(void) { return -1; }
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_oslog_list_files(char *outBuf, uint32_t cap, char bestPaths[5][256], uint32_t bestSizes[5]) {
+  (void)outBuf; (void)cap; (void)bestPaths; (void)bestSizes; return 0;
+}
+
+__attribute__((weak, visibility("default"))) int
+peridot_oslog_read_chunk(const char *path, uint64_t offset, unsigned char *dst, uint32_t len, uint32_t *outGot) {
+  (void)path; (void)offset; (void)dst; (void)len; if (outGot) *outGot = 0; return -1;
+}
+
+__attribute__((weak, visibility("default"))) uint32_t
+peridot_sample_task_bt(void *task_ptr, void *out_ptr, uint32_t max_thr, uint64_t *out_slide) {
+  (void)task_ptr; (void)out_ptr; (void)max_thr; if (out_slide) *out_slide = 0; return 0;
+}
+
+__attribute__((weak, visibility("default"))) int
+peridot_user_bt_dump(char *out, uint32_t cap) { (void)out; (void)cap; return -1; }
+
+// Weak defaults for optional PeridotUsbSerial GPU/display/touch counters.
+__attribute__((weak, visibility("default"))) volatile uint32_t native_adreno_pool_chunks ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_adreno_pool_mib ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_adreno_pool_stats[8] ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_adreno_pool_status ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_adreno_pool_wc ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_gpu_idle_stats[8] ;
+__attribute__((weak, visibility("default"))) volatile uint64_t native_legacy_async_copy[4] ;
+__attribute__((weak, visibility("default"))) volatile uint64_t native_legacy_copy_cache[2] ;
+__attribute__((weak, visibility("default"))) volatile uint64_t native_legacy_dpu_db[16] ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_touch_palm_cmd_ok ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_touch_palm_cnt ;
+__attribute__((weak, visibility("default"))) volatile uint32_t native_touch_poll_ms ;

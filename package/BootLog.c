@@ -281,6 +281,7 @@ extern unsigned native_legacy_clients_dump(char *, unsigned) __attribute__((weak
 extern unsigned native_legacy_swap_timeline(char *, unsigned) __attribute__((weak_import));
 extern unsigned native_legacy_prepare_report(char *, unsigned) __attribute__((weak_import));
 extern volatile uint64_t native_legacy_dfps[16] __attribute__((weak_import));
+extern volatile uint32_t native_usb_serial_stats[8] __attribute__((weak_import));
 extern char native_adreno_metal_rows[48][96] __attribute__((weak_import));
 extern unsigned native_legacy_state_words(char *, unsigned) __attribute__((weak_import));
 extern volatile uint32_t native_adreno_view_diag[6] __attribute__((weak_import));
@@ -1015,6 +1016,20 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              (unsigned long long)(native_legacy_dfps[13] / 10ull), (unsigned long long)(native_legacy_dfps[13] % 10ull),
              (unsigned long long)native_legacy_dfps[8], (unsigned long long)native_legacy_dfps[9],
              (unsigned long long)native_legacy_dfps[15]);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&native_usb_serial_stats && native_usb_serial_stats[0] != 0u) {
+    const uint32_t s3 = native_usb_serial_stats[3];
+    const uint32_t s4 = native_usb_serial_stats[4];
+    char row[192];
+    snprintf(row, sizeof row,
+             "[usb] mode=%u st=%u id=%08x smmu=%u(%u/%u) spd=%u cfg=%u dtr=%u phy=%u ban=%u ev=%u tx=%u err=%x",
+             native_usb_serial_stats[0], native_usb_serial_stats[1],
+             native_usb_serial_stats[2],
+             s3 & 0xffu, (s3 >> 8) & 0xffu, (s3 >> 16) & 0xffu, (s3 >> 24) & 0xffu,
+             s4 & 0xffu, (s4 >> 8) & 0xffu, (s4 >> 16) & 0xffu, (s4 >> 24) & 0xffu,
+             native_usb_serial_stats[5], native_usb_serial_stats[6],
+             native_usb_serial_stats[7]);
     at = put(out, at, cap, row, sizeof row);
   }
   if (&sheng_sigp_recovered) {

@@ -57,6 +57,7 @@ BATCH_UNITS: dict[str, tuple[str, tuple[Unit, ...]]] = {
             Unit('PeridotBacklight', 'PeridotBacklight.cpp', c_mode=False, late_init=True, record_kind='cpp'),
             Unit('PeridotBacklightProbe', 'PeridotBacklightProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotPowerGov', 'PeridotPowerGov.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('PeridotUsbSerial', 'PeridotUsbSerial.cpp', c_mode=False, late_init=False, record_kind='cpp'),
         ),
     ),
     'batch4': (
