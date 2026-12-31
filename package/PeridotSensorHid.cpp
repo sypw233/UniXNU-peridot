@@ -1316,19 +1316,39 @@ static bool registerSensorHidPersonality() {
     return ok;
 }
 
+// BootLog samples the last call site independently of the USB console.
+// Only the bring-up thread writes this breadcrumb; it publishes no other data.
+static uint32_t gSnsHidCall;
+static inline void snsHidCall(uint32_t site) {
+    __atomic_store_n(&gSnsHidCall, site, __ATOMIC_RELAXED);
+}
+
 static PeridotSensorHid *spawnSensorDevice(IOService *parent, PeridotSensorHid::Role role, volatile uint32_t &okFlag) {
+    // 100 + 10 * Role + operation: new/init/configure/attach/start/detach/release.
+    const uint32_t base = 100u + 10u * static_cast<uint32_t>(role);
+    snsHidCall(base);
     PeridotSensorHid *dev = new PeridotSensorHid;
     bool att = false, started = false;
+    snsHidCall(base + 1u);
     if (dev && parent && dev->init()) {
+        snsHidCall(base + 2u);
         dev->configureRole(role);
+        snsHidCall(base + 3u);
         att = dev->attach(parent);
-        if (att) started = dev->start(parent);
+        if (att) {
+            snsHidCall(base + 4u);
+            started = dev->start(parent);
+        }
     }
     if (started) {
         okFlag = 1u;
         return dev;
     }
-    if (att) dev->detach(parent);
+    if (att) {
+        snsHidCall(base + 5u);
+        dev->detach(parent);
+    }
+    snsHidCall(base + 6u);
     OSSafeReleaseNULL(dev);
     return nullptr;
 }
@@ -1466,12 +1486,16 @@ static void sensorHidBringupThunk(void *, wait_result_t) {
     IOService *parent = nullptr;
     uint64_t matchNs = 0;
     snsHidMark(14u, "waitForMatchingService begin");
+    snsHidCall(1u);
     if (OSDictionary *resMatch = IOService::serviceMatching("IOHIDResource")) {
         const uint64_t began = mach_absolute_time();
+        snsHidCall(2u);
         parent = IOService::waitForMatchingService(resMatch, 5000000000ULL);
+        snsHidCall(3u);
         absolutetime_to_nanoseconds(mach_absolute_time() - began, &matchNs);
         resMatch->release();
     }
+    snsHidCall(0u);
     peridot_sns_hid_match_ok = parent ? 1 : 0;
     peridot_sns_hid_match_ms = (uint32_t)(matchNs / 1000000u);
     snsHidMark(15u, "waitForMatchingService end");
@@ -1479,7 +1503,11 @@ static void sensorHidBringupThunk(void *, wait_result_t) {
            parent ? "ok" : "timeout", peridot_sns_hid_match_ms);
     const bool releaseParent = (parent != nullptr);
     peridot_sns_hid_parent_is_res = releaseParent ? 1u : 0u;
-    if (!parent) parent = IOService::getResourceService();
+    if (!parent) {
+        snsHidCall(4u);
+        parent = IOService::getResourceService();
+        snsHidCall(0u);
+    }
 
     snsHidMark(16u, "device create begin");
     activeAccelDevice     = spawnSensorDevice(parent, PeridotSensorHid::kRoleAccel,        native_hid_as_ok);
@@ -1488,6 +1516,7 @@ static void sensorHidBringupThunk(void *, wait_result_t) {
     activeDevMotionDevice = spawnSensorDevice(parent, PeridotSensorHid::kRoleDeviceMotion, native_hid_dm_ok);
     activeProxDevice      = spawnSensorDevice(parent, PeridotSensorHid::kRoleProximity,    native_hid_prx_ok);
     activeAlsDevice       = spawnSensorDevice(parent, PeridotSensorHid::kRoleAls,          native_hid_als_ok);
+    snsHidCall(0u);
     snsHidMark(17u, "device create end");
     printf("peridot-sns-hid: devices as=%u gs=%u os=%u dm=%u prx=%u als=%u\n",
            native_hid_as_ok, native_hid_gs_ok, native_hid_os_ok,
@@ -1496,12 +1525,16 @@ static void sensorHidBringupThunk(void *, wait_result_t) {
     if (activeAccelDevice || activeGyroDevice || activeOrientDevice ||
         activeDevMotionDevice || activeProxDevice || activeAlsDevice) {
         thread_t sth = THREAD_NULL;
+        snsHidCall(5u);
         if (kernel_thread_start(&sensorHidThreadThunk, nullptr, &sth) == KERN_SUCCESS) {
+            snsHidCall(6u);
             thread_deallocate(sth);
         }
         if (&peridot_sensor_set_hid_sink) {
+            snsHidCall(7u);
             peridot_sensor_set_hid_sink(&sensorSinkThunk, nullptr);
         }
+        snsHidCall(0u);
         peridot_sns_hid_stage = 10u;
     } else {
         peridot_sns_hid_stage = 7u;
@@ -1516,8 +1549,9 @@ extern "C" uint32_t peridot_sensor_hid_status_text(char *buf, uint32_t cap) {
     if (!buf || cap < 64u) return 0u;
     int n = sns_hid_snprintf(
         buf, cap,
-        "SNS-HID: stg=%u ld=%d pers=%u as=%u/%u gs=%u/%u os=%u/%u dm=%u/%u prx=%u/%u als=%u/%u ori=%u chg=%u",
+        "SNS-HID: stg=%u ld=%d pers=%u sub=%u call=%u as=%u/%u gs=%u/%u os=%u/%u dm=%u/%u prx=%u/%u als=%u/%u ori=%u chg=%u",
         peridot_sns_hid_stage, peridot_sns_hid_load_status, peridot_sns_hid_pers_ok,
+        peridot_sns_hid_substage, __atomic_load_n(&gSnsHidCall, __ATOMIC_RELAXED),
         native_hid_as_ok, native_hid_as_open, native_hid_gs_ok, native_hid_gs_open,
         native_hid_os_ok, native_hid_os_open, native_hid_dm_ok, native_hid_dm_open,
         native_hid_prx_ok, native_hid_prx_open, native_hid_als_ok, native_hid_als_open,

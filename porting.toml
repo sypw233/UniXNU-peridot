@@ -405,7 +405,8 @@ procedure = [
   "Inspect touch behavior through persistent logs or retained camera evidence without claiming a desktop milestone from input packets alone.",
 ]
 findings = [
-  "2027-01-01 final image 3d0476ac booted with vm_compression_limit=163840 and both switches: CDC 49,246 bytes; [INIT] SENSOR-f348 stg=0; peridot-sns-hid bring-up thread started at 24.176 s; no [sns-hid] row; IRIS-f393 uninit; output ended at 28.174 s. The earlier zero-output failure is removed, but sensor-hid telemetry, HID enumeration and reporting were not observed and the desktop was not reached.",
+  "2027-01-01: One instrumented fixedargs boot recorded stg=6 sub=16 call=104 in slots 3-78 (6-156s), all six ok/open pairs zero. IOHIDResource matched; the last published site covers the first accelerometer start call and its return interval. COM3 continued to 156.343389s. No desktop confirmed.",
+  "2027-01-01: COM3 ended at 28.174776s; persistent BootLog continued with SNS-HID stg=6 and no successful device starts recorded. No desktop was confirmed.",
   "The board kit owns the Goodix Berlin protocol code, TouchBoard mapping and TouchProbe integration. The device patch series contains the peridot touch probe hook.",
   "Capture 20261226-123509-daa0dabf2f logged tp:smmu a3 s5 b70, tp:dma 8d05e8000 8d05e7000, tp:fts 5672 fw 2b and peridot-hid: IOHIDEventDriver matched touch service.",
   "Capture 20261226-133242-137a998af2 logged tp:c1 through tp:c5 at 443.91?443.95s and hid:tx 1 through 3 with r=0 e=3. The reports returned success and the edge hook was installed.",
@@ -420,7 +421,7 @@ findings = [
   "peridot-sensor-hid=1 runs v1-v5 and controls ctl/ctl2 showed that the earlier BootLog window unchanged/excluded results came from missing log=1 in the cmdline of v2, v3, v4 and ctl (the BootLog writer is only enabled by log=1; v1 lacked sheng-lite=1 and returned to fastboot at 58.31s; v5 also lacked sheng-gpu-preempt=0). ctl2 with log=1 but without peridot-sensor-hid=1 wrote a new persistent log and reached the desktop (flips=6122, copy=0, dfps st=4, bt stg=6 err=0, GPU hangs=1), while v7 with log=1, sheng-lite=1, sheng-gpu-preempt=0 and peridot-sensor-hid=1 still hung at ~22.5s. Both the committed synchronous kext-load probe and the threaded probe variant (archived as stage-c-sensorhid-uncommitted-wip.patch in the round artifacts and reverted) reproduce the same hang.",
   "2026-12-31 unified verification image a8d935e4fad7 (Iris firmware addon + sensor-hid patch on top of B6, captures 20261231-230803-a8d935e4fa and 20261231-231334-a8d935e4fa) ran two temporary boots with peridot-sensor-hid=1 and peridot-iris=1 on cbaedb69. Both rounds passed the OKAYperidot probe, downloaded the full 128,106,496-byte image and acknowledged boot, then returned to Android at 234.91s/236.14s (uptime 29.77s/30.19s, slot _b) without returning to fastboot; no fresh persistent BootLog was written (window unchanged, boot_id 429498340, 79 slots, 156s from an earlier image) and no CDC port appeared in round 2 (0-byte capture). No [sns-hid] row was observed, so telemetry, the 22.5s startup hang and HID enumeration remain unverified on this image.",
   "2026-12-31 Round A-D single-variable isolation on cbaedb69: Round A (B6 image df50445f, 1000-byte cmdline without the two new switches, base addon 20633cc8) and Round C (unified kernel 443f3f4c with the same B6 cmdline and addon) both booted, wrote new persistent BootLog windows (Round A untagged-19d6bc61 boot_id 433503329 with CDC 592,512 bytes; Round C untagged-1a0be770 boot_id 436987760 with CDC 598,727 bytes) and returned directly to fastboot with cryptex stage=5 status=0, dfps st=4 hz=58.7->117.5 err=0, bt stg=6 err=0, wpss ath11k stg=5 on ch=102 with link=- bss=0 and zero panic lines in msgbuf; neither log contains an [iris] or [sns-hid] row. Round B (unified kernel, 980-byte cmdline with peridot-iris=1 and peridot-sensor-hid=1, base addon) and Round D (unified kernel, 998-byte cmdline with both switches plus gpu-delay-ms=9000, Iris addon 8e5bce4d) both acknowledged boot, then returned to Android at 234.56s and 236.16s with an unchanged BootLog window and 0-byte CDC capture, so the Iris addon and gpu-delay-ms are excluded and the two new boot switches and their probe paths are the remaining difference; no kernel or serial output exists from the failing rounds.",
-  "2027-01-01 final image 3d0476ac restored vm_compression_limit=163840 and booted with both peridot-iris=1 and peridot-sensor-hid=1. CDC 49,246 bytes showed [INIT] SENSOR-f348 stg=0, then 'peridot-sns-hid: bring-up thread started' at 24.176 s, but no [sns-hid] row, no HID enumeration and no reports; [INIT] IRIS-f393 stayed uninit; output ended at 28.174 s. This removes the earlier zero-output failure and shows the sensor-hid path reaches its bring-up thread, but not telemetry, HID events or a running desktop.",
+  "2027-01-01 correction: dual-switch BootLog 438716622 has 76 SNS-HID rows at stg=6 ld=0 pers=1 with all six ok flags zero; only CDC ended at 28.174776s. Expose sub and call in BootLog to distinguish matching, device startup and sink registration; exact stall site and USB causality remain unverified.",
 ]
 completion = [
   "Touch contacts and buttons reach the intended iOS input stack with correct coordinates, and interaction on a running desktop is verified on hardware.",
@@ -469,6 +470,13 @@ revision = "1c406dab70425fe911cc34bbdb14bde4b81f16c4"
 
 [[area.evidence]]
 kind = "device"
+reference = "docs/device-tests/20270101-hid-stage6-call.md"
+command = "python -B -u F:/other_project/UniXNU-Group/.unixnu-work/scratch/task_681c3c76a43c-r1-bc4e4cfc/test.py boot"
+revision = "4da18c6b801b3cf102c670220abc1187253d346f"
+result = "Base revision plus HID instrumentation. Fresh boot_id 434429575, 79 slots, 76 stable at 16/104, zero successful starts. COM3 171575 bytes. Exact location inside start unresolved."
+
+[[area.evidence]]
+kind = "device"
 reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
 command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
 revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
@@ -479,7 +487,7 @@ kind = "device"
 reference = "docs/device-tests/20270101-defer-r2-fixedargs.md"
 command = "python -B F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/isolation/round_boot.py --serial cbaedb69 --image F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/peridot-xnu-entry-ram-only.img --entry F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/archive/entry.json --outdir F:/other_project/UniXNU-Group/.unixnu-work/artifacts/20261231-unified-verify/isolation/defer-r2-fixedargs/capture --label defer-r2-fixedargs --window-seconds 300 --cdc-script F:/other_project/UniXNU-Group/.unixnu-work/scratch/20261231-unified-verify/capture_cdc_unified.ps1 --cdc-seconds 330 --ignore-ports COM5,COM6"
 revision = "d9b5df13f8b05e64703fcbd25b70250d0348a651"
-result = "Temporary boot of image 3d0476ac with peridot-sensor-hid=1 and peridot-iris=1: CDC 49,246 bytes, [INIT] SENSOR-f348 stg=0, peridot-sns-hid bring-up thread started at 24.176 s, no [sns-hid] row, IRIS-f393 uninit, output ended at 28.174 s; the desktop was not reached."
+result = "CDC ended at 28.174776s. Persistent window untagged-1a2648ce heartbeat matches boot_id 438716622 at 156s; SNS-HID stg=6, USB tx=48532, flips=0 and msgbuf through 178.374402s."
 
 [[area]]
 id = "video"
