@@ -1176,6 +1176,32 @@ int apple80211(bool set, apple80211req &rq) {
       return r ? EINVAL : 0; }
     case kDisassociate: case kDeauth: log(6, "wifi-net: leave"); disconnect_user(); return 0;
     case kScanCacheClear: case kLocale: case kCountryCode: case kPowerSave: case kAuthType: case kCipherKey: return 0;
+    case 383: case 481: case 483: case 485: {
+      // BootLog shows wifid/wifip2pd repeatedly sending these SET types; their exact
+      // Apple80211 semantics are unknown. hakios.apple80211.c accepts the same numeric
+      // types as no-ops. Keep one counter per type (first 32, then every 64th) so a
+      // rare type cannot be hidden by a frequent one; this does not create a control
+      // session or fix the ctl=0/0 / -107 path.
+      static unsigned ignored383, ignored481, ignored483, ignored485;
+      unsigned *count = &ignored383;
+      if (type == 481) count = &ignored481;
+      else if (type == 483) count = &ignored483;
+      else if (type == 485) count = &ignored485;
+      if (*count < 32 || (*count % 64) == 0)
+        log(6, "wifi-net: ignoring unknown SET type %d len %u val %d (no-op, type_count=%u)",
+            type, rq.req_len, rq.req_val, *count + 1);
+      ++*count;
+      return 0;
+    }
+    case 365: {
+      // Seen once from wifid (set len 0 val 0); not in hakios.apple80211.c no-op list
+      // and semantics unknown. Keep EOPNOTSUPP, but log it explicitly.
+      static unsigned said365;
+      if (said365++ < 8)
+        log(6, "wifi-net: unknown SET type 365 len %u val %d rejected (EOPNOTSUPP)",
+            rq.req_len, rq.req_val);
+      return EOPNOTSUPP;
+    }
     case kAbortScan: if (gCachedScan) thread_call_cancel(gCachedScan); on_scan_done(); return 0;
     default: return EOPNOTSUPP;
     }
@@ -1237,9 +1263,27 @@ errno_t if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
     apple80211req *rq = static_cast<apple80211req *>(data);
     if (ifp != kKernelRequest) rq->req_kernel = 0;   // the caller of an ioctl owns those bytes
     const uint32_t len = rq->req_len; const int32_t val = rq->req_val;
+    const int type = rq->req_type;
+    static uint32_t reqSeq;
+    static uint64_t lastReqDoneMs;
+    const uint32_t seq = __atomic_add_fetch(&reqSeq, 1u, __ATOMIC_RELAXED);
+    const uint64_t t0 = continuous_ms();
+    const uint64_t prevDone = __atomic_load_n(&lastReqDoneMs, __ATOMIC_RELAXED);
+    const uint64_t gapMs = (prevDone && t0 >= prevDone) ? (t0 - prevDone) : 0ULL;
+    const bool isGap = (gapMs >= 5000ULL);
+    if (seq <= 30u || isGap) {
+      char pn[32] = {}; int pid = proc_selfpid(); proc_name(pid, pn, sizeof pn);
+      log(6, "wifi-net: enter #%u [%s:%d]: %s type %d %s len %u val %d gap %llums",
+          seq, pn[0] ? pn : "?", pid, ifp == kKernelRequest ? "uc" : "ioctl",
+          type, cmd == SIOCSA80211 ? "set" : "get", len, val,
+          static_cast<unsigned long long>(gapMs));
+    }
     int e = apple80211(cmd == SIOCSA80211, *rq);
+    const uint64_t t1 = continuous_ms();
+    const uint64_t dtMs = (t1 >= t0) ? (t1 - t0) : 0ULL;
+    __atomic_store_n(&lastReqDoneMs, t1, __ATOMIC_RELAXED);
     // every request with its answer, for the first few hundred; then a type's first one only
-    static unsigned shown; const int type = rq->req_type; const bool first = type >= 0 && type < 256 && !(gLogged[type / 32] & (1u << (type % 32)));
+    static unsigned shown; const bool first = type >= 0 && type < 256 && !(gLogged[type / 32] & (1u << (type % 32)));
     if (type >= 0 && type < 256) gLogged[type / 32] |= 1u << (type % 32);
     const bool joinState = type == kAssociate || type == kAssociateResult || type == kAuthType || type == kState || type == kDisassociate;
     if (joinState) {
@@ -1250,7 +1294,14 @@ errno_t if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
     }
     // (uc: through the interface's user client, which hands the caller this result; ioctl: the caller sees -1 and errno)
     static unsigned curNetMiss; const bool noisyMiss = (type == kCurrentNetwork && e == ENOENT && ++curNetMiss > 3);
-    if (!noisyMiss && (shown < 300 || first || joinState)) { ++shown; char pn[32] = {}; int pid = proc_selfpid(); proc_name(pid, pn, sizeof pn); log(6, "wifi-net: request %u [%s:%d]: %s type %d %s len %u val %d -> %d (len %u val %d)", shown, pn[0] ? pn : "?", pid, ifp == kKernelRequest ? "uc" : "ioctl", type, cmd == SIOCSA80211 ? "set" : "get", len, val, e, rq->req_len, rq->req_val); }
+    const bool isSlow = (dtMs >= 50ULL);
+    if ((!noisyMiss && (shown < 300 || first || joinState)) || isSlow || isGap) {
+      ++shown; char pn[32] = {}; int pid = proc_selfpid(); proc_name(pid, pn, sizeof pn);
+      log(6, "wifi-net: request %u [%s:%d]: %s type %d %s len %u val %d -> %d (len %u val %d) dt=%llums gap=%llums",
+          shown, pn[0] ? pn : "?", pid, ifp == kKernelRequest ? "uc" : "ioctl",
+          type, cmd == SIOCSA80211 ? "set" : "get", len, val, e, rq->req_len, rq->req_val,
+          static_cast<unsigned long long>(dtMs), static_cast<unsigned long long>(gapMs));
+    }
     return e;
   }
   case SIOCGIFMEDIA: {
@@ -1271,26 +1322,26 @@ errno_t if_ioctl(ifnet_t ifp, unsigned long cmd, void *data) {
 }  // namespace
 #if !SHENG_WIFI_ETHERNET
 
-class PeridotWifiController : public IOService { OSDeclareDefaultStructors(PeridotWifiController); };
-OSDefineMetaClassAndStructors(PeridotWifiController, IOService);
-class PeridotNetworkInterface : public IOService { OSDeclareDefaultStructors(PeridotNetworkInterface); };
-OSDefineMetaClassAndStructors(PeridotNetworkInterface, IOService);
+class IO80211Controller : public IOService { OSDeclareDefaultStructors(IO80211Controller); };
+OSDefineMetaClassAndStructors(IO80211Controller, IOService);
+class IONetworkInterface : public IOService { OSDeclareDefaultStructors(IONetworkInterface); };
+OSDefineMetaClassAndStructors(IONetworkInterface, IOService);
 // The system's network configuration and wireless daemon tell a wireless interface by its class name.
-class PeridotWifiInterface : public PeridotNetworkInterface {
-  OSDeclareDefaultStructors(PeridotWifiInterface);
+class IO80211Interface : public IONetworkInterface {
+  OSDeclareDefaultStructors(IO80211Interface);
  public:
   IOReturn newUserClient(task_t, void *, UInt32 type, OSDictionary *, IOUserClient **) APPLE_KEXT_OVERRIDE {
-    static unsigned said; if (said++ < 8) { char pn[32] = {}; int pid = proc_selfpid(); proc_name(pid, pn, sizeof pn); log(6, "wifi-net: PeridotWifiInterface::newUserClient type %u [%s:%d]: none offered", static_cast<unsigned>(type), pn[0] ? pn : "?", pid); }
+    static unsigned said; if (said++ < 8) { char pn[32] = {}; int pid = proc_selfpid(); proc_name(pid, pn, sizeof pn); log(6, "wifi-net: IO80211Interface::newUserClient type %u [%s:%d]: none offered", static_cast<unsigned>(type), pn[0] ? pn : "?", pid); }
     return kIOReturnUnsupported;
   }
 };
-OSDefineMetaClassAndStructors(PeridotWifiInterface, PeridotNetworkInterface);
+OSDefineMetaClassAndStructors(IO80211Interface, IONetworkInterface);
 
 // The network configuration's interface namer waits for a service of this class, opens it and only then publishes that IOKit is quiet;
 // everything that lists interfaces (the wireless daemon among them) waits for that. Interfaces here are named when they are made, so the
 // commands it sends (as properties of its connection) are only logged.
-class PeridotNetworkStackUserClient : public IOUserClient {
-  OSDeclareDefaultStructors(PeridotNetworkStackUserClient);
+class IONetworkStackUserClient : public IOUserClient {
+  OSDeclareDefaultStructors(IONetworkStackUserClient);
  public:
   IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE {
     static unsigned said;
@@ -1303,12 +1354,12 @@ class PeridotNetworkStackUserClient : public IOUserClient {
   }
   IOReturn clientClose() APPLE_KEXT_OVERRIDE { terminate(); return kIOReturnSuccess; }
 };
-OSDefineMetaClassAndStructors(PeridotNetworkStackUserClient, IOUserClient);
-class PeridotNetworkStack : public IOService {
-  OSDeclareDefaultStructors(PeridotNetworkStack);
+OSDefineMetaClassAndStructors(IONetworkStackUserClient, IOUserClient);
+class IONetworkStack : public IOService {
+  OSDeclareDefaultStructors(IONetworkStack);
  public:
   IOReturn newUserClient(task_t task, void *security, UInt32 type, OSDictionary *, IOUserClient **handler) APPLE_KEXT_OVERRIDE {
-    PeridotNetworkStackUserClient *client = OSTypeAlloc(PeridotNetworkStackUserClient);
+    IONetworkStackUserClient *client = OSTypeAlloc(IONetworkStackUserClient);
     if (!client || !client->initWithTask(task, security, type)) { OSSafeReleaseNULL(client); return kIOReturnNoMemory; }
     if (!client->attach(this)) { client->release(); return kIOReturnError; }
     if (!client->start(this)) { client->detach(this); client->release(); return kIOReturnError; }
@@ -1316,7 +1367,7 @@ class PeridotNetworkStack : public IOService {
     *handler = client; return kIOReturnSuccess;
   }
 };
-OSDefineMetaClassAndStructors(PeridotNetworkStack, IOService);
+OSDefineMetaClassAndStructors(IONetworkStack, IOService);
 
 namespace {
 
@@ -1357,14 +1408,14 @@ void publish_registry(const char *ifname) {
     return;
   }
   IOService *platform = IOService::getPlatform();
-  if (PeridotNetworkStack *stack = OSTypeAlloc(PeridotNetworkStack)) {
+  if (IONetworkStack *stack = OSTypeAlloc(IONetworkStack)) {
     if (!stack->init() || !publish(stack, platform, "IONetworkStack")) log(3, "wifi-net: the network stack service did not start"); else stack->release(); }
-  PeridotWifiController *controller = OSTypeAlloc(PeridotWifiController);
-  PeridotWifiInterface *wlan = OSTypeAlloc(PeridotWifiInterface);
+  IO80211Controller *controller = OSTypeAlloc(IO80211Controller);
+  IO80211Interface *wlan = OSTypeAlloc(IO80211Interface);
   if (!platform || !controller || !wlan || !controller->init() || !wlan->init()) { OSSafeReleaseNULL(controller); OSSafeReleaseNULL(wlan); log(3, "wifi-net: registry objects not made"); return; }
   if (OSData *mac = OSData::withBytes(gMac, 6)) { controller->setProperty("IOMACAddress", mac); mac->release(); }
   controller->setProperty("IOBuiltin", true);
-  controller = static_cast<PeridotWifiController *>(publish(controller, platform, "ShengWLANController"));
+  controller = static_cast<IO80211Controller *>(publish(controller, platform, "ShengWLANController"));
   if (!controller) { wlan->release(); log(3, "wifi-net: the controller did not start"); return; }
   wlan->setProperty("IOInterfaceName", ifname); wlan->setProperty("BSD Name", ifname); wlan->setProperty("IOInterfaceNamePrefix", "en");
   if (OSNumber *n = OSNumber::withNumber(static_cast<unsigned long long>(IFT_ETHER), 32)) { wlan->setProperty("IOInterfaceType", n); n->release(); }
@@ -1473,6 +1524,7 @@ void log_busy() {
 
 // While joined, every 10 s: the address, the packet counts and the kinds of traffic (whoever made the join).
 void trafficLog(void *, wait_result_t) {
+  thread_set_thread_name(current_thread(), "peridot-wifi-txlog");
   uint32_t diagnostics = 0; PE_parse_boot_argn("log-wifi", &diagnostics, sizeof diagnostics);
   for (unsigned second = 1;; ++second) {
     IOSleep(1000); nw_wifi_status st; nw_wifi_status_get(&st);
@@ -1523,6 +1575,7 @@ void trafficLog(void *, wait_result_t) {
 // Unattended testing: when the firmware container holds a file named join.txt (the network name on the first line, the key on the second) the
 // board joins that network by itself once a scan has found it, with the call the wireless daemon's join makes. Without the file nothing happens.
 void autoJoin(void *, wait_result_t) {
+  thread_set_thread_name(current_thread(), "peridot-wifi-autojoin");
   char ssid[33] = {}, psk[65] = {};
   const uint8_t *file = nullptr; size_t length = 0;
   if (sheng_wifi_file("join.txt", &file, &length) || !file || !length) { thread_terminate(current_thread()); return; }

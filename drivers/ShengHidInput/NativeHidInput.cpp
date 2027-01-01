@@ -364,15 +364,15 @@ class NativeHidInput : public IOHIDDevice {
                 ++slot;++downCount;
             }
         }
-        __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
         if(downCount>=2)edge::native_touch_hid_multi[0]=edge::native_touch_hid_multi[0]+1;
         if(downCount>edge::native_touch_hid_multi[1])edge::native_touch_hid_multi[1]=downCount;
-        if(!slot){self->lastSeq=before;self->touchRetry=false;return;}
+        if(!slot){__atomic_store_n(&self->hasActiveSlots,0u,__ATOMIC_RELEASE);self->lastSeq=before;self->touchRetry=false;return;}
         report[1+TOUCH_FINGERS*6]=(unsigned char)slot;
         IOBufferMemoryDescriptor *buffer=IOBufferMemoryDescriptor::withBytes(report,sizeof(report),kIODirectionNone);
         IOReturn result=buffer?self->submitReport(buffer):kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
         if(result==kIOReturnSuccess) {
+            __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
             self->lastSeq=before;
             self->touchRetry=false;
             for(unsigned j=0;j<TOUCH_FINGERS;++j) {

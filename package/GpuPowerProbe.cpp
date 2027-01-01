@@ -2239,6 +2239,8 @@ void gpuDcvsThread(void *, wait_result_t) {
     const unsigned kGpuTop = gDcvsOpps.top;
     const uint32_t *kGpuMHz = gDcvsOpps.mhz;
     unsigned floor = bootArg("gpu-dcvs-min", 3);
+    unsigned shengFloor = 0;
+    if (PE_parse_boot_argn("sheng-gpu-dcvs-min", &shengFloor, sizeof shengFloor)) floor = shengFloor;
     if (floor < 1) floor = 1;
     if (floor > kGpuTop) floor = kGpuTop;
     io.write32(io.cookie, ShengGmuCore, kGmuReg(0x23b0e), 0xff000000u);
@@ -2386,8 +2388,11 @@ void gpuDcvsThread(void *, wait_result_t) {
 }
 void startGpuDcvs() {
     if(!gDcvsOpps.load(gStartup)) {IOLog("UKE DCVS: invalid GMU OPP table; governor not started\n");return;}
+    unsigned floorArg = bootArg("gpu-dcvs-min", 3);
+    unsigned shengFloor = 0;
+    if (PE_parse_boot_argn("sheng-gpu-dcvs-min", &shengFloor, sizeof shengFloor)) floorArg = shengFloor;
     IOLog("UKE DCVS: levels=%u floor=%uMHz top=%uMHz boot-level=%u\n",gDcvsOpps.top,
-        gDcvsOpps.mhz[gDcvsOpps.clamp(bootArg("sheng-gpu-dcvs-min",3))],gDcvsOpps.mhz[gDcvsOpps.top],native_gpu_perf_vote[0]);
+        gDcvsOpps.mhz[gDcvsOpps.clamp(floorArg)],gDcvsOpps.mhz[gDcvsOpps.top],native_gpu_perf_vote[0]);
 #if PERIDOT_UKE_IOKIT_PHASES
     if(bootArg("sheng-diag",0)!=2 && bootArg("sheng-diag",0)!=4 && bootArg("sheng-gpu-trace",0)==1 && &uke_gpu_iokit_hook)uke_gpu_iokit_hook=gpuIoKitPhase;
 #endif

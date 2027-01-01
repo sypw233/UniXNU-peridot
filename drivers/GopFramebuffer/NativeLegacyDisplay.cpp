@@ -1118,6 +1118,9 @@ class NativeLegacyDisplay;
 static NativeLegacyDisplay *gDirectDisplay=nullptr;
 static IOLock *gSnapshotLock=nullptr;
 extern "C" void native_legacy_direct_snapshot(void);
+extern "C" { volatile uint32_t native_legacy_snap_step; volatile uint32_t native_legacy_snap_diag[8]; }
+extern "C" void native_legacy_snap_info(uint32_t outDiag[8]);
+extern "C" int native_legacy_capture_rgb565(uint8_t *dst, uint32_t cap, uint32_t reqH, uint32_t *outW, uint32_t *outH, uint32_t outDiag[8]);
 class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     OSDeclareDefaultStructors(NativeLegacyDisplay)
     IOMemoryMap *bootMapping=nullptr;
@@ -1904,6 +1907,123 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     // The diagnostic screenshot reads the boot memory, which the display no longer scans: draw the surface on screen into it (rows of the
     // visible width) so the picture shows what the panel shows.
     friend void native_legacy_direct_snapshot(void);
+    friend void native_legacy_snap_info(uint32_t outDiag[8]);
+    friend int native_legacy_capture_rgb565(uint8_t *dst, uint32_t cap, uint32_t reqH, uint32_t *outW, uint32_t *outH, uint32_t outDiag[8]);
+    void fillSnapDiag(uint32_t out[8]) const {
+        out[0] = directOn ? 1u : 0u;
+        out[1] = directBoot ? 1u : 0u;
+        out[2] = static_cast<uint32_t>(shownSlot);
+        out[3] = ml ? 1u : 0u;
+        out[4] = shownStride;
+        uint32_t lm = 0u, ub = 0u, fmt = 0u;
+        if (ml) {
+            for (unsigned l = 0; l < native_dpu::kMaxLayers; ++l)
+                if (ml->curLayerState[l].active) lm |= (1u << l);
+            ub = ml->curLayerState[0].ubwc.active ? 1u : 0u;
+            fmt = ml->curLayerState[0].format;
+            if (shownSlot >= 0 && shownSlot < int(MultiLayerState::kMaxSlots) && ml->slots[shownSlot].ubwc.active) ub |= 2u;
+        } else if (shownSlot >= 0 && shownSlot < int(kDirectSlots)) {
+            ub = directSlots[shownSlot].ubwc.active ? 3u : 0u;
+            lm = 1u;
+        }
+        out[5] = lm; out[6] = ub; out[7] = fmt;
+    }
+    int captureRgb565Locked(uint8_t *dst, uint32_t cap, uint32_t reqH, uint32_t *outW, uint32_t *outH, uint32_t outDiag[8]) {
+        __atomic_store_n(&native_legacy_snap_step, 3u, __ATOMIC_RELEASE);
+        IOWorkLoop *loop = getWorkLoop();
+        if (!loop) return -2;
+        struct CapArgs {
+            NativeLegacyDisplay *display;
+            IOMemoryDescriptor *source;
+            uint32_t width, height, srcStride;
+            uint32_t diag[8];
+            int err;
+        } args = { this, nullptr, 0, 0, 0, {}, -3 };
+        auto beginAction = [](OSObject *, void *a0, void *, void *, void *) -> IOReturn {
+            __atomic_store_n(&native_legacy_snap_step, 4u, __ATOMIC_RELEASE);
+            auto *a = static_cast<CapArgs *>(a0);
+            NativeLegacyDisplay *d = a->display;
+            d->fillSnapDiag(a->diag);
+            if (!d->directOn || d->directBoot || d->shownSlot < 0 || !d->shownStride) { a->err = -3; return kIOReturnSuccess; }
+            uint32_t width = 0, height = 0; d->getDisplayDimensions(&width, &height);
+            IOMemoryDescriptor *source = nullptr;
+            if (d->ml) {
+                if (!d->ml->curLayerState[0].active) { a->err = -5; return kIOReturnSuccess; }
+                const auto &s0 = d->ml->curLayerState[0];
+                if (s0.ubwc.active) { a->err = -4; return kIOReturnSuccess; }
+                if (d->shownSlot >= int(MultiLayerState::kMaxSlots) || d->ml->slots[d->shownSlot].ubwc.active) { a->err = -4; return kIOReturnSuccess; }
+                if (s0.video.enabled() || !nativeBgra(s0.format, 0)) { a->err = -6; return kIOReturnSuccess; }
+                source = d->ml->slots[d->shownSlot].memory;
+            } else {
+                if (d->shownSlot >= int(kDirectSlots) || d->directSlots[d->shownSlot].ubwc.active) { a->err = -4; return kIOReturnSuccess; }
+                source = d->directSlots[d->shownSlot].memory;
+            }
+            if (!source || width < 2 || height < 2 || uint64_t(width) * 4u > 16384u) { a->err = -7; return kIOReturnSuccess; }
+            if (!d->snapshotPin.begin(d->shownSlot, source)) { a->err = -8; return kIOReturnSuccess; }
+            source->retain();
+            a->source = source; a->width = width; a->height = height; a->srcStride = d->shownStride; a->err = 0;
+            return kIOReturnSuccess;
+        };
+        loop->runAction(beginAction, this, &args);
+        __atomic_store_n(&native_legacy_snap_step, 5u, __ATOMIC_RELEASE);
+        for (unsigned i = 0; i < 8; ++i) { native_legacy_snap_diag[i] = args.diag[i]; if (outDiag) outDiag[i] = args.diag[i]; }
+        if (args.err != 0 || !args.source) return args.err ? args.err : -3;
+        uint32_t oh = reqH;
+        if (oh < 160u) oh = 160u;
+        if (oh > args.height) oh = args.height;
+        uint32_t ow = (uint32_t)((uint64_t)args.width * oh / args.height);
+        if (ow == 0u || (uint64_t)ow * oh * 2u > cap) {
+            auto errEnd = [](OSObject *owner, void *, void *, void *, void *) -> IOReturn {
+                (void)static_cast<NativeLegacyDisplay *>(owner)->snapshotPin.end(); return kIOReturnSuccess;
+            };
+            loop->runAction(errEnd, this); args.source->release(); return -9;
+        }
+        uint8_t *rowBuf = static_cast<uint8_t *>(IOMallocData(16384u));
+        int rc = 0;
+        const uint64_t rowBytes = uint64_t(args.width) * 4u;
+        if (!rowBuf) {
+            rc = -10;
+        } else {
+            __atomic_store_n(&native_legacy_snap_step, 6u, __ATOMIC_RELEASE);
+            for (uint32_t y = 0; y < oh; ++y) {
+                uint32_t sy = (uint32_t)((uint64_t)y * args.height / oh);
+                if (args.source->readBytes(uint64_t(sy) * args.srcStride, rowBuf, rowBytes) != rowBytes) { rc = -11; break; }
+                const uint32_t *src = reinterpret_cast<const uint32_t *>(rowBuf);
+                uint8_t *outRow = dst + (size_t)y * ow * 2u;
+                for (uint32_t x = 0; x < ow; ++x) {
+                    uint32_t sx = (uint32_t)((uint64_t)x * args.width / ow);
+                    uint32_t bgra = src[sx];
+                    uint16_t px = (uint16_t)((((bgra >> 19) & 31u) << 11) | (((bgra >> 10) & 63u) << 5) | ((bgra >> 3) & 31u));
+                    outRow[x * 2u] = (uint8_t)(px & 0xffu);
+                    outRow[x * 2u + 1u] = (uint8_t)(px >> 8);
+                }
+            }
+            IOFreeData(rowBuf, 16384u);
+            __atomic_store_n(&native_legacy_snap_step, 7u, __ATOMIC_RELEASE);
+        }
+        auto endAction = [](OSObject *owner, void *, void *, void *, void *) -> IOReturn {
+            auto *d = static_cast<NativeLegacyDisplay *>(owner);
+            const auto rel = d->snapshotPin.end();
+            if (rel.retireRequest) {
+                const auto *req = static_cast<const OriginalLegacySwapRequest *>(rel.retireRequest);
+                const bool retired = d->retireSwap(req, true, rel.retireTime);
+                if (!retired) d->removeValidated(req);
+                if (d->stagedRequest) { if (d->stagedReady) d->flipStagedNow(); }
+                else {
+                    d->transferred = false; d->timedKickDeferred = false;
+                    const auto *head = d->pendingSwapRequest();
+                    if (retired || (head && head != req)) d->kickSwapQueue();
+                }
+            } else if (rel.rekick && !d->transferred) { d->kickSwapQueue(); }
+            return kIOReturnSuccess;
+        };
+        __atomic_store_n(&native_legacy_snap_step, 8u, __ATOMIC_RELEASE);
+        loop->runAction(endAction, this);
+        args.source->release();
+        __atomic_store_n(&native_legacy_snap_step, 9u, __ATOMIC_RELEASE);
+        if (rc == 0) { if (outW) *outW = ow; if (outH) *outH = oh; }
+        return rc;
+    }
     void snapshotLocked() {
         IOWorkLoop *loop=getWorkLoop();
         if(!loop)return;
@@ -4859,11 +4979,33 @@ extern "C" void native_dpu_scanout_released(void) {
     if(&native_adreno_scanout_released)native_adreno_scanout_released();
 }
 extern "C" void native_legacy_direct_snapshot(void) {
+    __atomic_store_n(&native_legacy_snap_step, 1u, __ATOMIC_RELEASE);
     IOLock *lock=__atomic_load_n(&gSnapshotLock,__ATOMIC_ACQUIRE);
     if(!lock)return;
     IOLockLock(lock);
+    __atomic_store_n(&native_legacy_snap_step, 2u, __ATOMIC_RELEASE);
     if(NativeLegacyDisplay *d=__atomic_load_n(&gDirectDisplay,__ATOMIC_ACQUIRE))d->snapshotLocked();
     IOLockUnlock(lock);
+    __atomic_store_n(&native_legacy_snap_step, 9u, __ATOMIC_RELEASE);
+}
+extern "C" void native_legacy_snap_info(uint32_t outDiag[8]) {
+    if (!outDiag) return;
+    for (unsigned i = 0; i < 8; ++i) outDiag[i] = 0u;
+    if (NativeLegacyDisplay *d = __atomic_load_n(&gDirectDisplay, __ATOMIC_ACQUIRE)) d->fillSnapDiag(outDiag);
+}
+extern "C" int native_legacy_capture_rgb565(uint8_t *dst, uint32_t cap, uint32_t reqH, uint32_t *outW, uint32_t *outH, uint32_t outDiag[8]) {
+    if (!dst || !outW || !outH) return -20;
+    __atomic_store_n(&native_legacy_snap_step, 1u, __ATOMIC_RELEASE);
+    IOLock *lock = __atomic_load_n(&gSnapshotLock, __ATOMIC_ACQUIRE);
+    if (!lock) return -21;
+    if (!IOLockTryLock(lock)) return -1;
+    __atomic_store_n(&native_legacy_snap_step, 2u, __ATOMIC_RELEASE);
+    int rc = -22;
+    if (NativeLegacyDisplay *d = __atomic_load_n(&gDirectDisplay, __ATOMIC_ACQUIRE)) {
+        rc = d->captureRgb565Locked(dst, cap, reqH, outW, outH, outDiag);
+    }
+    IOLockUnlock(lock);
+    return rc;
 }
 IOService *native_legacy_display_allocate(void) {return new NativeLegacyDisplay;}
 extern "C" void native_legacy_gpu_complete(void *display,int status) {if(display)static_cast<NativeLegacyDisplay *>(display)->gpuComplete(status);}

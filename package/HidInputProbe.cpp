@@ -22,6 +22,7 @@ extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
+extern "C" IOService *native_hid_power_key_allocate(void) __attribute__((weak_import));
 
 namespace {
 // Return a retained driver so it survives iterator teardown and concurrent detach.
@@ -107,7 +108,21 @@ char native_hid_input_registry[2048];
 char native_hid_input_props[1024];
 volatile uint32_t native_touch_hid_reports;
 
-void native_buttons_set_sink(void (*)(void *, uint32_t), void *) {}
+static void (*gButtonsSink)(void *, uint32_t) = nullptr;
+static void *gButtonsSinkCtx = nullptr;
+void native_buttons_set_sink(void (*sink)(void *, uint32_t), void *ctx) {
+    gButtonsSinkCtx = ctx;
+    __atomic_store_n(&gButtonsSink, sink, __ATOMIC_RELEASE);
+}
+int peridot_remote_button(uint32_t mask) {
+    void (*sink)(void *, uint32_t) = __atomic_load_n(&gButtonsSink, __ATOMIC_ACQUIRE);
+    if (!sink) return 0;
+    sink(gButtonsSinkCtx, mask);
+    return 1;
+}
+uint32_t peridot_remote_button_ready(void) {
+    return (__atomic_load_n(&gButtonsSink, __ATOMIC_ACQUIRE) != nullptr) ? 1u : 0u;
+}
 
 bool native_hid_input_requested(void)
 {
@@ -235,6 +250,20 @@ void hidProbeThread(void *, wait_result_t)
         printf("peridot-hid: touch digitizer started=%u\n", ok ? 1u : 0u);
     }
 
+    unsigned usbMode = 0;
+    unsigned usbPkey = 0;
+    PE_parse_boot_argn("peridot-usb", &usbMode, sizeof(usbMode));
+    PE_parse_boot_argn("peridot-usb-pkey", &usbPkey, sizeof(usbPkey));
+    /* Disabled by default until a matching IOHIDEventDriver personality exists (r12-r14 left IOHIDInterface busy=1). */
+    if (usbPkey == 1u && usbMode >= 3u && &native_hid_power_key_allocate) {
+        IOService *pkey = native_hid_power_key_allocate();
+        bool pok = false;
+        if (pkey && pkey->init() && pkey->attach(parent)) {
+            if (pkey->start(parent)) { pkey->registerService(); pok = true; }
+            else pkey->detach(parent);
+        }
+        printf("peridot-hid: consumer buttons started=%u\n", pok ? 1u : 0u);
+    }
     unsigned kbdHid = 0;
     PE_parse_boot_argn("offline-hid-input", &kbdHid, sizeof(kbdHid));
     if (kbdHid == 1) {

@@ -161,8 +161,12 @@ static void cpufreq_hw_init(void) {
     for (unsigned d = 0; d < 3u; ++d) {
         EpssWin &w = g_epss_dom[d];
         if (!epss_map(w, kEpssDomainBase[d])) continue;
-        w.enabled = epss_r32(w.va, kEpssRegEnable) & 1u;
-        w.preKHz = (epss_r32(w.va, kEpssRegDomainSt) & 0xffu) * kEpssXoKHz;
+        const uint32_t rawEn = epss_r32(w.va, kEpssRegEnable);
+        const uint32_t rawSt = epss_r32(w.va, kEpssRegDomainSt);
+        const uint32_t rawPs = epss_r32(w.va, kEpssRegPerfState);
+        const uint32_t rawDcvs = epss_r32(w.va, kEpssRegDcvsCtrl);
+        w.enabled = rawEn & 1u;
+        w.preKHz = (rawSt & 0xffu) * kEpssXoKHz;
         uint32_t pick_khz = 0, rows = 0, max_khz = 0;
         const uint32_t cap_khz = cap_override ? cap_override : kEpssCapKHz[d];
         int32_t lvl = epss_pick_level(w.va, true, cap_khz, &pick_khz, &rows, &max_khz);
@@ -191,8 +195,8 @@ static void cpufreq_hw_init(void) {
             w.voted = lvl;
             w.votedKHz = pick_khz;
         }
-        IOLog("peridot-gov: d%u en=%u rows=%u pre=%uMHz max=%uMHz voted=%d@%uMHz\n",
-              d, w.enabled, w.rows, w.preKHz / 1000u, w.maxNonTurboKHz / 1000u,
+        IOLog("peridot-gov: d%u rawEn=0x%x en=%u st=0x%x ps=0x%x dcvs=0x%x rows=%u pre=%uMHz max=%uMHz voted=%d@%uMHz\n",
+              d, rawEn, w.enabled, rawSt, rawPs, rawDcvs, w.rows, w.preKHz / 1000u, w.maxNonTurboKHz / 1000u,
               w.voted, w.votedKHz / 1000u);
     }
 

@@ -112,6 +112,7 @@ uint32_t gHudLogCol[kHudLogRows];
 char gHudAp[kHudLogRows][kHudCols + 1];
 uint32_t gHudApCount = 0;
 volatile uint32_t gHudBootDelaySec = 0;
+volatile uint32_t gHudDirty = 0;
 
 void pushHudLogLocked(const char *s, uint32_t color) {
     if (!s || !*s) return;
@@ -1163,7 +1164,7 @@ void platLog(int level, const char *line) {
         hasSubstr(line, "ath11k") || hasSubstr(line, "wmi") || hasSubstr(line, "scan") ||
         hasSubstr(line, "boot") || hasSubstr(line, "BOOT")) {
         logf("[ath11k:%d] %s\n", level, line);
-        updateWifiHud();
+        __atomic_store_n(&gHudDirty, 1u, __ATOMIC_RELEASE);
     }
 }
 
@@ -2039,6 +2040,21 @@ static void diagDumpWifiState(unsigned tag) {
         }
         m->release();
     }
+    unsigned pIfCnt = 0, pStkCnt = 0;
+    if (OSDictionary *m = IOService::serviceMatching("PeridotWifiInterface")) {
+        if (OSIterator *it = IOService::getMatchingServices(m)) {
+            while (it->getNextObject()) pIfCnt++;
+            it->release();
+        }
+        m->release();
+    }
+    if (OSDictionary *m = IOService::serviceMatching("PeridotNetworkStack")) {
+        if (OSIterator *it = IOService::getMatchingServices(m)) {
+            while (it->getNextObject()) pStkCnt++;
+            it->release();
+        }
+        m->release();
+    }
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     IORegistryEntry *wlan = IORegistryEntry::fromPath("/arm-io/wlan", gIODTPlane);
     OSData *cmac = chosen ? OSDynamicCast(OSData, chosen->getProperty("mac-address-wifi0")) : nullptr;
@@ -2050,8 +2066,8 @@ static void diagDumpWifiState(unsigned tag) {
     OSString *uuidStr = peProv ? OSDynamicCast(OSString, peProv->getProperty("IOPlatformUUID")) : nullptr;
     IOService *sroot = IOService::getServiceRoot();
     uint32_t busy = sroot ? sroot->getBusyState() : 999u;
-    logf("[wpss-diag] ioreg: IO80211If=%u IONetStack=%u chosen_mac=%u wlan_mac=%u ucid=%u cid=%u busy=%u uuid=%s\n",
-         ifCnt, stkCnt, cmac ? cmac->getLength() : 0u, wmac ? wmac->getLength() : 0u,
+    logf("[wpss-diag] ioreg: IO80211If=%u IONetStack=%u PeridotWifiIf=%u PeridotNetStack=%u chosen_mac=%u wlan_mac=%u ucid=%u cid=%u busy=%u uuid=%s\n",
+         ifCnt, stkCnt, pIfCnt, pStkCnt, cmac ? cmac->getLength() : 0u, wmac ? wmac->getLength() : 0u,
          ucid ? ucid->getLength() : 0u, cid ? cid->getLength() : 0u, busy,
          uuidStr ? uuidStr->getCStringNoCopy() : "null");
     if (chosen) chosen->release();
@@ -2169,7 +2185,9 @@ void ath11kWorker(void *, wait_result_t) {
     uint64_t nextPsRetryMs = 0ull;
     uint64_t nextHeartbeat = platNowMs() + 5000ull;
     uint64_t nextHudRefresh = platNowMs() + 500ull;
+    uint64_t nextHudMinRefresh = 0ull;
     uint64_t sliceStarted = platNowNs();
+    uint64_t busySinceNs = 0ull;
 
     for (;;) {
         drainAthInputs();
@@ -2205,8 +2223,11 @@ void ath11kWorker(void *, wait_result_t) {
             curWifiPs = 0u;
             peridot_wifi_ps_stats[1] = 0u;
         }
-        if (!dispOff && now >= nextHudRefresh) {
+        if (!dispOff && (now >= nextHudRefresh ||
+                         (__atomic_load_n(&gHudDirty, __ATOMIC_ACQUIRE) && now >= nextHudMinRefresh))) {
+            __atomic_store_n(&gHudDirty, 0u, __ATOMIC_RELEASE);
             nextHudRefresh = now + 1000ull;
+            nextHudMinRefresh = now + 250ull;
             checkSmmuFault();
             updateWifiHud();
         }
@@ -2567,12 +2588,137 @@ extern "C" int peridot_wifi_persist_clear(void) {
  * Cross-batch probes (ADSP, Battery, Backlight, Audio, Thermal, BT, Sensor, FastRPC, Iris,
  * MPSS) and platform hooks (slotSuccessWorker, peridotPonInit) are intentionally decoupled
  * from peridot_wpss_probe() so mainline bsd_init.c invokes each batch explicitly. */
+/* Independent IOKit busy-state diagnostic thread: does not depend on ath11k reaching stg=5.
+ * Walks gIOServicePlane and reports root busyState plus leaf busy IOService entries so that
+ * wait_for_IOKit_to_quiesce stalls can be attributed even when Wi-Fi never brings up en0. */
+namespace {
+
+void logIokitBusyLeaves(unsigned second) {
+    static bool quietSeen = false;
+    if (quietSeen) return;
+    IOService *root = IOService::getServiceRoot();
+    if (!root) {
+        logf("[iokit-busy] t=%us root=null\n", second);
+        return;
+    }
+    const UInt32 rootBusy = root->getBusyState();
+    if (!rootBusy) {
+        quietSeen = true;
+        logf("[iokit-busy] t=%us IOKit is quiet (root busy=0)\n", second);
+        return;
+    }
+    unsigned totalBusy = 0;
+    unsigned leafCount = 0;
+    logf("[iokit-busy] t=%us root busy=%u\n", second, static_cast<unsigned>(rootBusy));
+    if (IORegistryIterator *it = IORegistryIterator::iterateOver(gIOServicePlane, kIORegistryIterateRecursively)) {
+        while (OSObject *o = it->getNextObject()) {
+            IOService *svc = OSDynamicCast(IOService, o);
+            if (!svc) continue;
+            const UInt32 sb = svc->getBusyState();
+            if (!sb) continue;
+            totalBusy++;
+            bool busyChild = false;
+            if (OSIterator *ch = svc->getChildIterator(gIOServicePlane)) {
+                while (OSObject *c = ch->getNextObject()) {
+                    IOService *cs = OSDynamicCast(IOService, c);
+                    if (cs && cs->getBusyState()) {
+                        busyChild = true;
+                        break;
+                    }
+                }
+                ch->release();
+            }
+            if (busyChild) continue;
+            leafCount++;
+            if (leafCount <= 12u) {
+                IORegistryEntry *par = svc->getParentEntry(gIOServicePlane);
+                const char *nm = svc->getName();
+                const char *cls = svc->getMetaClass() ? svc->getMetaClass()->getClassName() : "?";
+                const char *pcls = (par && par->getMetaClass()) ? par->getMetaClass()->getClassName() : "null";
+                const char *pnm = par ? par->getName() : "null";
+                logf("[iokit-busy]   leaf#%u %s(%s) busy=%u state=0x%x inactive=%u parent=%s(%s)\n",
+                     leafCount, nm ? nm : "?", cls ? cls : "?",
+                     static_cast<unsigned>(sb), static_cast<unsigned>(svc->getState()),
+                     svc->isInactive() ? 1u : 0u,
+                     pnm ? pnm : "?", pcls ? pcls : "?");
+                if (second <= 60u && leafCount <= 4u) {
+                    unsigned cidx = 0;
+                    if (OSIterator *ch = svc->getChildIterator(gIOServicePlane)) {
+                        while (OSObject *c = ch->getNextObject()) {
+                            IOService *cs = OSDynamicCast(IOService, c);
+                            if (cidx++ < 8u) {
+                                IORegistryEntry *ce = OSDynamicCast(IORegistryEntry, c);
+                                const char *cnm = ce ? ce->getName() : "?";
+                                const char *ccls = (c && c->getMetaClass()) ? c->getMetaClass()->getClassName() : "?";
+                                logf("[iokit-busy]     child#%u %s(%s) busy=%u state=0x%x\n",
+                                     cidx, cnm ? cnm : "?", ccls ? ccls : "?",
+                                     cs ? static_cast<unsigned>(cs->getBusyState()) : 0u,
+                                     cs ? static_cast<unsigned>(cs->getState()) : 0u);
+                            }
+                        }
+                        ch->release();
+                    }
+                    unsigned clidx = 0;
+                    if (OSIterator *cl = svc->getClientIterator()) {
+                        while (OSObject *c = cl->getNextObject()) {
+                            if (clidx++ < 8u) {
+                                IORegistryEntry *ce = OSDynamicCast(IORegistryEntry, c);
+                                IOService *cs = OSDynamicCast(IOService, c);
+                                const char *cnm = ce ? ce->getName() : "?";
+                                const char *ccls = (c && c->getMetaClass()) ? c->getMetaClass()->getClassName() : "?";
+                                logf("[iokit-busy]     client#%u %s(%s) busy=%u state=0x%x\n",
+                                     clidx, cnm ? cnm : "?", ccls ? ccls : "?",
+                                     cs ? static_cast<unsigned>(cs->getBusyState()) : 0u,
+                                     cs ? static_cast<unsigned>(cs->getState()) : 0u);
+                            }
+                        }
+                        cl->release();
+                    }
+                    logf("[iokit-busy]     counts children=%u clients=%u\n", cidx, clidx);
+                }
+            }
+        }
+        it->release();
+    }
+    if (second <= 60u) {
+        IOService *pmrd = reinterpret_cast<IOService *>(IOService::getPMRootDomain());
+        logf("[iokit-busy]   pmrd=%p busy=%u state=0x%x\n",
+             pmrd, pmrd ? static_cast<unsigned>(pmrd->getBusyState()) : 0u,
+             pmrd ? static_cast<unsigned>(pmrd->getState()) : 0u);
+    }
+    logf("[iokit-busy] t=%us summary totalBusy=%u leaves=%u\n", second, totalBusy, leafCount);
+}
+
+void iokitBusyDiagThread(void *, wait_result_t) {
+    thread_set_thread_name(current_thread(), "peridot-iokit-busy-diag");
+    for (unsigned second = 1u; second <= 300u; ++second) {
+        IOSleep(1000);
+        if (second == 5u || second % 10u == 0u) {
+            logIokitBusyLeaves(second);
+        }
+    }
+    thread_terminate(current_thread());
+}
+
+}  // namespace
+
 extern "C" void peridot_wpss_probe(void) {
+    uint32_t busyDiag = 1u;
+    (void)PE_parse_boot_argn("peridot-busy-diag", &busyDiag, sizeof(busyDiag));
     uint32_t mode = 0;
-    if (PE_parse_boot_argn("peridot-wpss", &mode, sizeof(mode)) && mode != 0) {
+    const bool wpssOn = PE_parse_boot_argn("peridot-wpss", &mode, sizeof(mode)) && mode != 0;
+    if (wpssOn || busyDiag != 0u) {
         gWpssLogBuf = static_cast<char *>(IOMallocData(kWpssLogCap));
         if (gWpssLogBuf) gWpssLogBuf[0] = 0;
         gLogLock = IOLockAlloc();
+    }
+    if (busyDiag != 0u) {
+        thread_t bt = nullptr;
+        if (kernel_thread_start(iokitBusyDiagThread, nullptr, &bt) == KERN_SUCCESS && bt) {
+            thread_deallocate(bt);
+        }
+    }
+    if (wpssOn) {
         thread_t t = nullptr;
         if (kernel_thread_start(wpssWorker, nullptr, &t) == KERN_SUCCESS && t) {
             thread_deallocate(t);

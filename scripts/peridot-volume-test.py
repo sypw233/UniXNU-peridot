@@ -77,7 +77,7 @@ def check_target(adb):
     gpt = snapshot(adb, info)
     verify(adb, argparse.Namespace(plan=PLAN), info, gpt)
     require([(e['index'], e['start'], e['end']) for e in gpt.entries if e['name'] == 'unixnu']
-            == [(32, 55658240, 61949695)], 'wrong unixnu partition')
+            == [(32, 45172480, 61949695)], 'wrong unixnu partition')
     require(adb.shell('readlink -f /dev/block/by-name/unixnu') == NODE, 'wrong node')
     adb.shell('test -z "$(ls /sys/class/block/sda32/holders)" && '
               'test "$(cat /sys/class/block/sda32/dev)" = 259:16 && '
@@ -115,7 +115,7 @@ def main():
             adb.push(chunk, remote)
             off = start // MIB
             cmd = (f'set -e; test "$(readlink -f /dev/block/by-name/unixnu)" = {NODE}; '
-                   f'test "$(blockdev --getsize64 {NODE})" = 25769803776; '
+                   f'test "$(blockdev --getsize64 {NODE})" = 68719476736; '
                    f'test "$(sha256sum {remote} | cut -d" " -f1)" = {digest}; '
                    f'dd if={remote} of={NODE} bs=1048576 seek={off} count={count//MIB} conv=notrunc 2>/dev/null; '
                    f'sync; dd if={NODE} bs=1048576 skip={off} count={count//MIB} 2>/dev/null | sha256sum')

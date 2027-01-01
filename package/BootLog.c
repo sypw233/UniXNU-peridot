@@ -311,7 +311,8 @@ extern volatile uint64_t native_adreno_import_live[3 + 8 * 4] __attribute__((wea
 extern volatile uint32_t native_adreno_import_persistent[2] __attribute__((weak_import));
 extern volatile uint64_t native_adreno_import_fail_pa __attribute__((weak_import)), native_adreno_import_fail_offset __attribute__((weak_import));
 // What the reset probe and the autoreset attempt saw, for the [reset] section of the log.
-static char boot_log_reset_probe_text[240], boot_log_reset_result[120], boot_log_reset_mark[64], boot_log_reset_watchdog[120];
+char boot_log_reset_result[120];
+static char boot_log_reset_probe_text[240], boot_log_reset_mark[64], boot_log_reset_watchdog[120];
 // The kernel message buffer (bsd/sys/msgbuf.h); only these leading fields are read.
 struct boot_log_msgbuf {int msg_magic, msg_size, msg_bufx, msg_bufr; char *msg_bufc;};
 extern struct boot_log_msgbuf *msgbufp;
@@ -454,6 +455,9 @@ static void boot_log_heartbeat_configure(uint64_t boot_id, uint64_t blocks)
 // cache sync is intentionally unconditional so the last visible phase and
 // result survive an abrupt reset.  Failures are recorded only in the record's
 // flags and never alter the main writer's counters or committed header.
+// State trace for diagnosing stalls between sleep_begin and sleep_done:
+// 1=write_enter 2=sync_enter 3=emit_done
+volatile uint32_t boot_log_heartbeat_io_state;
 static void boot_log_heartbeat_emit(uint32_t phase, uint32_t round, unsigned now, uint32_t errors,
                                     uint32_t io_status, uint32_t stage)
 {
@@ -480,8 +484,11 @@ static void boot_log_heartbeat_emit(uint32_t phase, uint32_t round, unsigned now
   // cannot know its own result until after its write and sync complete.
   r->flags = __atomic_load_n(&boot_log_heartbeat_flags, __ATOMIC_RELAXED);
   r->crc32 = boot_log_heartbeat_crc(r, __builtin_offsetof(struct boot_log_heartbeat_record, crc32));
+  __atomic_store_n(&boot_log_heartbeat_io_state, 1u, __ATOMIC_RELEASE);
   const int wr = native_ufs_log_write(LogHeartbeatFirst + ((seq - 1u) & 1u), 1, boot_log_heartbeat_buffer);
+  __atomic_store_n(&boot_log_heartbeat_io_state, 2u, __ATOMIC_RELEASE);
   const int sy = native_ufs_log_sync();
+  __atomic_store_n(&boot_log_heartbeat_io_state, 3u, __ATOMIC_RELEASE);
   uint32_t flags = 0;
   if (wr != PERIDOT_UFS_IO_OK || sy != PERIDOT_UFS_IO_OK) {
     flags = (wr == PERIDOT_UFS_IO_OK ? 0u : (wr == PERIDOT_UFS_IO_BUSY ? 1u : 2u));
@@ -2470,6 +2477,24 @@ static void writer(void *arg, wait_result_t result) {
       if (errors >= LogMaxErrors) {
         boot_log_state = 3;
         boot_log_phase_set(LogPhaseStopped, boot_log_rounds, now, boot_log_errors);
+        while (autoreset) {
+          const unsigned rnow = (unsigned)((log_ticks() - start) / f);
+          snprintf(boot_log_autoreset_text, sizeof boot_log_autoreset_text,
+                   "armed=%us probe_ok=%d tried=%d tried_at=%us held=%u now=%us (stopped: slot write err)",
+                   autoreset, reset_ok, reset_tried, reset_tried_at, reset_held, rnow);
+          if (rnow >= autoreset && (!reset_tried || rnow >= reset_tried_at + 30u)) {
+            reset_tried = 1; reset_tried_at = rnow;
+            if (!reset_ok && &boot_reset_probe) reset_ok = boot_reset_probe(boot_log_reset_probe_text, sizeof boot_log_reset_probe_text) == 0;
+            if (!reset_ok) strlcpy(boot_log_reset_result, "autoreset skipped: no writable cell", sizeof boot_log_reset_result);
+            else {
+              int rc = boot_reset_bootloader(boot_log_reset_result, sizeof boot_log_reset_result);
+              char tail[24]; snprintf(tail, sizeof tail, " (returned %d)", rc);
+              strlcat(boot_log_reset_result, tail, sizeof boot_log_reset_result);
+            }
+          }
+          IOSleep(LogPeriodMs);
+          boot_log_heartbeat_sleep(next_round, rnow, boot_log_errors, LogHeartbeatStageSleepDone);
+        }
         return;
       }
       if (autoreset && now >= autoreset && !reset_tried) ++reset_held;
@@ -2516,6 +2541,24 @@ static void writer(void *arg, wait_result_t result) {
       if (errors >= LogMaxErrors) {
         boot_log_state = 3;
         boot_log_phase_set(LogPhaseStopped, boot_log_rounds, now, boot_log_errors);
+        while (autoreset) {
+          const unsigned rnow = (unsigned)((log_ticks() - start) / f);
+          snprintf(boot_log_autoreset_text, sizeof boot_log_autoreset_text,
+                   "armed=%us probe_ok=%d tried=%d tried_at=%us held=%u now=%us (stopped: hdr write err)",
+                   autoreset, reset_ok, reset_tried, reset_tried_at, reset_held, rnow);
+          if (rnow >= autoreset && (!reset_tried || rnow >= reset_tried_at + 30u)) {
+            reset_tried = 1; reset_tried_at = rnow;
+            if (!reset_ok && &boot_reset_probe) reset_ok = boot_reset_probe(boot_log_reset_probe_text, sizeof boot_log_reset_probe_text) == 0;
+            if (!reset_ok) strlcpy(boot_log_reset_result, "autoreset skipped: no writable cell", sizeof boot_log_reset_result);
+            else {
+              int rc = boot_reset_bootloader(boot_log_reset_result, sizeof boot_log_reset_result);
+              char tail[24]; snprintf(tail, sizeof tail, " (returned %d)", rc);
+              strlcat(boot_log_reset_result, tail, sizeof boot_log_reset_result);
+            }
+          }
+          IOSleep(LogPeriodMs);
+          boot_log_heartbeat_sleep(next_round, rnow, boot_log_errors, LogHeartbeatStageSleepDone);
+        }
         return;
       }
       if (autoreset && now >= autoreset && !reset_tried) ++reset_held;
@@ -2565,7 +2608,7 @@ static void writer(void *arg, wait_result_t result) {
     snprintf(boot_log_autoreset_text, sizeof boot_log_autoreset_text,
              "armed=%us probe_ok=%d tried=%d tried_at=%us held_by_write_errors=%u diag_export_at=%us diag_full=%u log_sync=%u now=%us",
              autoreset, reset_ok, reset_tried, reset_tried_at, reset_held, diag_at, diag_full, log_sync, now);
-    if (autoreset && now >= autoreset && !reset_tried) {
+    if (autoreset && now >= autoreset && (!reset_tried || now >= reset_tried_at + 30u)) {
       reset_tried = 1; reset_tried_at = now;
       if (!reset_ok) strlcpy(boot_log_reset_result, "autoreset skipped: the probe found no writable cell", sizeof boot_log_reset_result);
       else {

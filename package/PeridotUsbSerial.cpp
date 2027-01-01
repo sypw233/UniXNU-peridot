@@ -11,12 +11,44 @@
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
+#include <sys/vnode.h>
+#include <sys/uio.h>
+#include <sys/fcntl.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
 #include "PeridotAudioAbi.h"
 
 extern "C" {
 int usb_snprintf(char *, size_t, const char *, ...) __asm("_snprintf");
+int usb_vsnprintf(char *, size_t, const char *, va_list) __asm("_vsnprintf");
+int vnode_setsize(vnode_t vp, off_t size, int ioflag, vfs_context_t ctx);
+extern volatile uint32_t native_gop_ready __attribute__((weak_import));
+extern volatile uint64_t native_gop_virtual __attribute__((weak_import));
+extern volatile uint64_t native_legacy_gop_physical __attribute__((weak_import));
+extern volatile uint64_t native_legacy_gop_bytes __attribute__((weak_import));
+extern volatile uint32_t native_legacy_gop_width __attribute__((weak_import));
+extern volatile uint32_t native_legacy_gop_height __attribute__((weak_import));
+extern volatile uint64_t native_legacy_gop_virtual __attribute__((weak_import));
+extern void native_legacy_direct_snapshot(void) __attribute__((weak_import));
+extern volatile uint32_t native_legacy_snap_step __attribute__((weak_import));
+extern volatile uint32_t native_legacy_swap_accepted_count __attribute__((weak_import));
+extern volatile uint32_t native_legacy_swap_rejected_count __attribute__((weak_import));
+extern volatile uint32_t native_legacy_rej_reason __attribute__((weak_import));
+extern volatile uint64_t native_legacy_swap_timeouts __attribute__((weak_import));
+extern volatile uint64_t native_legacy_early_retires __attribute__((weak_import));
+extern volatile uint64_t native_legacy_early_failures __attribute__((weak_import));
+extern volatile uint32_t boot_log_phase __attribute__((weak_import));
+extern volatile uint32_t boot_log_phase_round __attribute__((weak_import));
+extern volatile uint32_t boot_log_phase_uptime __attribute__((weak_import));
+extern volatile uint32_t boot_log_phase_errors __attribute__((weak_import));
+extern volatile uint32_t native_legacy_snap_diag[8] __attribute__((weak_import));
+extern void native_legacy_snap_info(uint32_t outDiag[8]) __attribute__((weak_import));
+extern int native_legacy_capture_rgb565(uint8_t *dst, uint32_t cap, uint32_t reqH, uint32_t *outW, uint32_t *outH, uint32_t outDiag[8]) __attribute__((weak_import));
+extern int peridot_remote_touch(int down, int x, int y) __attribute__((weak_import));
+extern uint32_t peridot_remote_touch_ready(void) __attribute__((weak_import));
+extern int peridot_remote_button(uint32_t mask) __attribute__((weak_import));
+extern uint32_t peridot_remote_button_ready(void) __attribute__((weak_import));
 void native_hid_hud_set_line(unsigned idx, const char *text, uint32_t bgraColor) __attribute__((weak_import));
 
 struct UsbMsgBuf {
@@ -206,6 +238,14 @@ extern volatile int native_audio_hal_status __attribute__((weak_import));
 extern volatile void *native_audio_diag_ptr __attribute__((weak_import));
 extern uint32_t peridot_audio_log_dump(char *out, uint32_t cap) __attribute__((weak_import));
 extern "C" int peridot_backlight_test_step(void) __attribute__((weak_import));
+extern "C" volatile uint32_t boot_log_state __attribute__((weak_import));
+extern "C" volatile uint32_t boot_log_rounds __attribute__((weak_import));
+extern "C" volatile uint32_t boot_log_errors __attribute__((weak_import));
+extern "C" const char *volatile boot_log_open_refusal __attribute__((weak_import));
+extern "C" char boot_log_autoreset_text[200] __attribute__((weak_import));
+extern "C" char boot_log_reset_result[120] __attribute__((weak_import));
+extern "C" int boot_reset_bootloader(char *text, unsigned cap) __attribute__((weak_import));
+static volatile uint32_t gUsbRebootFastbootReq = 0u;
 extern "C" volatile uint32_t peridot_bl_vmm_stats[2] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_pool_mib __attribute__((weak_import));
 extern volatile uint32_t native_adreno_pool_status __attribute__((weak_import));
@@ -247,6 +287,13 @@ extern volatile uint32_t sheng_idle_disallowed[8] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_client_stats[16][6] __attribute__((weak_import));
 extern volatile uint32_t native_touch_count __attribute__((weak_import));
 extern volatile uint32_t native_touch_seq __attribute__((weak_import));
+extern volatile uint32_t native_touch_frames __attribute__((weak_import));
+extern volatile uint32_t native_touch_valid __attribute__((weak_import));
+extern volatile int native_touch_error __attribute__((weak_import));
+extern volatile uint32_t native_touch_diag[16] __attribute__((weak_import));
+extern volatile uint32_t native_touch_hid_reports __attribute__((weak_import));
+extern volatile uint32_t native_touch_edge_install[3] __attribute__((weak_import));
+extern volatile uint32_t native_touch_edge_stats[4] __attribute__((weak_import));
 extern uint32_t peridot_cpufreq_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern uint32_t peridot_live_profile_dump(char *out, uint32_t cap) __attribute__((weak_import));
 extern int peridot_user_bt_dump(char *out, uint32_t cap) __attribute__((weak_import));
@@ -549,6 +596,75 @@ struct UsbConsoleState {
     uint64_t plugInAbs = 0;
     uint64_t offlineSinceAbs = 0;
     uint32_t diagDumpReq = 0; /* PERIDOT_F357_OSLOG_XRAY: 1=full, 2=list-only */
+
+    /* PERIDOT_USB_STAGE1: DWC3 link health check, soft re-attach self-heal & persistent log */
+    static constexpr uint32_t kLinkLogSize = 12288u;
+    bool     haveOrigRegs = false;
+    bool     initialBannerSent = false;
+    bool     reconnPending = false;
+    bool     linkUp = false;
+    bool     linkEverUp = false;
+    bool     linkLogDirty = false;
+    bool     linkLogSaved = false;
+    int32_t  linkLogLastErr = 0;
+    uint32_t linkLosses = 0;
+    uint32_t linkTries = 0;
+    uint32_t reattachCount = 0;
+    uint32_t phyResetCount = 0;
+    uint32_t txStallCount = 0;
+    uint32_t manualReattachReq = 0; /* 1=soft, 2=phy-soft-reset */
+    uint32_t manualReattachDelay = 0;
+    uint32_t linkLogUsed = 0;
+    uint32_t lastDstsBefore = 0;
+    uint32_t lastDstsAfter = 0;
+    uint64_t firstAttachMs = 0;
+    uint64_t linkLostAtMs = 0;
+    uint64_t linkNextTryMs = 0;
+    uint64_t lastLinkCheckMs = 0;
+    uint64_t lastLinkFlushMs = 0;
+    uint64_t ep2InStartMs = 0;
+    char     linkLog[kLinkLogSize] = {};
+
+    /* PERIDOT_USB_STAGE2: framed binary channel (peridot-usb >= 3) */
+    static constexpr uint32_t kCmdEscMax = 1536u;
+    static constexpr uint32_t kScrMaxH = 678u;
+    static constexpr uint32_t kScrMaxW = 305u;
+    static constexpr uint32_t kScrMaxBytes = ((kScrMaxW * kScrMaxH * 2u) + 16383u) & ~16383u;
+    static constexpr uint32_t kPflMaxBytes = 262144u;
+    static constexpr uint32_t kBinPktMax = 1100u;
+    uint8_t  cmdEscState = 0; /* 0=normal, 1=got NUL, 2=reading P:<cmd>\n */
+    uint32_t cmdEscLen = 0;
+    char     cmdEscBuf[kCmdEscMax] = {};
+    bool     binYieldLog = false;
+    uint8_t  binPkt[kBinPktMax] = {};
+    uint32_t binPktLen = 0;
+    /* Screen streamer (GSC1) */
+    uint8_t *scrBuf = nullptr;
+    bool     scrLive = false;
+    bool     scrReq = false;
+    bool     scrNoDirectSnap = false;
+    bool     scrActive = false;
+    bool     scrCtrlPending = false;
+    uint32_t scrSnap = 0;
+    uint32_t scrId = 0;
+    uint32_t scrW = 0;
+    uint32_t scrH = 0;
+    uint32_t scrTotal = 0;
+    uint32_t scrOff = 0;
+    uint32_t scrCrc = 0;
+    uint32_t scrMaxH = 678u;
+    uint32_t scrMaxFps = 1u;
+    uint64_t scrNextMs = 0;
+    /* File streamer (PFL1) */
+    uint8_t *pflBuf = nullptr;
+    bool     pflActive = false;
+    uint32_t pflId = 0;
+    uint32_t pflFlags = 0;
+    uint32_t pflTotal = 0;
+    uint32_t pflOff = 0;
+    /* Remote button lease */
+    uint32_t btnMask = 0;
+    uint64_t btnDeadlineMs = 0;
 };
 
 static UsbConsoleState *gUsb = nullptr;
@@ -597,6 +713,112 @@ static uint32_t uptimeSec(UsbConsoleState *u) {
     absolutetime_to_nanoseconds(now > u->bootAbs ? (now - u->bootAbs) : 0, &ns);
     return static_cast<uint32_t>(ns / 1000000000ULL);
 }
+static uint64_t uptimeMs(const UsbConsoleState *u) {
+    uint64_t now = mach_absolute_time();
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(now > u->bootAbs ? (now - u->bootAbs) : 0, &ns);
+    return ns / 1000000ULL;
+}
+
+static void usbLinkSay(UsbConsoleState *u, const char *fmt, ...) {
+    if (!u || !fmt) return;
+    char line[224];
+    va_list ap;
+    va_start(ap, fmt);
+    usb_vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    printf("peridot-usb-link: %s\n", line);
+    uint64_t ms = uptimeMs(u);
+    size_t need = strlen(line) + 20u;
+    if (u->linkLogUsed + need >= UsbConsoleState::kLinkLogSize) {
+        /* Keep newest tail half so recent disconnect/recovery events always survive */
+        uint32_t cut = UsbConsoleState::kLinkLogSize / 2u;
+        while (cut < u->linkLogUsed && u->linkLog[cut] != '\n') cut++;
+        if (cut < u->linkLogUsed) cut++;
+        if (cut < u->linkLogUsed) {
+            uint32_t keep = u->linkLogUsed - cut;
+            memmove(u->linkLog, u->linkLog + cut, keep);
+            u->linkLogUsed = keep;
+        } else {
+            u->linkLogUsed = 0u;
+        }
+    }
+    int n = usb_snprintf(u->linkLog + u->linkLogUsed,
+                         UsbConsoleState::kLinkLogSize - u->linkLogUsed,
+                         "%8llu %s\n", (unsigned long long)ms, line);
+    if (n > 0) {
+        uint32_t avail = UsbConsoleState::kLinkLogSize - u->linkLogUsed - 1u;
+        u->linkLogUsed += ((uint32_t)n <= avail) ? (uint32_t)n : avail;
+        u->linkLog[u->linkLogUsed] = '\0';
+        u->linkLogDirty = true;
+    }
+}
+
+static void usbLinkSnapshot(UsbConsoleState *u, const char *when) {
+    if (!u || !u->dwc) return;
+    uint32_t dctl = r32(u->dwc, kDctl);
+    uint32_t dsts = r32(u->dwc, kDsts);
+    uint32_t gctl = r32(u->dwc, kGctl);
+    uint32_t phy2 = r32(u->dwc, kGusb2phycfg0);
+    uint32_t evc  = r32(u->dwc, kGevntCnt0) & 0xfffcu;
+    uint32_t ena  = r32(u->dwc, kDalepena);
+    uint32_t hs   = u->qs ? r32(u->qs, kQsHsPhyCtrl) : 0u;
+    uint32_t ss   = u->qs ? r32(u->qs, kQsSsPhyCtrl) : 0u;
+    usbLinkSay(u, "%s: DCTL=%08x DSTS=%08x GCTL=%08x PHY2=%08x HS=%08x SS=%08x EVC=%x EN=%x c=%u d=%u txB=%u/%u r=%u e=%u",
+               when, dctl, dsts, gctl, phy2, hs, ss, evc, ena,
+               u->configured, u->dtr, u->ep2InBusy ? 1u : 0u, u->ep2OutBusy ? 1u : 0u,
+               u->rstCount, u->evtCount);
+}
+
+static void usbLinkLogFlush(UsbConsoleState *u, bool force) {
+    if (!u || !u->linkLogDirty || u->linkLogUsed == 0u) return;
+    uint64_t nowMs = uptimeMs(u);
+    if (!force && (nowMs < 20000ULL || nowMs < u->lastLinkFlushMs + 2000ULL)) return;
+    u->lastLinkFlushMs = nowMs;
+    vfs_context_t ctx = vfs_context_create(nullptr);
+    if (!ctx) return;
+    static const char *const kPaths[2] = {
+        "/private/var/ngpu/usb-link.log",
+        "/private/var/tmp/usb-link.log",
+    };
+    int lastErr = 0;
+    for (int i = 0; i < 2; ++i) {
+        vnode_t vp = NULLVP;
+        int err = vnode_open(kPaths[i], O_CREAT | FWRITE | O_TRUNC, 0644, 0, &vp, ctx);
+        if (err == 0 && vp) {
+            (void)vnode_setsize(vp, (off_t)0, 0, ctx);
+            int resid = 0;
+            int werr = vn_rdwr(UIO_WRITE, vp, u->linkLog, (int)u->linkLogUsed, 0,
+                               UIO_SYSSPACE, IO_NOAUTH | IO_SYNC,
+                               vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+            vnode_close(vp, FWRITE, ctx);
+            if (werr == 0) {
+                u->linkLogDirty = false;
+                u->linkLogSaved = true;
+                u->linkLogLastErr = 0;
+                vfs_context_rele(ctx);
+                return;
+            }
+            lastErr = werr;
+        } else {
+            lastErr = err ? err : EIO;
+        }
+    }
+    u->linkLogLastErr = lastErr;
+    vfs_context_rele(ctx);
+}
+
+static bool dwc3LinkAliveSample(UsbConsoleState *u) {
+    if (!u || !u->dwc || !u->phyAttached) return false;
+    uint32_t before = r32(u->dwc, kDsts);
+    IOSleep(3);
+    uint32_t after = r32(u->dwc, kDsts);
+    u->lastDstsBefore = before;
+    u->lastDstsAfter = after;
+    uint32_t lk = (after >> 18) & 0xfu;
+    return (lk == 0u) && (((before ^ after) & 0x1fff8u) != 0u);
+}
+
 
 static void ringPush(UsbConsoleState *u, const char *s, size_t n) {
     for (size_t i = 0; i < n; ++i) {
@@ -845,8 +1067,10 @@ static void ep2ArmRx(UsbConsoleState *u) {
                                 kBulkRxMax, kTrbNormal, &u->ep2OutRsc);
 }
 
+static void stage2Disconnect(UsbConsoleState *u);
 static void configureDataEndpoints(UsbConsoleState *u, bool enable) {
     if (!enable) {
+        stage2Disconnect(u);
         if (u->ep2InBusy)  { dwcEndXfer(u, kEp2In, u->ep2InRsc);   u->ep2InBusy = false;  u->ep2InRsc = 0; }
         if (u->ep2OutBusy) { dwcEndXfer(u, kEp2Out, u->ep2OutRsc); u->ep2OutBusy = false; u->ep2OutRsc = 0; }
         w32(u->dwc, kDalepena, (1u << kEp0Out) | (1u << kEp0In));
@@ -1316,6 +1540,30 @@ static void emitStatusSnapshot(UsbConsoleState *u, const char *tag) {
                  tag, up, stg, st, nf, wr, sm, fl, er);
     ringStr(u, line);
 
+    if (&boot_log_state) {
+        const char *ref = (&boot_log_open_refusal && boot_log_open_refusal) ? boot_log_open_refusal : "-";
+        const char *ar = (&boot_log_autoreset_text && boot_log_autoreset_text[0]) ? boot_log_autoreset_text : "-";
+        const char *rr = (&boot_log_reset_result && boot_log_reset_result[0]) ? boot_log_reset_result : "-";
+        usb_snprintf(line, sizeof(line),
+                     "[%s] BOOTLOG(st=%u r=%u er=%u ph=%u/%u/%u/%u ref=%s ar=%s rst=%s)\r\n",
+                     tag, boot_log_state,
+                     &boot_log_rounds ? boot_log_rounds : 0u,
+                     &boot_log_errors ? boot_log_errors : 0u,
+                     &boot_log_phase ? boot_log_phase : 0u,
+                     &boot_log_phase_round ? boot_log_phase_round : 0u,
+                     &boot_log_phase_uptime ? boot_log_phase_uptime : 0u,
+                     &boot_log_phase_errors ? boot_log_phase_errors : 0u,
+                     ref, ar, rr);
+        ringStr(u, line);
+    }
+    usb_snprintf(line, sizeof(line),
+                 "[%s] USBLINK(up=%u ever=%u loss=%u try=%u re=%u phy=%u txst=%u lk=%x df=%u log=%uB sav=%u er=%d)\r\n",
+                 tag, u->linkUp ? 1u : 0u, u->linkEverUp ? 1u : 0u,
+                 u->linkLosses, u->linkTries, u->reattachCount, u->phyResetCount,
+                 u->txStallCount, (u->lastDstsAfter >> 18) & 0xfu,
+                 ((u->lastDstsBefore ^ u->lastDstsAfter) & 0x1fff8u) ? 1u : 0u,
+                 u->linkLogUsed, u->linkLogSaved ? 1u : 0u, (int)u->linkLogLastErr);
+    ringStr(u, line);
     if (&native_data_persist_state) {
         usb_snprintf(line, sizeof(line),
                      "[%s t=%us] DATA(st=%u hdr=%u gpt=%x/%x lba=0x%llx pages=%llu pr=%llu wr=%llu sy=%llu ld=%llu er=%llu)\r\n",
@@ -1361,8 +1609,24 @@ static void emitStatusSnapshot(UsbConsoleState *u, const char *tag) {
         }
     }
     if (&native_touch_count) {
-        usb_snprintf(line, sizeof(line), "[%s] TOUCH(cnt=%u seq=%u)\r\n", tag,
-                     native_touch_count, &native_touch_seq ? native_touch_seq : 0u);
+        usb_snprintf(line, sizeof(line),
+                     "[%s] TOUCH(cnt=%u seq=%u fr=%u v=%u err=%d c=%u lp=%u pe=%u rc=%u p=%u gl=%u hr=%u e=%u/%u/%u)\r\n",
+                     tag,
+                     native_touch_count,
+                     &native_touch_seq ? native_touch_seq : 0u,
+                     &native_touch_frames ? native_touch_frames : 0u,
+                     &native_touch_valid ? native_touch_valid : 0u,
+                     &native_touch_error ? native_touch_error : 0,
+                     &native_touch_diag ? native_touch_diag[0] : 0u,
+                     &native_touch_diag ? native_touch_diag[1] : 0u,
+                     &native_touch_diag ? native_touch_diag[2] : 0u,
+                     &native_touch_diag ? native_touch_diag[3] : 0u,
+                     &native_touch_diag ? native_touch_diag[4] : 0u,
+                     &native_touch_diag ? native_touch_diag[12] : 0u,
+                     &native_touch_hid_reports ? native_touch_hid_reports : 0u,
+                     &native_touch_edge_install ? native_touch_edge_install[0] : 0u,
+                     &native_touch_edge_stats ? native_touch_edge_stats[1] : 0u,
+                     &native_touch_edge_stats ? native_touch_edge_stats[2] : 0u);
         ringStr(u, line);
     }
     if (peridot_board_clock_status_text) {
@@ -1573,12 +1837,599 @@ static void drainMsgBuf(UsbConsoleState *u, bool replayAll, bool toEarly = true,
     u->msgLastIdx = cur;
 }
 
+
+/* PERIDOT_USB_STAGE2 helpers */
+static uint32_t usbCrc32(const void *data, size_t n) {
+    const uint8_t *p = static_cast<const uint8_t *>(data);
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0; i < n; ++i) {
+        crc ^= p[i];
+        for (unsigned j = 0; j < 8u; ++j) {
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+
+static inline void putLe32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu);
+    p[3] = (uint8_t)((v >> 24) & 0xffu);
+}
+
+static bool parseUintToken(const char **cur, uint32_t maxVal, uint32_t *out) {
+    const char *p = *cur;
+    while (*p == ' ') p++;
+    if (*p < '0' || *p > '9') return false;
+    uint32_t v = 0;
+    while (*p >= '0' && *p <= '9') {
+        uint32_t d = (uint32_t)(*p++ - '0');
+        if (v > (maxVal - d) / 10u) return false;
+        v = v * 10u + d;
+    }
+    if (*p && *p != ' ') return false;
+    *cur = p;
+    *out = v;
+    return true;
+}
+
+static bool parsePathToken(const char **cur, char *out, size_t cap) {
+    const char *p = *cur;
+    while (*p == ' ') p++;
+    if (*p != '/') return false;
+    size_t n = 0;
+    while (*p && *p != ' ') {
+        if (n + 1 >= cap) return false;
+        out[n++] = *p++;
+    }
+    out[n] = '\0';
+    *cur = p;
+    return n > 1;
+}
+
+static int b64Val(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static bool decodeB64(const char *s, uint8_t *out, size_t cap, size_t *outLen) {
+    size_t n = 0;
+    while (*s == ' ') s++;
+    while (*s && *s != ' ') {
+        int a = b64Val(s[0]);
+        int b = s[1] ? b64Val(s[1]) : -1;
+        if (a < 0 || b < 0 || !s[1] || !s[2] || !s[3]) return false;
+        int c = (s[2] == '=') ? -2 : b64Val(s[2]);
+        int d = (s[3] == '=') ? -2 : b64Val(s[3]);
+        if (c == -1 || d == -1) return false;
+        if (n >= cap) return false;
+        out[n++] = (uint8_t)((a << 2) | (b >> 4));
+        if (c >= 0) {
+            if (n >= cap) return false;
+            out[n++] = (uint8_t)(((b & 0xf) << 4) | (c >> 2));
+            if (d >= 0) {
+                if (n >= cap) return false;
+                out[n++] = (uint8_t)(((c & 0x3) << 6) | d);
+            }
+        }
+        s += 4;
+        if (c == -2 || d == -2) break;
+    }
+    *outLen = n;
+    return true;
+}
+
+static uint32_t buildGscControl(uint8_t *out, uint32_t id) {
+    static const uint8_t kMagic[8] = { 0, 'G', 'S', 'C', '1', 13, 10, 26 };
+    bzero(out, 44u);
+    memcpy(out, kMagic, 8u);
+    putLe32(out + 8, id ? id : 1u);
+    putLe32(out + 12, 2u);
+    putLe32(out + 40, usbCrc32(out + 8, 32u));
+    return 44u;
+}
+
+static uint32_t buildGscPacket(UsbConsoleState *u, uint8_t *out, uint32_t cap) {
+    static const uint8_t kMagic[8] = { 0, 'G', 'S', 'C', '1', 13, 10, 26 };
+    uint32_t mps = (u->speed == 4u) ? 512u : 64u;
+    if (!u->scrBuf || u->scrOff >= u->scrTotal || cap <= 44u) return 0u;
+    uint32_t n = u->scrTotal - u->scrOff;
+    if (n > 1024u) n = 1024u;
+    if (n > cap - 44u) n = cap - 44u;
+    if (((44u + n) % mps) == 0u) n--;
+    if (!n) return 0u;
+    memcpy(out, kMagic, 8u);
+    putLe32(out + 8, u->scrId);
+    putLe32(out + 12, u->scrSnap);
+    out[16] = (uint8_t)(u->scrW & 0xffu);
+    out[17] = (uint8_t)(u->scrW >> 8);
+    out[18] = (uint8_t)(u->scrH & 0xffu);
+    out[19] = (uint8_t)(u->scrH >> 8);
+    putLe32(out + 20, u->scrTotal);
+    putLe32(out + 24, u->scrOff);
+    putLe32(out + 28, n);
+    putLe32(out + 32, usbCrc32(u->scrBuf + u->scrOff, n));
+    putLe32(out + 36, u->scrCrc);
+    putLe32(out + 40, usbCrc32(out + 8, 32u));
+    memcpy(out + 44, u->scrBuf + u->scrOff, n);
+    u->scrOff += n;
+    return 44u + n;
+}
+
+static uint32_t buildPflPacket(UsbConsoleState *u, uint8_t *out, uint32_t cap) {
+    static const uint8_t kMagic[8] = { 0, 'P', 'F', 'L', '1', 13, 10, 26 };
+    uint32_t mps = (u->speed == 4u) ? 512u : 64u;
+    if (cap < 36u) return 0u;
+    if (u->pflTotal == 0u) {
+        memcpy(out, kMagic, 8u);
+        putLe32(out + 8, u->pflId);
+        putLe32(out + 12, u->pflFlags);
+        putLe32(out + 16, 0u);
+        putLe32(out + 20, 0u);
+        putLe32(out + 24, 0u);
+        putLe32(out + 28, 0u);
+        putLe32(out + 32, usbCrc32(out + 8, 24u));
+        u->pflActive = false;
+        return 36u;
+    }
+    if (!u->pflBuf || u->pflOff >= u->pflTotal || cap <= 36u) return 0u;
+    uint32_t n = u->pflTotal - u->pflOff;
+    if (n > 1024u) n = 1024u;
+    if (n > cap - 36u) n = cap - 36u;
+    if (((36u + n) % mps) == 0u) n--;
+    if (!n) return 0u;
+    memcpy(out, kMagic, 8u);
+    putLe32(out + 8, u->pflId);
+    putLe32(out + 12, u->pflFlags);
+    putLe32(out + 16, u->pflTotal);
+    putLe32(out + 20, u->pflOff);
+    putLe32(out + 24, n);
+    putLe32(out + 28, usbCrc32(u->pflBuf + u->pflOff, n));
+    putLe32(out + 32, usbCrc32(out + 8, 24u));
+    memcpy(out + 36, u->pflBuf + u->pflOff, n);
+    u->pflOff += n;
+    if (u->pflOff >= u->pflTotal) u->pflActive = false;
+    return 36u + n;
+}
+
+static void usbFlushFlow(UsbConsoleState *u);
+static void snapStepLog(UsbConsoleState *u, const char *msg) {
+    if (!u || !msg) return;
+    ringStr(u, msg);
+    usbFlushFlow(u);
+    IOSleep(5);
+}
+
+static bool captureScreenRgb565(UsbConsoleState *u) {
+    bool doDirect = !u->scrNoDirectSnap;
+    u->scrNoDirectSnap = false;
+    snapStepLog(u, "\r\n[SNAP] 1:check-gop\r\n");
+    uint64_t gopVa = 0;
+    uint32_t rdy = (&native_gop_ready) ? __atomic_load_n(&native_gop_ready, __ATOMIC_ACQUIRE) : 0u;
+    if (rdy && &native_gop_virtual && native_gop_virtual) gopVa = native_gop_virtual;
+    else if (&native_gop_virtual && native_gop_virtual) gopVa = native_gop_virtual;
+    else if (&native_legacy_gop_virtual && native_legacy_gop_virtual) gopVa = native_legacy_gop_virtual;
+    PE_Video video = {};
+    int pcr = PE_current_console(&video);
+    if (!gopVa || pcr != 0 || video.v_depth != 32 ||
+        video.v_width < 2 || video.v_height < 2 ||
+        video.v_width > 16384 || video.v_height > 16384 ||
+        video.v_rowBytes < (uint64_t)video.v_width * 4u) {
+        char m[160];
+        usb_snprintf(m, sizeof(m), "\r\n[SNAP] err=no-gop rdy=%u pcr=%d va=%llx d=%lu %lux%lu rb=%lu\r\n",
+                     rdy, pcr, (unsigned long long)gopVa, (unsigned long)video.v_depth,
+                     (unsigned long)video.v_width, (unsigned long)video.v_height,
+                     (unsigned long)video.v_rowBytes);
+        snapStepLog(u, m);
+        return false;
+    }
+    if (!u->scrBuf) {
+        char am[96];
+        usb_snprintf(am, sizeof(am), "\r\n[SNAP] 2:alloc %uB\r\n", (unsigned)UsbConsoleState::kScrMaxBytes);
+        snapStepLog(u, am);
+        u->scrBuf = static_cast<uint8_t *>(IOMallocAligned(UsbConsoleState::kScrMaxBytes, PAGE_SIZE));
+        if (!u->scrBuf) {
+            snapStepLog(u, "\r\n[SNAP] err=nomem\r\n");
+            return false;
+        }
+        snapStepLog(u, "\r\n[SNAP] 2b:alloc-ok\r\n");
+    }
+    if (doDirect && &native_legacy_capture_rgb565) {
+        uint32_t outHReq = u->scrMaxH ? u->scrMaxH : 678u;
+        uint32_t dw = 0, dh = 0, diag[8] = {};
+        snapStepLog(u, "\r\n[SNAP] 3:cap565-enter\r\n");
+        int crc_rc = native_legacy_capture_rgb565(u->scrBuf, UsbConsoleState::kScrMaxBytes, outHReq, &dw, &dh, diag);
+        char dm2[192];
+        usb_snprintf(dm2, sizeof(dm2),
+                     "\r\n[SNAP] 3b:cap565 rc=%d %ux%u step=%u on=%u boot=%u slot=%d ml=%u str=%u lm=0x%x ub=%u fmt=0x%x\r\n",
+                     crc_rc, dw, dh, (&native_legacy_snap_step ? native_legacy_snap_step : 0u),
+                     diag[0], diag[1], (int)diag[2], diag[3], diag[4], diag[5], diag[6], diag[7]);
+        snapStepLog(u, dm2);
+        if (crc_rc == 0 && dw > 0u && dh > 0u) {
+            uint32_t total = dw * dh * 2u;
+            u->scrId++; if (!u->scrId) u->scrId = 1u;
+            u->scrW = dw; u->scrH = dh; u->scrTotal = total; u->scrOff = 0u;
+            u->scrCrc = usbCrc32(u->scrBuf, total);
+            char rm[96];
+            usb_snprintf(rm, sizeof(rm), "\r\n[SNAP] 5:ready id=%u crc=%08x\r\n", u->scrId, u->scrCrc);
+            snapStepLog(u, rm);
+            return true;
+        }
+        return false;
+    }
+    uint32_t outH = u->scrMaxH ? u->scrMaxH : 678u;
+    if (outH < 160u) outH = 160u;
+    if (outH > UsbConsoleState::kScrMaxH) outH = UsbConsoleState::kScrMaxH;
+    uint32_t outW = (uint32_t)((uint64_t)video.v_width * outH / video.v_height);
+    if (outW == 0u || outW > UsbConsoleState::kScrMaxW) {
+        outW = UsbConsoleState::kScrMaxW;
+    }
+    uint32_t total = outW * outH * 2u;
+    if (total > UsbConsoleState::kScrMaxBytes) return false;
+    char cm[128];
+    usb_snprintf(cm, sizeof(cm), "\r\n[SNAP] 4:copy %ux%u (%uB) va=%llx rb=%lu\r\n",
+                 outW, outH, total, (unsigned long long)gopVa, (unsigned long)video.v_rowBytes);
+    snapStepLog(u, cm);
+    const volatile uint8_t *base = reinterpret_cast<const volatile uint8_t *>(static_cast<uintptr_t>(gopVa));
+    for (uint32_t y = 0; y < outH; ++y) {
+        uint32_t sy = (uint32_t)((uint64_t)y * video.v_height / outH);
+        const volatile uint32_t *row = reinterpret_cast<const volatile uint32_t *>(base + (size_t)sy * video.v_rowBytes);
+        uint8_t *dst = u->scrBuf + (size_t)y * outW * 2u;
+        for (uint32_t x = 0; x < outW; ++x) {
+            uint32_t sx = (uint32_t)((uint64_t)x * video.v_width / outW);
+            uint32_t bgra = row[sx];
+            uint16_t px = (uint16_t)((((bgra >> 19) & 31u) << 11) |
+                                     (((bgra >> 10) & 63u) << 5) |
+                                     ((bgra >> 3) & 31u));
+            dst[x * 2u] = (uint8_t)(px & 0xffu);
+            dst[x * 2u + 1u] = (uint8_t)(px >> 8);
+        }
+    }
+    u->scrId++;
+    if (!u->scrId) u->scrId = 1u;
+    u->scrW = outW;
+    u->scrH = outH;
+    u->scrTotal = total;
+    u->scrOff = 0u;
+    u->scrCrc = usbCrc32(u->scrBuf, total);
+    char dm[96];
+    usb_snprintf(dm, sizeof(dm), "\r\n[SNAP] 5:ready id=%u crc=%08x\r\n", u->scrId, u->scrCrc);
+    snapStepLog(u, dm);
+    return true;
+}
+
+static void releaseRemoteInput(UsbConsoleState *u) {
+    if (&peridot_remote_touch) (void)peridot_remote_touch(0, 0, 0);
+    if (u->btnMask != 0u) {
+        u->btnMask = 0u;
+        u->btnDeadlineMs = 0ULL;
+        if (&peridot_remote_button) (void)peridot_remote_button(0u);
+    }
+}
+
+static void stage2Tick(UsbConsoleState *u) {
+    if (!u || u->mode < 3u) return;
+    if (u->btnMask != 0u && uptimeMs(u) >= u->btnDeadlineMs) {
+        u->btnMask = 0u;
+        u->btnDeadlineMs = 0ULL;
+        if (&peridot_remote_button) (void)peridot_remote_button(0u);
+    }
+}
+
+static void stage2Disconnect(UsbConsoleState *u) {
+    if (!u || u->mode < 3u) return;
+    releaseRemoteInput(u);
+    u->scrLive = false;
+    u->scrReq = false;
+    u->scrActive = false;
+    u->scrCtrlPending = false;
+    u->pflActive = false;
+    u->binPktLen = 0u;
+    u->binYieldLog = false;
+}
+
+static bool stage2QueueBinaryPacket(UsbConsoleState *u) {
+    if (!u || u->mode < 3u || u->ep2InBusy || !u->configured || !u->dtr) return false;
+    if (u->binYieldLog && u->rHead != u->rTail) {
+        u->binYieldLog = false;
+        return false;
+    }
+    uint32_t pktLen = 0u;
+    if (u->scrCtrlPending) {
+        pktLen = buildGscControl(u->binPkt, u->scrId);
+        u->scrCtrlPending = false;
+    } else if (u->pflActive) {
+        pktLen = buildPflPacket(u, u->binPkt, sizeof(u->binPkt));
+    } else {
+        if (!u->scrActive) {
+            uint64_t nowMs = uptimeMs(u);
+            if ((!u->scrReq && !u->scrLive) || nowMs < u->scrNextMs) return false;
+            u->scrNextMs = nowMs + (1000u / (u->scrMaxFps ? u->scrMaxFps : 1u));
+            u->scrSnap = u->scrReq ? 1u : 0u;
+            u->scrReq = false;
+            if (!captureScreenRgb565(u)) return false;
+            u->scrActive = true;
+        }
+        pktLen = buildGscPacket(u, u->binPkt, sizeof(u->binPkt));
+        if (pktLen == 0u || u->scrOff >= u->scrTotal) u->scrActive = false;
+    }
+    if (!pktLen) return false;
+    memcpy(u->dmaVirt + kBulkTxOff, u->binPkt, pktLen);
+    cacheClean(u->dmaVirt + kBulkTxOff, pktLen);
+    if (dwcStartTrb(u, kEp2In, kTrbEp2In, u->dmaPhys + kBulkTxOff, pktLen, kTrbNormal, &u->ep2InRsc)) {
+        u->ep2InBusy = true;
+        u->ep2InStartMs = uptimeMs(u);
+        u->txBytes += pktLen;
+        u->txPackets++;
+        u->binYieldLog = true;
+        return true;
+    }
+    return false;
+}
+
+static void handleStage2Command(UsbConsoleState *u, const char *cmd) {
+    if (!u || !cmd || !cmd[0]) return;
+    if (u->mode < 3u) {
+        ringStr(u, "\r\n[PUSB] stage2 requires peridot-usb=3\r\n");
+        return;
+    }
+    char out[256];
+    if (!strcmp(cmd, "ping") || !strcmp(cmd, "status")) {
+        uint32_t tr = (&peridot_remote_touch_ready) ? peridot_remote_touch_ready() : 0u;
+        uint32_t br = (&peridot_remote_button_ready) ? peridot_remote_button_ready() : 0u;
+        usb_snprintf(out, sizeof(out),
+                     "\r\n[PUSB] ok mode=%u spd=%u scr=%ux%u fps=%u live=%u touch_rdy=%u btn_rdy=%u lease_ms=3000\r\n",
+                     u->mode, u->speed,
+                     (uint32_t)((uint64_t)1220u * u->scrMaxH / 2712u), u->scrMaxH,
+                     u->scrMaxFps, u->scrLive ? 1u : 0u, tr, br);
+        ringStr(u, out);
+    } else if (!strcmp(cmd, "screen.info")) {
+        uint32_t diag[8] = {};
+        if (&native_legacy_snap_info) native_legacy_snap_info(diag);
+        usb_snprintf(out, sizeof(out),
+                     "\r\n[PUSB] SINFO step=%u on=%u boot=%u slot=%d ml=%u str=%u lm=0x%x ub=%u fmt=0x%x "
+                     "acc=%u rej=%u rsn=%u tmo=%llu eret=%llu ef=%llu d=%u/%u/%u/%u/%u\r\n",
+                     (&native_legacy_snap_step ? native_legacy_snap_step : 0u),
+                     diag[0], diag[1], (int)diag[2], diag[3], diag[4], diag[5], diag[6], diag[7],
+                     &native_legacy_swap_accepted_count ? native_legacy_swap_accepted_count : 0u,
+                     &native_legacy_swap_rejected_count ? native_legacy_swap_rejected_count : 0u,
+                     &native_legacy_rej_reason ? native_legacy_rej_reason : 0u,
+                     &native_legacy_swap_timeouts ? (unsigned long long)native_legacy_swap_timeouts : 0ULL,
+                     &native_legacy_early_retires ? (unsigned long long)native_legacy_early_retires : 0ULL,
+                     &native_legacy_early_failures ? (unsigned long long)native_legacy_early_failures : 0ULL,
+                     &native_legacy_direct ? native_legacy_direct[0] : 0u,
+                     &native_legacy_direct ? native_legacy_direct[1] : 0u,
+                     &native_legacy_direct ? native_legacy_direct[2] : 0u,
+                     &native_legacy_direct ? native_legacy_direct[3] : 0u,
+                     &native_legacy_direct ? native_legacy_direct[4] : 0u);
+        ringStr(u, out);
+    } else if (!strcmp(cmd, "screen.probe")) {
+        PE_Video v = {};
+        int pcr = PE_current_console(&v);
+        usb_snprintf(out, sizeof(out),
+                     "\r\n[PUSB] PROBE rdy=%u gop=%llx lgop=%llx lpa=%llx lsz=%llu %ux%u pcr=%d %lux%lu d=%lu rb=%lu pa=%llx\r\n",
+                     (&native_gop_ready) ? native_gop_ready : 0u,
+                     (&native_gop_virtual) ? (unsigned long long)native_gop_virtual : 0ULL,
+                     (&native_legacy_gop_virtual) ? (unsigned long long)native_legacy_gop_virtual : 0ULL,
+                     (&native_legacy_gop_physical) ? (unsigned long long)native_legacy_gop_physical : 0ULL,
+                     (&native_legacy_gop_bytes) ? (unsigned long long)native_legacy_gop_bytes : 0ULL,
+                     (&native_legacy_gop_width) ? native_legacy_gop_width : 0u,
+                     (&native_legacy_gop_height) ? native_legacy_gop_height : 0u,
+                     pcr, (unsigned long)v.v_width, (unsigned long)v.v_height,
+                     (unsigned long)v.v_depth, (unsigned long)v.v_rowBytes,
+                     (unsigned long long)v.v_baseAddr);
+        ringStr(u, out);
+    } else if (!strcmp(cmd, "screen.raw")) {
+        u->scrNoDirectSnap = true;
+        u->scrReq = true;
+        u->scrNextMs = 0ULL;
+        ringStr(u, "\r\n[PUSB] screen.raw queued\r\n");
+    } else if (!strcmp(cmd, "screen.snap")) {
+        u->scrNoDirectSnap = false;
+        u->scrReq = true;
+        u->scrNextMs = 0ULL;
+        ringStr(u, "\r\n[PUSB] screen.snap queued\r\n");
+    } else if (!strcmp(cmd, "screen.start")) {
+        u->scrLive = true;
+        u->scrNextMs = 0ULL;
+        ringStr(u, "\r\n[PUSB] screen.start ok\r\n");
+    } else if (!strcmp(cmd, "screen.stop")) {
+        u->scrLive = false;
+        u->scrReq = false;
+        u->scrActive = false;
+        u->scrCtrlPending = true;
+        ringStr(u, "\r\n[PUSB] screen.stop ok\r\n");
+    } else if (!strncmp(cmd, "screen.cfg ", 11)) {
+        const char *p = cmd + 11;
+        uint32_t h = 0, fps = 0;
+        if (!parseUintToken(&p, UsbConsoleState::kScrMaxH, &h) || h < 160u ||
+            !parseUintToken(&p, 10u, &fps) || fps == 0u) {
+            ringStr(u, "\r\n[PUSB] screen.cfg err=invalid\r\n");
+            return;
+        }
+        u->scrMaxH = h;
+        u->scrMaxFps = fps;
+        u->scrNextMs = 0ULL;
+        usb_snprintf(out, sizeof(out), "\r\n[PUSB] screen.cfg h=%u fps=%u\r\n", h, fps);
+        ringStr(u, out);
+    } else if (!strcmp(cmd, "touch release") || !strcmp(cmd, "touch cancel")) {
+        releaseRemoteInput(u);
+        ringStr(u, "\r\n[PUSB] touch released\r\n");
+    } else if (!strncmp(cmd, "touch ", 6)) {
+        const char *p = cmd + 6;
+        int down = 0;
+        if (!strncmp(p, "down ", 5)) { down = 1; p += 5; }
+        else if (!strncmp(p, "move ", 5)) { down = 1; p += 5; }
+        else if (!strncmp(p, "up ", 3)) { down = 0; p += 3; }
+        else { ringStr(u, "\r\n[PUSB] touch err=phase\r\n"); return; }
+        uint32_t x = 0, y = 0;
+        if (!parseUintToken(&p, 65535u, &x) || !parseUintToken(&p, 65535u, &y)) {
+            ringStr(u, "\r\n[PUSB] touch err=coords\r\n");
+            return;
+        }
+        if (!&peridot_remote_touch) {
+            ringStr(u, "\r\n[PUSB] touch err=unlinked\r\n");
+            return;
+        }
+        (void)peridot_remote_touch(down, (int)x, (int)y);
+    } else if (!strncmp(cmd, "btn ", 4)) {
+        const char *p = cmd + 4;
+        uint32_t bit = 0;
+        if (!strncmp(p, "home ", 5)) { bit = 1u; p += 5; }
+        else if (!strncmp(p, "power ", 6)) { bit = 2u; p += 6; }
+        else if (!strncmp(p, "volup ", 6)) { bit = 4u; p += 6; }
+        else if (!strncmp(p, "voldown ", 8)) { bit = 8u; p += 8; }
+        else { ringStr(u, "\r\n[PUSB] btn err=key\r\n"); return; }
+        uint32_t dn = 0;
+        if (!parseUintToken(&p, 1u, &dn)) { ringStr(u, "\r\n[PUSB] btn err=val\r\n"); return; }
+        if (!&peridot_remote_button) { ringStr(u, "\r\n[PUSB] btn err=unlinked\r\n"); return; }
+        if (dn) { u->btnMask |= bit; u->btnDeadlineMs = uptimeMs(u) + 3000ULL; }
+        else { u->btnMask &= ~bit; }
+        int ok = peridot_remote_button(u->btnMask);
+        usb_snprintf(out, sizeof(out), "\r\n[PUSB] btn mask=0x%x ok=%d\r\n", u->btnMask, ok);
+        ringStr(u, out);
+    } else if (!strncmp(cmd, "file.stat ", 10)) {
+        const char *p = cmd + 10;
+        char path[256];
+        if (!parsePathToken(&p, path, sizeof(path))) { ringStr(u, "\r\n[PFL] STAT err=badpath\r\n"); return; }
+        vfs_context_t ctx = vfs_context_create(nullptr);
+        vnode_t vp = NULLVP;
+        int err = ctx ? vnode_open(path, FREAD, 0, 0, &vp, ctx) : ENOMEM;
+        off_t sz = 0;
+        if (err == 0 && vp) {
+            struct vnode_attr va;
+            VATTR_INIT(&va);
+            VATTR_WANTED(&va, va_data_size);
+            if (vnode_getattr(vp, &va, ctx) == 0 && VATTR_IS_SUPPORTED(&va, va_data_size)) {
+                sz = (off_t)va.va_data_size;
+            }
+            vnode_close(vp, FREAD, ctx);
+        }
+        if (ctx) vfs_context_rele(ctx);
+        usb_snprintf(out, sizeof(out), "\r\n[PFL] STAT path=%s size=%lld err=%d\r\n", path, (long long)sz, err);
+        ringStr(u, out);
+    } else if (!strncmp(cmd, "file.read ", 10)) {
+        const char *p = cmd + 10;
+        char path[256];
+        uint32_t off = 0, len = 0;
+        if (!parsePathToken(&p, path, sizeof(path)) ||
+            !parseUintToken(&p, 0x7fffffffu, &off) ||
+            !parseUintToken(&p, UsbConsoleState::kPflMaxBytes, &len)) {
+            ringStr(u, "\r\n[PFL] READ err=args\r\n");
+            return;
+        }
+        if (!u->pflBuf) {
+            u->pflBuf = static_cast<uint8_t *>(IOMallocData(UsbConsoleState::kPflMaxBytes));
+            if (!u->pflBuf) { ringStr(u, "\r\n[PFL] READ err=nomem\r\n"); return; }
+        }
+        vfs_context_t ctx = vfs_context_create(nullptr);
+        vnode_t vp = NULLVP;
+        int err = ctx ? vnode_open(path, FREAD, 0, 0, &vp, ctx) : ENOMEM;
+        uint32_t got = 0u;
+        if (err == 0 && vp) {
+            int resid = 0;
+            int rerr = vn_rdwr(UIO_READ, vp, reinterpret_cast<caddr_t>(u->pflBuf), (int)len, (off_t)off,
+                               UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+            err = rerr;
+            if (rerr == 0 && resid >= 0 && (uint32_t)resid <= len) got = len - (uint32_t)resid;
+            vnode_close(vp, FREAD, ctx);
+        }
+        if (ctx) vfs_context_rele(ctx);
+        u->pflId++;
+        if (!u->pflId) u->pflId = 1u;
+        u->pflFlags = (err == 0) ? 1u : (0x80000000u | (uint32_t)(err & 0xff));
+        u->pflTotal = (err == 0) ? got : 0u;
+        u->pflOff = 0u;
+        u->pflActive = true;
+        usb_snprintf(out, sizeof(out), "\r\n[PFL] READ id=%u path=%s off=%u got=%u err=%d crc=%08x\r\n",
+                     u->pflId, path, off, got, err, got ? usbCrc32(u->pflBuf, got) : 0u);
+        ringStr(u, out);
+    } else if (!strncmp(cmd, "file.write ", 11)) {
+        const char *p = cmd + 11;
+        char path[256];
+        uint32_t off = 0, flags = 0;
+        if (!parsePathToken(&p, path, sizeof(path)) ||
+            !parseUintToken(&p, 0x7fffffffu, &off) ||
+            !parseUintToken(&p, 1u, &flags)) {
+            ringStr(u, "\r\n[PFL] WRITE err=args\r\n");
+            return;
+        }
+        uint8_t raw[768];
+        uint8_t verify[768];
+        size_t rlen = 0;
+        if (!decodeB64(p, raw, sizeof(raw), &rlen)) {
+            ringStr(u, "\r\n[PFL] WRITE err=badb64\r\n");
+            return;
+        }
+        uint32_t wcrc = usbCrc32(raw, rlen);
+        uint32_t vcrc = 0u;
+        int err = 0;
+        vfs_context_t ctx = vfs_context_create(nullptr);
+        vnode_t vp = NULLVP;
+        int oflags = O_CREAT | FWRITE | FREAD | (flags ? O_TRUNC : 0);
+        err = ctx ? vnode_open(path, oflags, 0644, 0, &vp, ctx) : ENOMEM;
+        if (err == 0 && vp) {
+            if (flags) (void)vnode_setsize(vp, (off_t)0, 0, ctx);
+            int resid = 0;
+            err = vn_rdwr(UIO_WRITE, vp, reinterpret_cast<caddr_t>(raw), (int)rlen, (off_t)off,
+                          UIO_SYSSPACE, IO_NOAUTH | IO_SYNC, vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+            if (err == 0 && rlen > 0) {
+                resid = 0;
+                err = vn_rdwr(UIO_READ, vp, reinterpret_cast<caddr_t>(verify), (int)rlen, (off_t)off,
+                              UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+                if (err == 0 && resid == 0) vcrc = usbCrc32(verify, rlen);
+                else if (err == 0) err = EIO;
+            }
+            vnode_close(vp, FWRITE | FREAD, ctx);
+        }
+        if (ctx) vfs_context_rele(ctx);
+        bool match = (err == 0 && (rlen == 0 || vcrc == wcrc));
+        usb_snprintf(out, sizeof(out), "\r\n[PFL] WRITE ok=%u path=%s off=%u len=%lu crc=%08x vcrc=%08x err=%d\r\n",
+                     match ? 1u : 0u, path, off, (unsigned long)rlen, wcrc, vcrc, err);
+        ringStr(u, out);
+    } else if (!strcmp(cmd, "reboot.fastboot")) {
+        releaseRemoteInput(u);
+        gUsbRebootFastbootReq = 1u;
+    } else {
+        ringStr(u, "\r\n[PUSB] unknown cmd\r\n");
+    }
+}
+
 static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) {
     u->rxBytes += len;
     u->lastIoSec = uptimeSec(u);
     u->dtr = 1; /* any host RX activates output even if host didn't assert DTR */
     for (uint32_t i = 0; i < len; ++i) {
-        char c = static_cast<char>(buf[i]);
+        uint8_t byte = buf[i];
+        if (u->cmdEscState == 1u) {
+            if (byte == 'P') { u->cmdEscState = 2u; u->cmdEscLen = 0u; continue; }
+            u->cmdEscState = 0u;
+        } else if (u->cmdEscState == 2u) {
+            if (u->cmdEscLen == 0u && byte == ':') { u->cmdEscState = 3u; continue; }
+            u->cmdEscState = 0u;
+        } else if (u->cmdEscState == 3u) {
+            if (byte == '\n' || byte == '\r') {
+                u->cmdEscBuf[u->cmdEscLen] = '\0';
+                u->cmdEscState = 0u;
+                handleStage2Command(u, u->cmdEscBuf);
+            } else if (byte == 0u) {
+                u->cmdEscState = 1u; u->cmdEscLen = 0u;
+            } else if (u->cmdEscLen + 1u < UsbConsoleState::kCmdEscMax) {
+                u->cmdEscBuf[u->cmdEscLen++] = static_cast<char>(byte);
+            } else {
+                u->cmdEscState = 0u;
+            }
+            continue;
+        } else if (byte == 0u) {
+            u->cmdEscState = 1u;
+            continue;
+        }
+        char c = static_cast<char>(byte);
         if (c == 's' || c == 'S') {
             emitStatusSnapshot(u, "CMD");
         } else if (c == 'e' || c == 'E') {
@@ -2757,11 +3608,37 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
         } else if (c == 'F') {
             u->diagDumpReq = 3u;
             ringStr(u, "\r\n[OSLOG-f443] queued full-boot os_log dump (Persist 12M + Special 2M)...\r\n");
+        } else if (c == 'U') {
+            usbLinkSnapshot(u, "cmd");
+            char hdr[160];
+            usb_snprintf(hdr, sizeof(hdr),
+                         "\r\n--- USB LINK (up=%u loss=%u try=%u re=%u phy=%u txst=%u sav=%u er=%d %uB) ---\r\n",
+                         u->linkUp ? 1u : 0u, u->linkLosses, u->linkTries, u->reattachCount,
+                         u->phyResetCount, u->txStallCount, u->linkLogSaved ? 1u : 0u,
+                         (int)u->linkLogLastErr, u->linkLogUsed);
+            ringStr(u, hdr);
+            if (u->linkLogUsed > 0u) ringPush(u, u->linkLog, u->linkLogUsed);
+            ringStr(u, "--- END USB LINK ---\r\n");
+        } else if (c == 'u') {
+            u->manualReattachReq = 1u;
+            u->manualReattachDelay = 50u;
+            ringStr(u, "\r\n[USB-LINK] queued soft re-attach...\r\n");
+        } else if (c == 'y') {
+            u->manualReattachReq = 2u;
+            u->manualReattachDelay = 50u;
+            ringStr(u, "\r\n[USB-LINK] queued DWC3+PHYSOFTRST re-attach...\r\n");
+        } else if (c == '!') {
+            if (&boot_reset_bootloader) {
+                ringStr(u, "\r\n[RESET] queued boot_reset_bootloader()...\r\n");
+                gUsbRebootFastbootReq = 1u;
+            } else {
+                ringStr(u, "\r\n[RESET] boot_reset_bootloader not linked\r\n");
+            }
         } else if (c == '6') {
             runProbe16k(false);
             emitProbe16kFull(u);
         } else if (c == 'h' || c == 'H' || c == '?') {
-            ringStr(u, "\r\nPeridot XNU USB Console commands: [s]=status [g]=gpu/cpu diag [k]=power/standby diag [K]=toggle PM [P]=toggle CPU hotplug [o]=test DCS 0x28/0x29 [O]=toggle auto panel-off [p]=live profile [b]=user backtrace [l]=backlight test [a]=audio HAL trace [i]=amp regs [t/T]=440Hz tone [e]=early log [m]=dmesg [w]=WiFi log [z]=BT log [Z]=BLE scan [I]=sensor/IMU log [J]=sensor reprobe [F]=boot-head os_log [r]=WCD937x probe [R]=WCD937x status [6]=16K page probe [h]=help\r\n");
+            ringStr(u, "\r\nPeridot XNU USB Console commands: [s]=status [g]=gpu/cpu diag [k]=power/standby diag [K]=toggle PM [P]=toggle CPU hotplug [o]=test DCS 0x28/0x29 [O]=toggle auto panel-off [p]=live profile [b]=user backtrace [l]=backlight test [a]=audio HAL trace [i]=amp regs [t/T]=440Hz tone [e]=early log [m]=dmesg [w]=WiFi log [z]=BT log [Z]=BLE scan [I]=sensor/IMU log [J]=sensor reprobe [F]=boot-head os_log [r]=WCD937x probe [R]=WCD937x status [6]=16K page probe [U]=usb link log [u]=soft reattach [y]=phy reset [!]=reboot fastboot [h]=help\r\n");
         }
     }
 }
@@ -2844,6 +3721,7 @@ static void handleEpEvent(UsbConsoleState *u, uint32_t ev) {
         if (evType == 1u) {
             u->ep2InBusy = false;
             u->ep2InRsc = 0;
+            u->ep2InStartMs = 0ULL;
         }
     } else if (ep == kEp2Out) {
         if (evType == 1u) {
@@ -2893,6 +3771,7 @@ static void pumpTx(UsbConsoleState *u) {
     cacheClean(dst, n);
     if (dwcStartTrb(u, kEp2In, kTrbEp2In, u->dmaPhys + kBulkTxOff, n, kTrbNormal, &u->ep2InRsc)) {
         u->ep2InBusy = true;
+        u->ep2InStartMs = uptimeMs(u);
         u->txBytes += n;
         u->txPackets++;
     }
@@ -3047,8 +3926,8 @@ static void runOslogDump(UsbConsoleState *u, uint32_t mode) {
     usbFlushFlow(u);
 }
 
-static bool initDwc3Device(UsbConsoleState *u) {
-    /* 1. Stop any bootloader transfer & pulse VBUS low for clean host detach */
+static bool initDwc3Device(UsbConsoleState *u, bool phySoftReset = false, bool isReattach = false) {
+    /* 1. Stop any active transfer & pulse VBUS low for clean host detach */
     uint32_t dctl = r32(u->dwc, kDctl);
     if (dctl & (1u << 31)) {
         w32(u->dwc, kDctl, dctl & ~(1u << 31));
@@ -3058,11 +3937,24 @@ static bool initDwc3Device(UsbConsoleState *u) {
         }
     }
     if (u->qs) {
-        u->origGenCfg = r32(u->qs, kQsGeneralCfg);
-        u->origHsPhy  = r32(u->qs, kQsHsPhyCtrl);
+        if (!u->haveOrigRegs) {
+            u->origGenCfg = r32(u->qs, kQsGeneralCfg);
+            u->origHsPhy  = r32(u->qs, kQsHsPhyCtrl);
+            u->haveOrigRegs = true;
+        }
         /* Force software VBUS invalid briefly so host sees a crisp disconnect */
         w32(u->qs, kQsHsPhyCtrl, (u->origHsPhy | kHsPhySwSess) & ~kHsPhyVbusVld);
-        IOSleep(50);
+        IOSleep(phySoftReset ? 180 : (isReattach ? 120 : 50));
+    }
+    if (phySoftReset) {
+        /* Standard Synopsys DWC3 GUSB2PHYCFG0.PHYSOFTRST (bit 31); never touch SM8350 QUSB2 regs on SM8635 eUSB2! */
+        uint32_t p2 = r32(u->dwc, kGusb2phycfg0);
+        usbLinkSay(u, "PHYSOFTRST pulse before=%08x", p2);
+        w32(u->dwc, kGusb2phycfg0, p2 | (1u << 31));
+        IOSleep(10);
+        w32(u->dwc, kGusb2phycfg0, p2 & ~(1u << 31));
+        IOSleep(10);
+        usbLinkSay(u, "PHYSOFTRST pulse after=%08x", r32(u->dwc, kGusb2phycfg0));
     }
 
     /* 2. Device-only soft reset (preserves bootloader PHY & clocks!) */
@@ -3128,6 +4020,7 @@ static bool initDwc3Device(UsbConsoleState *u) {
     u->phyAttached = true;
     if (&peridot_battery_kick_refresh) peridot_battery_kick_refresh();
     u->attachStartSec = uptimeSec(u);
+    if (u->firstAttachMs == 0ULL) u->firstAttachMs = uptimeMs(u);
     u->attachCount++;
     if (&native_usb_phy_stats) {
         native_usb_phy_stats[0] = 1;
@@ -3246,6 +4139,100 @@ static void usbCheckChargerCoex(UsbConsoleState *u) {
     }
 }
 
+
+static bool dwc3SoftReattach(UsbConsoleState *u, bool phySoftReset, const char *reason) {
+    if (!u || !u->dwc || !u->dmaVirt) return false;
+    usbLinkSay(u, "reattach(%s) phy=%u reason=%s", phySoftReset ? "dwc3+phy" : "dwc3",
+               phySoftReset ? 1u : 0u, reason ? reason : "-");
+    usbLinkSnapshot(u, "before");
+    configureDataEndpoints(u, false);
+    u->bannerSent = false;
+    u->ep0OutBusy = false; u->ep0OutRsc = 0;
+    u->ep0InBusy  = false; u->ep0InRsc  = 0;
+    u->ep2InStartMs = 0ULL;
+    u->rstCount = 0u;
+    if (phySoftReset) u->phyResetCount++;
+    u->reattachCount++;
+    bool ok = initDwc3Device(u, phySoftReset, true);
+    usbLinkSay(u, "reattach %s (re=%u phy=%u)", ok ? "ok" : "FAILED", u->reattachCount, u->phyResetCount);
+    usbLinkSnapshot(u, "after");
+    usbLinkLogFlush(u, true);
+    return ok;
+}
+
+static void usbLinkHealthCheck(UsbConsoleState *u) {
+    if (!u || !u->phyAttached || !u->dwc) return;
+    uint64_t nowMs = uptimeMs(u);
+    if (nowMs < u->lastLinkCheckMs + 100ULL) return;
+    u->lastLinkCheckMs = nowMs;
+
+    uint32_t chgSeq = __atomic_load_n(&gChgSeq, __ATOMIC_ACQUIRE);
+    int32_t online = __atomic_load_n(&gChgOnline, __ATOMIC_RELAXED);
+    if (!u->usbAlways && chgSeq != 0u && online == 0) {
+        return; /* Cable genuinely unplugged */
+    }
+
+    bool alive = dwc3LinkAliveSample(u);
+    bool txStalled = (u->configured != 0u && u->dtr != 0u && u->ep2InBusy &&
+                      u->ep2InStartMs != 0ULL && (nowMs - u->ep2InStartMs) >= 4000ULL);
+    if (alive && !txStalled) {
+        if (!u->linkUp && u->linkLostAtMs != 0ULL) {
+            usbLinkSay(u, "LINK BACK after %llu ms and %u tries",
+                       (unsigned long long)(nowMs - u->linkLostAtMs), u->linkTries);
+            usbLinkSnapshot(u, "back");
+            u->reconnPending = true;
+            usbLinkLogFlush(u, true);
+        } else if (!u->linkEverUp) {
+            usbLinkSnapshot(u, "first-on");
+        }
+        u->linkUp = true;
+        u->linkEverUp = true;
+        u->linkLostAtMs = 0ULL;
+        u->linkTries = 0u;
+        u->linkNextTryMs = 0ULL;
+        return;
+    }
+
+    if (txStalled) {
+        u->txStallCount++;
+        u->linkLosses++;
+        u->linkUp = false;
+        u->linkLostAtMs = nowMs;
+        u->linkTries++;
+        usbLinkSay(u, "TX stall >4000ms (loss=%u txst=%u)", u->linkLosses, u->txStallCount);
+        dwc3SoftReattach(u, false, "tx-stall");
+        u->linkNextTryMs = nowMs + 4000ULL;
+        return;
+    }
+
+    if (u->linkUp) {
+        u->linkUp = false;
+        u->linkLostAtMs = nowMs;
+        u->linkNextTryMs = nowMs + 1500ULL;
+        u->linkLosses++;
+        usbLinkSay(u, "link lost (loss=%u)", u->linkLosses);
+        usbLinkSnapshot(u, "lost");
+        usbLinkLogFlush(u, false);
+        return;
+    }
+
+    bool shouldRecover = u->linkEverUp || u->usbAlways || (chgSeq != 0u && online == 1);
+    if (shouldRecover) {
+        if (u->linkLostAtMs == 0ULL) {
+            if (u->firstAttachMs != 0ULL && nowMs >= u->firstAttachMs + 8000ULL) {
+                u->linkLostAtMs = nowMs;
+                u->linkNextTryMs = nowMs;
+            }
+        }
+        if (u->linkLostAtMs != 0ULL && nowMs >= u->linkNextTryMs) {
+            u->linkTries++;
+            bool doPhy = (u->linkTries >= 3u && (u->linkTries % 2u) == 0u);
+            dwc3SoftReattach(u, doPhy, u->linkEverUp ? "lost-recover" : "boot-wait");
+            u->linkNextTryMs = nowMs + (u->linkTries < 6u ? 4000ULL : 15000ULL);
+        }
+    }
+}
+
 /* PERIDOT_F527_USB_ENUM_WALL_LATCH: keep 2 ms EP0 polling throughout the <=6s host enumeration
  * window after PHY attach or USB Reset (even when dispOff==1!) and whenever an EP0 control stage
  * is in flight, preventing Windows xHCI 500 ms GET_DESCRIPTOR timeouts on screen-off plug-in
@@ -3359,24 +4346,36 @@ static void usbWorkerThread(void *arg, wait_result_t) {
         usbCheckChargerCoex(u);
         if (u->phyAttached) {
             pollEvents(u);
+            usbLinkHealthCheck(u);
         }
 
         /* Always latch early kernel log from boot second 0 (even before host opens COMx) */
         bool liveConnected = (u->configured != 0u && u->dtr != 0u);
         if (liveConnected && !u->bannerSent) {
             drainMsgBuf(u, false, true, false);
-            char hdr[256];
-            usb_snprintf(hdr, sizeof(hdr),
-                         "\r\n=== Peridot SM8635 XNU USB Console f170 (GSNPSID=0x%08x SMMU=%u(%u/%u) spd=%u early=%uB) ===\r\n"
-                         "Commands: [s]=status [e]=early boot log [m]=replay dmesg [h]=help\r\n",
-                         u->snpsid, u->smmuState, u->smmuSlot, u->smmuBank, u->speed, u->earlyLen);
-            ringStr(u, hdr);
-            emitStatusSnapshot(u, "INIT");
-            emitProbe16kFull(u);
-            if (u->earlyLen > 0u) {
-                ringStr(u, "--- EARLY BOOT LOG (filtered) ---\r\n");
-                ringPush(u, u->earlyLog, u->earlyLen);
-                ringStr(u, "--- LIVE STREAM ---\r\n");
+            if (!u->initialBannerSent) {
+                char hdr[256];
+                usb_snprintf(hdr, sizeof(hdr),
+                             "\r\n=== Peridot SM8635 XNU USB Console stage2-r15 (GSNPSID=0x%08x SMMU=%u(%u/%u) spd=%u early=%uB) ===\r\n"
+                             "Commands: [s]=status [e]=early [m]=dmesg [U]=usblink [u]=reattach [y]=phyreset [!]=fastboot [h]=help\r\n",
+                             u->snpsid, u->smmuState, u->smmuSlot, u->smmuBank, u->speed, u->earlyLen);
+                ringStr(u, hdr);
+                emitStatusSnapshot(u, "INIT");
+                emitProbe16kFull(u);
+                if (u->earlyLen > 0u) {
+                    ringStr(u, "--- EARLY BOOT LOG (filtered) ---\r\n");
+                    ringPush(u, u->earlyLog, u->earlyLen);
+                    ringStr(u, "--- LIVE STREAM ---\r\n");
+                }
+                u->initialBannerSent = true;
+            } else {
+                char rhdr[192];
+                usb_snprintf(rhdr, sizeof(rhdr),
+                             "\r\n=== [USB-LINK] RECONNECTED (losses=%u re=%u phy=%u txst=%u) ===\r\n",
+                             u->linkLosses, u->reattachCount, u->phyResetCount, u->txStallCount);
+                ringStr(u, rhdr);
+                emitStatusSnapshot(u, "RECONN");
+                u->reconnPending = false;
             }
             u->bannerSent = true;
         } else {
@@ -3394,8 +4393,38 @@ static void usbWorkerThread(void *arg, wait_result_t) {
                 u->diagDumpReq = 0u;
                 runOslogDump(u, req);
             }
-            pumpTx(u);
+            stage2Tick(u);
+            if (!stage2QueueBinaryPacket(u)) pumpTx(u);
         }
+
+        if (u->manualReattachReq != 0u) {
+            if (u->manualReattachDelay > 0u && liveConnected && (u->rHead != u->rTail || u->ep2InBusy)) {
+                u->manualReattachDelay--;
+                pumpTx(u);
+            } else {
+                uint32_t mreq = u->manualReattachReq;
+                u->manualReattachReq = 0u;
+                IOSleep(80);
+                u->linkLostAtMs = uptimeMs(u);
+                u->linkUp = false;
+                u->linkLosses++;
+                u->linkTries = 1u;
+                dwc3SoftReattach(u, mreq == 2u, mreq == 2u ? "manual-phy" : "manual-soft");
+                u->linkNextTryMs = uptimeMs(u) + 4000ULL;
+            }
+        }
+        if (__atomic_exchange_n(&gUsbRebootFastbootReq, 0u, __ATOMIC_ACQ_REL) && &boot_reset_bootloader) {
+            usbLinkSay(u, "reboot fastboot requested via [!]");
+            usbLinkLogFlush(u, true);
+            if (liveConnected) { pumpTx(u); }
+            char msg[128] = {};
+            IOSleep(200);
+            int rc = boot_reset_bootloader(msg, sizeof(msg));
+            char rbuf[192];
+            usb_snprintf(rbuf, sizeof(rbuf), "[RESET] returned rc=%d: %s\r\n", rc, msg);
+            ringStr(u, rbuf);
+        }
+        usbLinkLogFlush(u, false);
 
         uint32_t nowS = uptimeSec(u);
         Probe16kState *p16st = __atomic_load_n(&gProbe16k, __ATOMIC_ACQUIRE);
@@ -3409,7 +4438,7 @@ static void usbWorkerThread(void *arg, wait_result_t) {
             updateHudLine(u);
         }
         const bool dispOff = (&peridot_display_off) && (__atomic_load_n(&peridot_display_off, __ATOMIC_ACQUIRE) != 0u);
-        const bool txPending = (u->rHead != u->rTail) || u->ep2InBusy;
+        const bool txPending = (u->rHead != u->rTail) || u->ep2InBusy || u->scrActive || u->scrReq || u->pflActive || u->scrCtrlPending;
         if (txPending) u->lastIoSec = nowS;
         uint32_t usbSleepMs = computeUsbPollSleepMs527(
             liveConnected, txPending, dispOff, u->phyAttached,
@@ -3439,6 +4468,8 @@ extern "C" void peridot_usb_probe(void) {
     gUsb = static_cast<UsbConsoleState *>(IOMallocZero(sizeof(UsbConsoleState)));
     if (!gUsb) return;
     gUsb->mode = mode;
+    gUsb->scrMaxH = UsbConsoleState::kScrMaxH;
+    gUsb->scrMaxFps = 1u;
     thread_t th = THREAD_NULL;
     if (kernel_thread_start(usbWorkerThread, gUsb, &th) == KERN_SUCCESS) {
         thread_deallocate(th);

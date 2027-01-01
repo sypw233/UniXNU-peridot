@@ -85,7 +85,11 @@ static bool describeDomains(IORegistryEntry *description) {
         if (!description->setProperty(key, mask[d], 32)) return false;
         snprintf(key, sizeof(key), "qcom,epss-domain%u-enabled", d);
         if (!description->setProperty(key, enabled & 1, 32)) return false;
-        if (!(enabled & 1)) continue;
+        if (!(enabled & 1)) {
+            printf("peridot-epss: d%u disabled (en=0x%x st=0x%x ps=0x%x dcvs=0x%x)\n",
+                   d, enabled, regs[0x20/4], regs[0x320/4], regs[0xb0/4]);
+            continue;
+        }
         uint32_t rows[40] = {};
         uint32_t frequencies[40] = {};
         unsigned n = 0;

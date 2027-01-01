@@ -28,6 +28,7 @@ volatile int native_touch_xs[TB_TOUCH_SLOTS], native_touch_ys[TB_TOUCH_SLOTS], n
 // [6]=tx_phys_pfn [7]=rx_phys_pfn [8]=snap_irq [9]=snap_dma_tx [10]=snap_dma_rx [11]=snap_status
 // [12]=gpio129_low [13]=fts_read_ok [14]=fts_non_ff [15]=fts_sample_b0_b3
 volatile uint32_t native_touch_diag[16];
+void peridot_power_note_touch_activity(void) __attribute__((weak_import));
 }
 
 namespace {
@@ -72,6 +73,16 @@ enum TouchController { kCtrlNone = 0, kCtrlFocalTech = 1, kCtrlGoodix = 2 };
 TouchController gController = kCtrlNone;
 void (*gTouchSink)(void *);
 void *gTouchSinkContext;
+volatile uint32_t gRemoteTouchActive = 0u;
+volatile uint32_t gRemoteTouchDirty = 0u;
+volatile int32_t  gRemoteTouchX = 0;
+volatile int32_t  gRemoteTouchY = 0;
+volatile uint64_t gRemoteTouchDeadlineMs = 0ULL;
+uint64_t touchNowMs() {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns / 1000000ULL;
+}
 
 void cacheClean(void *, void *virt, size_t len)
 {
@@ -683,20 +694,31 @@ void publish(unsigned count, const struct goodix_berlin_contact *contacts)
         ys[i] = static_cast<int>(y);
         ids[i] = contacts[i].id;
     }
+    unsigned outCount = (count < TB_TOUCH_SLOTS) ? count : TB_TOUCH_SLOTS;
+    bool rActive = __atomic_load_n(&gRemoteTouchActive, __ATOMIC_ACQUIRE) != 0u;
+    if (rActive && touchNowMs() < __atomic_load_n(&gRemoteTouchDeadlineMs, __ATOMIC_RELAXED) && outCount < TB_TOUCH_SLOTS) {
+        xs[outCount] = static_cast<int>(__atomic_load_n(&gRemoteTouchX, __ATOMIC_RELAXED));
+        ys[outCount] = static_cast<int>(__atomic_load_n(&gRemoteTouchY, __ATOMIC_RELAXED));
+        ids[outCount] = 10; /* reserved remote slot: never collides with physical 0..9 */
+        outCount++;
+    }
     native_touch_seq = native_touch_seq + 1;
     __asm__ volatile("dmb ish" ::: "memory");
-    native_touch_count = count;
-    for (unsigned i = 0; i < count && i < TB_TOUCH_SLOTS; i++) {
+    native_touch_count = outCount;
+    for (unsigned i = 0; i < outCount && i < TB_TOUCH_SLOTS; i++) {
         native_touch_xs[i] = xs[i];
         native_touch_ys[i] = ys[i];
         native_touch_ids[i] = ids[i];
     }
-    native_touch_last_x = count ? xs[0] : -1;
-    native_touch_last_y = count ? ys[0] : -1;
+    native_touch_last_x = outCount ? xs[0] : -1;
+    native_touch_last_y = outCount ? ys[0] : -1;
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_seq = native_touch_seq + 1;
     if (void (*sink)(void *) = __atomic_load_n(&gTouchSink, __ATOMIC_ACQUIRE)) {
         sink(gTouchSinkContext);
+    }
+    if (count && peridot_power_note_touch_activity) {
+        peridot_power_note_touch_activity();
     }
 }
 
@@ -757,7 +779,7 @@ void touchThread(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "peridot-touch");
     unsigned stage = native_touch_stage_req;
-    unsigned hz = TB_SPI_DEFAULT_HZ, flip = 0, interval = 8, swipeAt = 270;
+    unsigned hz = TB_SPI_DEFAULT_HZ, flip = 0, interval = 8, swipeAt = 0;
 
     PE_parse_boot_argn("peridot-swipe-at", &swipeAt, sizeof swipeAt);
     PE_parse_boot_argn("peridot-touch-hz", &hz, sizeof hz);
@@ -815,9 +837,19 @@ void touchThread(void *, wait_result_t)
     }
     unsigned lastCount = ~0u, errors = 0, loggedTouches = 0, idleSkip = 0, swipes = 0, tapped = 0;
     uint64_t nextSwipeNs = 0, tapAtNs = 0;
+    struct goodix_berlin_contact lastPhys[TB_TOUCH_SLOTS] = {};
+    unsigned lastPhysCount = 0;
     for (;;) {
         native_touch_diag[1] = native_touch_diag[1] + 1;
         native_touch_diag[5] = swipes;
+        if (__atomic_load_n(&gRemoteTouchActive, __ATOMIC_ACQUIRE) &&
+            touchNowMs() >= __atomic_load_n(&gRemoteTouchDeadlineMs, __ATOMIC_RELAXED)) {
+            __atomic_store_n(&gRemoteTouchActive, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&gRemoteTouchDirty, 1u, __ATOMIC_RELEASE);
+        }
+        if (__atomic_exchange_n(&gRemoteTouchDirty, 0u, __ATOMIC_ACQ_REL)) {
+            publish(lastPhysCount, lastPhys);
+        }
         if (swipeAt) {
             uint64_t uptimeNs = 0;
             absolutetime_to_nanoseconds(mach_absolute_time(), &uptimeNs);
@@ -933,11 +965,19 @@ void touchThread(void *, wait_result_t)
                 loggedTouches++;
                 printf("tp:c%u n=%u %u,%u\n", loggedTouches, count, contacts[0].x, contacts[0].y);
             }
+            lastPhysCount = (count <= TB_TOUCH_SLOTS) ? count : TB_TOUCH_SLOTS;
+            for (unsigned i = 0; i < lastPhysCount; i++) lastPhys[i] = contacts[i];
             publish(count, contacts);
             lastCount = count;
             errors = 0;
         } else if (poll == GOODIX_BERLIN_POLL_IDLE) {
             if (lastCount != 0) {
+                static unsigned loggedLifts = 0;
+                if (loggedLifts < 3 && lastCount != ~0u) {
+                    loggedLifts++;
+                    printf("tp:u%u prev=%u\n", loggedLifts, lastCount);
+                }
+                lastPhysCount = 0;
                 publish(0, contacts);
                 lastCount = 0;
             }
@@ -966,6 +1006,25 @@ void touchThread(void *, wait_result_t)
 
 }  // namespace
 
+extern "C" int peridot_remote_touch(int down, int x, int y) {
+    if (x < 0) x = 0;
+    if (x > 65535) x = 65535;
+    if (y < 0) y = 0;
+    if (y > 65535) y = 65535;
+    if (down) {
+        __atomic_store_n(&gRemoteTouchX, x, __ATOMIC_RELAXED);
+        __atomic_store_n(&gRemoteTouchY, y, __ATOMIC_RELAXED);
+        __atomic_store_n(&gRemoteTouchDeadlineMs, touchNowMs() + 3000ULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&gRemoteTouchActive, 1u, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&gRemoteTouchActive, 0u, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&gRemoteTouchDirty, 1u, __ATOMIC_RELEASE);
+    return 1;
+}
+extern "C" uint32_t peridot_remote_touch_ready(void) {
+    return (__atomic_load_n(&gTouchSink, __ATOMIC_ACQUIRE) != nullptr) ? 1u : 0u;
+}
 extern "C" void native_touch_set_sink(void (*sink)(void *), void *context)
 {
     gTouchSinkContext = context;
