@@ -110,29 +110,50 @@ def trust_modules(data):
     return [data[offsets[index] : offsets[index + 1]] for index in range(count)]
 
 
-def validate_trust_module(module):
+def validate_trust_entries(module):
     version, _, entries = struct.unpack_from("<I16sI", module)
     if version != 2 or len(module) != 24 + 24 * entries or not entries:
         raise ValueError("not a nonempty version-2 trust module")
-    hashes = [module[24 + 24 * index : 44 + 24 * index] for index in range(entries)]
+    result = []
+    for index in range(entries):
+        at = 24 + 24 * index
+        result.append((module[at:at + 20], module[at + 20:at + 24]))
+    hashes = [value[0] for value in result]
     if hashes != sorted(set(hashes)):
         raise ValueError("trust module hashes are not strictly sorted")
-    return hashes
+    return result
 
 
-def build_owner_trust(official, hashes, expected_count=2):
+def validate_trust_module(module):
+    return [value[0] for value in validate_trust_entries(module)]
+
+
+def build_owner_trust_entries(official, entries, expected_count=2):
     if len(official) != expected_count:
         raise ValueError("expected both pinned official trust modules")
     for module in official:
         validate_trust_module(module)
-    unique = sorted({bytes.fromhex(value) for value in hashes})
-    if any(len(value) != 20 for value in unique):
-        raise ValueError("CDHash must be 20 bytes")
-    identifier = uuid.uuid5(
-        uuid.NAMESPACE_URL, "org.unixnu.owner:" + "".join(value.hex() for value in unique)
-    ).bytes
+    by_hash = {}
+    for value, flags in entries:
+        if len(value) != 20:
+            raise ValueError("CDHash must be 20 bytes")
+        if len(flags) != 4:
+            raise ValueError("trust entry flags must be 4 bytes")
+        flags = bytes(flags)
+        if value in by_hash and by_hash[value] != flags:
+            raise ValueError("conflicting trust flags for one CDHash")
+        by_hash[value] = flags
+    if not by_hash:
+        raise ValueError("owner trust requires at least one CDHash")
+    unique = sorted(by_hash.items())
+    default_flags = bytes([2, 0, 0, 0])
+    if all(flags == default_flags for _, flags in unique):
+        seed = "org.unixnu.owner:" + "".join(value.hex() for value, _ in unique)
+    else:
+        seed = "org.unixnu.owner:" + "".join(value.hex() + flags.hex() for value, flags in unique)
+    identifier = uuid.uuid5(uuid.NAMESPACE_URL, seed).bytes
     owner = struct.pack("<I16sI", 2, identifier, len(unique))
-    owner += b"".join(value + bytes([2, 0, 0, 0]) for value in unique)
+    owner += b"".join(value + flags for value, flags in unique)
     modules = [*official, owner]
     cursor = 4 + 4 * len(modules)
     offsets = []
@@ -140,6 +161,11 @@ def build_owner_trust(official, hashes, expected_count=2):
         offsets.append(cursor)
         cursor += len(module)
     return struct.pack(f"<{len(modules) + 1}I", len(modules), *offsets) + b"".join(modules)
+
+
+def build_owner_trust(official, hashes, expected_count=2):
+    entries = [(bytes.fromhex(value), bytes([2, 0, 0, 0])) for value in hashes]
+    return build_owner_trust_entries(official, entries, expected_count)
 
 
 def ldid_detail(ldid, path):

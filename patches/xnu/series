@@ -42,7 +42,13 @@ device/peridot-peripherals-probe.patch
 # Batch 5: Audio HAL union mount, map/unmap kobject grant for PeridotAudioUserClient,
 # and the bsd_autoconf probe hook for package/PeridotAudio*.cpp.
 peridot-audio-hal-kobj.patch
-# Batch 6: bsd_autoconf hook for the standalone WPSS Wi-Fi, QSH sensor and FastRPC probes.
+# Batch 6: Wi-Fi launchd cache support: union-mount the signed owner supplicant
+# (/private/var/ngpu/wifi-bin) onto /usr/libexec so launchd can start the
+# org.unixnu.wifi.supplicant job from the merged xpc/launchd.plist cache.
+# Placed after peridot-audio-hal-kobj.patch because its kern_exec.c context
+# includes the audio HAL mount variables added there.
+peridot-wifi-launchd-cache.patch
+# Batch 7: bsd_autoconf hook for the standalone WPSS Wi-Fi, QSH sensor and FastRPC probes.
 device/peridot-sensors-probe.patch
 # Batch 7: Iris VPU30/33 H.264 decoder probe hook (package/PeridotIris.cpp).
 device/peridot-iris-probe.patch

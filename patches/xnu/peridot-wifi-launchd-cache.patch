@@ -1,0 +1,40 @@
+# Peridot Wi-Fi launchd cache: publish the existing xpc launchd cache mount result
+# under native_wifi_xpc_stage/status and MNT_UNION mount /private/var/ngpu/wifi-bin
+# onto /usr/libexec (scratch offset 0xe00, after the audio HAL mount) so launchd
+# resolves /usr/libexec/unixnu-wpa_supplicant while launchd_cache_loader stays
+# visible. Context generated from the wait600rc kern_exec.c with all preceding
+# peridot patches applied.
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8662,6 +8662,10 @@
+ volatile int native_ls_store_status = -1;
+ volatile int native_audio_hal_stage = 0;
+ volatile int native_audio_hal_status = 0;
++volatile int native_wifi_xpc_stage = -1;
++volatile int native_wifi_xpc_status = -1;
++volatile int native_wifi_bin_stage = 0;
++volatile int native_wifi_bin_status = 0;
+ static int
+ native_ls_store_names(const char *path, const char *prefix, char (*names)[64], unsigned max, unsigned *found)
+ {
+@@ -9122,6 +9126,20 @@
+ 	    "/System/Library/Audio/Plug-Ins/HAL/PeridotAudio.driver/Info.plist",
+ 	    &native_audio_hal_stage, &native_audio_hal_status);
+ 	printf("native-audio-hal: union mount stage %d status %d\n", native_audio_hal_stage, native_audio_hal_status);
++	/* PERIDOT_WIFI_LAUNCHD_CACHE: publish the existing xpc cache mount result under the
++	 * Wi-Fi telemetry names, then MNT_UNION mount the signed owner supplicant
++	 * (/private/var/ngpu/wifi-bin) onto /usr/libexec so launchd resolves
++	 * /usr/libexec/unixnu-wpa_supplicant while launchd_cache_loader stays visible. */
++	native_wifi_xpc_stage = native_gpu_addon4_stage;
++	native_wifi_xpc_status = native_gpu_addon4_status;
++	static const char wifi_bin_source[] = "/private/var/ngpu/wifi-bin";
++	static const char wifi_bin_point[] = "/usr/libexec";
++	native_gpu_addon_mount(p, scratch, 0xe00, wifi_bin_source, sizeof(wifi_bin_source),
++	    wifi_bin_point, sizeof(wifi_bin_point),
++	    "/usr/libexec/launchd_cache_loader",
++	    "/usr/libexec/unixnu-wpa_supplicant",
++	    &native_wifi_bin_stage, &native_wifi_bin_status);
++	printf("native-wifi-bin: union mount stage %d status %d\n", native_wifi_bin_stage, native_wifi_bin_status);
+ 	native_cryptex_os_view(p, scratch);
+ 	/* PERIDOT_F300_MASK_BTAUDIO_HAL: BTAudioHALPlugin.driver spin-loops on XPC lookup of
+ 	 * disabled com.apple.bluetoothd in Release iOS (os_variant_has_internal_content==0 skips

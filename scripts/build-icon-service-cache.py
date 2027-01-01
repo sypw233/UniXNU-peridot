@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import platform
 import plistlib
 import shutil
 import struct
@@ -129,7 +130,7 @@ def expected_policy(device):
     return POLICY
 
 
-def build(core, device, source, signature, destination, worker_plist=None):
+def build(core, device, source, signature, destination, worker_plist=None, extra_plists=(), apple_cache=None):
     policy = expected_policy(device)
     original_data = source.read_bytes()
     template = signature.read_bytes()
@@ -140,20 +141,67 @@ def build(core, device, source, signature, destination, worker_plist=None):
     keys = [key for key, job in original['LaunchDaemons'].items() if job.get('Label') == LABEL]
     if len(keys) != 1:
         raise ValueError('require exactly one original icon service job')
+    owner_plists = ([worker_plist] if worker_plist is not None else []) + list(extra_plists)
+    if len({path.name for path in owner_plists}) != len(owner_plists):
+        raise ValueError('owner launchd plist names must be unique')
+    expected_added = ['/System/Library/LaunchDaemons/' + path.name
+                      for path in sorted(owner_plists, key=lambda item: item.name)]
+    if owner_plists and apple_cache is None:
+        if platform.system() != 'Darwin':
+            raise ValueError(
+                'owner Wi-Fi jobs require a macOS-built --apple-cache; plistlib/plutil shims are insufficient')
+        # Darwin without --apple-cache is only an intermediate step for
+        # build-wifi-launchd-cache-macos.py; the report marks it intermediate_only
+        # and pack-icon-service-xpc.py rejects it until --apple-cache normalizes it.
 
     spec = importlib.util.spec_from_file_location('boot_runtime', Path(core) / 'scripts/build-boot-runtime.py')
     runtime = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runtime)
 
+    apple_report = None
+    apple_report_sha256 = None
+    apple_data = None
+    apple_detached = None
+    apple_report_path = None
+    if apple_cache is not None:
+        apple_cache = Path(apple_cache)
+        report_path = apple_cache / 'cache-report.json'
+        if not report_path.is_file():
+            raise ValueError('Apple cache report missing: ' + str(report_path))
+        apple_report_sha256 = hashlib.sha256(report_path.read_bytes()).hexdigest()
+        apple_report = json.loads(report_path.read_text())
+        apple_data = (apple_cache / 'launchd.plist').read_bytes()
+        apple_detached = (apple_cache / 'launchd.plist.sig').read_bytes()
+        if apple_data[:8] != b'bplist00':
+            raise ValueError('Apple cache is not a binary1 plist')
+        if (apple_report.get('serializer') != 'Apple /usr/bin/plutil binary1' or
+                apple_report.get('apple_libxpc_verified') is not True or
+                apple_report.get('apple_codesign_verified') is not True or
+                apple_report.get('other_entries_unchanged') is not True or
+                apple_report.get('original_sha256') != hashlib.sha256(original_data).hexdigest() or
+                apple_report.get('output_sha256') != hashlib.sha256(apple_data).hexdigest() or
+                apple_report.get('output_bytes') != len(apple_data) or
+                apple_report.get('detached_signature_sha256') != hashlib.sha256(apple_detached).hexdigest() or
+                apple_report.get('cdhash') != verify_signature(apple_data, apple_detached) or
+                sorted(apple_report.get('added_jobs', [])) != expected_added):
+            raise ValueError('Apple cache provenance, bytes or signature mismatch')
+        apple_report_path = report_path
+
     destination.mkdir(parents=True, exist_ok=False)
     output = destination / 'launchd.plist'
-    with tempfile.TemporaryDirectory() as td:
-        daemons = Path(td)
-        if worker_plist is not None:
-            daemons = Path(td) / 'daemons'
-            daemons.mkdir()
-            shutil.copy2(worker_plist, daemons / worker_plist.name)
-        runtime.merge_launchd_cache(source, daemons, output, policy)
+    if apple_report is not None:
+        output.write_bytes(apple_data)
+        (destination / 'launchd.plist.sig').write_bytes(apple_detached)
+        shutil.copy2(apple_report_path, destination / 'apple-cache-report.json')
+    else:
+        with tempfile.TemporaryDirectory() as td:
+            daemons = Path(td)
+            if owner_plists:
+                daemons = Path(td) / 'daemons'
+                daemons.mkdir()
+                for path in owner_plists:
+                    shutil.copy2(path, daemons / path.name)
+            runtime.merge_launchd_cache(source, daemons, output, policy)
 
     merged = plistlib.loads(output.read_bytes())
     base_job = original['LaunchDaemons'][keys[0]]
@@ -163,13 +211,11 @@ def build(core, device, source, signature, destination, worker_plist=None):
     if merged_job.get('EnvironmentVariables') != expected_env:
         raise ValueError('merged icon service environment differs from the policy')
     added_keys = [key for key in merged['LaunchDaemons'] if key not in original['LaunchDaemons']]
-    expected_added = []
-    if worker_plist is not None:
-        expected_key = '/System/Library/LaunchDaemons/' + worker_plist.name
-        expected_added = [expected_key]
-        if merged['LaunchDaemons'][expected_key] != plistlib.loads(worker_plist.read_bytes()):
-            raise ValueError('merged shader-cache worker job differs from its plist')
-    if added_keys != expected_added:
+    for path in sorted(owner_plists, key=lambda item: item.name):
+        expected_key = '/System/Library/LaunchDaemons/' + path.name
+        if merged['LaunchDaemons'][expected_key] != plistlib.loads(path.read_bytes()):
+            raise ValueError('merged owner job differs from its plist: ' + path.name)
+    if sorted(added_keys) != sorted(expected_added):
         raise ValueError('merged cache added unexpected owner jobs: ' + repr(added_keys))
     reverted = plistlib.loads(output.read_bytes())
     if 'EnvironmentVariables' in base_job:
@@ -179,10 +225,13 @@ def build(core, device, source, signature, destination, worker_plist=None):
     for key in added_keys:
         del reverted['LaunchDaemons'][key]
     if reverted != original:
-        raise ValueError('cache changed outside the icon service environment and shader-cache worker job')
+        raise ValueError('cache changed outside the icon service environment and owner jobs')
 
-    signed = sign_data(output.read_bytes(), template, SIGN_IDENTIFIER)
-    (destination / 'launchd.plist.sig').write_bytes(signed)
+    if apple_report is not None:
+        signed = (destination / 'launchd.plist.sig').read_bytes()
+    else:
+        signed = sign_data(output.read_bytes(), template, SIGN_IDENTIFIER)
+        (destination / 'launchd.plist.sig').write_bytes(signed)
     report = dict(
         original_sha256=hashlib.sha256(original_data).hexdigest(),
         original_cdhash=original_cdhash,
@@ -196,9 +245,15 @@ def build(core, device, source, signature, destination, worker_plist=None):
         added_jobs=added_keys,
         air_worker=worker_plist is not None,
         worker_plist=worker_plist.name if worker_plist is not None else None,
+        extra_plists=[path.name for path in sorted(extra_plists, key=lambda item: item.name)],
         other_entries_unchanged=True,
         detached_signature_sha256=hashlib.sha256(signed).hexdigest(),
-        serializer='host plutil shim; Apple libxpc consumer validation pending',
+        serializer=(apple_report['serializer'] if apple_report is not None else
+                    'host plutil shim; Apple libxpc consumer validation pending'),
+        apple_libxpc_verified=bool(apple_report and apple_report.get('apple_libxpc_verified') is True),
+        apple_codesign_verified=bool(apple_report and apple_report.get('apple_codesign_verified') is True),
+        apple_cache_report_sha256=apple_report_sha256,
+        intermediate_only=bool(apple_report is None and extra_plists),
         hardware_accepted=False,
     )
     (destination / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -214,6 +269,12 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--worker-plist', type=Path,
                         help='owner launchd plist for org.unixnu.shader-cache.worker')
+    parser.add_argument('--extra-plist', type=Path, action='append', default=[],
+                        help='additional owner launchd plist to merge (e.g. Wi-Fi supplicant)')
+    parser.add_argument('--apple-cache', type=Path,
+                        help='verified macOS artifact (launchd.plist, launchd.plist.sig, cache-report.json)')
     args = parser.parse_args()
     print(json.dumps(build(args.core.resolve(), args.device.resolve(), args.source, args.signature,
-                           args.output.resolve(), args.worker_plist.resolve() if args.worker_plist else None), indent=2))
+                           args.output.resolve(), args.worker_plist.resolve() if args.worker_plist else None,
+                           [path.resolve() for path in args.extra_plist],
+                           args.apple_cache.resolve() if args.apple_cache else None), indent=2))
