@@ -2717,8 +2717,8 @@ void boot_log_tick(unsigned now) {
     // where an eventual restart lands) and leave the long CPU1 deadline as
     // the bound.
     if (&boot_reset_watchdog) {
-      snprintf(boot_log_reset_watchdog, sizeof boot_log_reset_watchdog,
-               "gunyah watchdog left unarmed; CPU1 watchdog is the recovery bound");
+      int wrc = boot_reset_watchdog(autoreset, boot_log_reset_watchdog, sizeof boot_log_reset_watchdog);
+      printf("sheng-autoreset: Gunyah WDT rc=%d (%s)\n", wrc, boot_log_reset_watchdog);
     }
   }
   uint32_t mode = 0;

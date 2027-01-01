@@ -48,6 +48,11 @@ extern int native_legacy_capture_rgb565(uint8_t *dst, uint32_t cap, uint32_t req
 extern int peridot_remote_touch(int down, int x, int y) __attribute__((weak_import));
 extern uint32_t peridot_remote_touch_ready(void) __attribute__((weak_import));
 extern int peridot_remote_button(uint32_t mask) __attribute__((weak_import));
+extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
+extern volatile uint32_t peridot_buttons_hid_events __attribute__((weak_import));
+extern volatile int32_t native_haptics_stats[10] __attribute__((weak_import));
+extern int peridot_haptics_tap(uint32_t gain, uint32_t loops) __attribute__((weak_import));
+extern volatile int32_t boot_reset_wdt_stats[4] __attribute__((weak_import));
 extern uint32_t peridot_remote_button_ready(void) __attribute__((weak_import));
 void native_hid_hud_set_line(unsigned idx, const char *text, uint32_t bgraColor) __attribute__((weak_import));
 
@@ -2295,6 +2300,20 @@ static void handleStage2Command(UsbConsoleState *u, const char *cmd) {
         int ok = peridot_remote_button(u->btnMask);
         usb_snprintf(out, sizeof(out), "\r\n[PUSB] btn mask=0x%x ok=%d\r\n", u->btnMask, ok);
         ringStr(u, out);
+    } else if (!strncmp(cmd, "haptic ", 7)) {
+        const char *p = cmd + 7;
+        uint32_t gain = 0x50u, loops = 0u;
+        if (!parseUintToken(&p, 0x80u, &gain) || !parseUintToken(&p, 14u, &loops)) {
+            ringStr(u, "\r\n[PUSB] haptic err=args\r\n"); return;
+        }
+        if (!&peridot_haptics_tap) { ringStr(u, "\r\n[PUSB] haptic err=unlinked\r\n"); return; }
+        int hrc = peridot_haptics_tap(gain, loops);
+        usb_snprintf(out, sizeof(out), "\r\n[PUSB] haptic gain=%u loops=%u rc=%d st=%d taps=%d err=%d\r\n",
+                     gain, loops, hrc,
+                     (&native_haptics_stats) ? native_haptics_stats[0] : -99,
+                     (&native_haptics_stats) ? native_haptics_stats[2] : 0,
+                     (&native_haptics_stats) ? native_haptics_stats[3] : 0);
+        ringStr(u, out);
     } else if (!strncmp(cmd, "file.stat ", 10)) {
         const char *p = cmd + 10;
         char path[256];
@@ -2730,6 +2749,35 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
                              &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[6] : 0u,
                              &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[7] : 0u,
                              &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[8] : 0u);
+                ringStr(u, ln);
+            }
+            if (&boot_reset_wdt_stats) {
+                usb_snprintf(ln, sizeof(ln),
+                             "WDT: st=%d tmo_rc=%d en_rc=%d pings=%d snap_step=%u\r\n",
+                             boot_reset_wdt_stats[0], boot_reset_wdt_stats[1],
+                             boot_reset_wdt_stats[2], boot_reset_wdt_stats[3],
+                             (&native_legacy_snap_step) ? native_legacy_snap_step : 0u);
+                ringStr(u, ln);
+            }
+            if (&native_haptics_stats) {
+                usb_snprintf(ln, sizeof(ln),
+                             "HAPT: st=%d id=0x%x taps=%d err=%d last=0x%x fw=0x%x glb=0x%x int=0x%x gain=0x%x irq=%d\r\n",
+                             native_haptics_stats[0], (unsigned)native_haptics_stats[1],
+                             native_haptics_stats[2], native_haptics_stats[3],
+                             (unsigned)native_haptics_stats[4], (unsigned)native_haptics_stats[5],
+                             (unsigned)native_haptics_stats[6], (unsigned)native_haptics_stats[7],
+                             (unsigned)native_haptics_stats[8], native_haptics_stats[9]);
+                ringStr(u, ln);
+            }
+            if (&native_buttons_stats) {
+                usb_snprintf(ln, sizeof(ln),
+                             "BTN: st=%d irq=%d rep=%d mask=0x%x apid=%d/%d off=%d pdc=0x%x err=%d spur=%d hid=%u\r\n",
+                             native_buttons_stats[0], native_buttons_stats[1],
+                             native_buttons_stats[2], native_buttons_stats[3],
+                             native_buttons_stats[4], native_buttons_stats[5],
+                             native_buttons_stats[6], (unsigned)native_buttons_stats[7],
+                             native_buttons_stats[8], native_buttons_stats[9],
+                             (&peridot_buttons_hid_events) ? peridot_buttons_hid_events : 0u);
                 ringStr(u, ln);
             }
             if (&peridot_wifi_persist_stats) {

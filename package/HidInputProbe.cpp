@@ -23,6 +23,7 @@ extern "C" void native_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_Nati
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
 extern "C" IOService *native_hid_power_key_allocate(void) __attribute__((weak_import));
+extern "C" void peridot_haptics_probe(void) __attribute__((weak_import));
 
 namespace {
 // Return a retained driver so it survives iterator teardown and concurrent detach.
@@ -231,6 +232,8 @@ void hidProbeThread(void *, wait_result_t)
         thread_terminate(current_thread());
         return;
     }
+
+    if (&peridot_haptics_probe) peridot_haptics_probe();
 
     unsigned touchHid = 0;
     PE_parse_boot_argn("touch-hid", &touchHid, sizeof(touchHid));
