@@ -200,6 +200,8 @@ extern volatile uint64_t native_legacy_async_copy[4] __attribute__((weak_import)
 extern volatile uint64_t native_legacy_dpu_db[16] __attribute__((weak_import));
 extern volatile uint64_t native_legacy_dfps[16] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_opp_info[4] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
+extern volatile uint32_t native_gpu_dcvs_reasons[9] __attribute__((weak_import));
 extern void peridot_wifi_persist_stats(uint32_t out[8], char *ssidBuf, uint32_t ssidCap) __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
 extern char native_adsp_text[96] __attribute__((weak_import));
@@ -2712,6 +2714,22 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
                              native_gpu_opp_info[2],
                              native_gpu_opp_info[1],
                              native_gpu_opp_info[3]);
+                ringStr(u, ln);
+            }
+            if (&native_gpu_dcvs) {
+                usb_snprintf(ln, sizeof(ln),
+                             "GPU_DCVS: en=%u cur=%u chg=%u fail=%u busy=%u%% tch=%u wk=%u rsn=%u/%u/%u/%u/%u/%u/%u/%u\r\n",
+                             native_gpu_dcvs[0], native_gpu_dcvs[1], native_gpu_dcvs[2],
+                             native_gpu_dcvs[3], native_gpu_dcvs[4], native_gpu_dcvs[13],
+                             native_gpu_dcvs[14],
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[1] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[2] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[3] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[4] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[5] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[6] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[7] : 0u,
+                             &native_gpu_dcvs_reasons ? native_gpu_dcvs_reasons[8] : 0u);
                 ringStr(u, ln);
             }
             if (&peridot_wifi_persist_stats) {

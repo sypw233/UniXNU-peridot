@@ -160,6 +160,7 @@ extern "C" const uint64_t native_adreno_firmware_image_size __attribute__((weak)
 extern "C" ShengGmuDbStatus ShengGmuCommandDbInputs(const uint8_t *, size_t, uint32_t, ShengGmuVoteInputs *) __attribute__((weak));
 extern "C" AdrenoHfiStartupStatus ShengGmuBuildStartup(const ShengGmuVoteInputs *, AdrenoHfiStartupConfig *) __attribute__((weak));
 extern "C" unsigned ShengGmuPerfVote(unsigned, unsigned *) __attribute__((weak));
+extern "C" volatile uint32_t native_gpu_opp_info[4] __attribute__((weak_import));
 
 extern "C" {
 extern char boot_progress_ext[8][48];
@@ -2159,14 +2160,28 @@ uint64_t gpuBusyTicks() {
     if (hi2 != hi) io.read32(io.cookie, ShengGmuCore, kGmuReg(0x1f844), &lo);
     return (uint64_t)hi2 << 32 | lo;
 }
+static inline void recordGpuOppInfo(unsigned level, unsigned bw, uint32_t err) {
+    if (&native_gpu_opp_info) {
+        native_gpu_opp_info[0] = level;
+        native_gpu_opp_info[1] = bw;
+        native_gpu_opp_info[2] = (level <= gDcvsOpps.top) ? gDcvsOpps.mhz[level] : 0u;
+        native_gpu_opp_info[3] = err;
+    }
+}
 bool gpuVote(unsigned level) {
     unsigned bw = 1;
     level = ShengGmuPerfVote ? ShengGmuPerfVote(level, &bw) : level;
     const uint32_t vote[3] = {1, level, bw};
     uint32_t out[16], error = 0;
     size_t count = 0;
-    if (AdrenoHfiExchange(&gColdDevice.hfi, 30, vote, 3, 1000, hfiWait, out, 16, &count, &error) || error) return false;
+    const int hfiSt = AdrenoHfiExchange(&gColdDevice.hfi, 30, vote, 3, 1000, hfiWait, out, 16, &count, &error);
+    if (hfiSt || error) {
+        recordGpuOppInfo(native_gpu_perf_vote[0], native_gpu_perf_vote[1],
+                         error ? error : static_cast<uint32_t>(hfiSt));
+        return false;
+    }
     native_gpu_perf_vote[0] = level; native_gpu_perf_vote[1] = bw;
+    recordGpuOppInfo(level, bw, 0u);
     return true;
 }
 unsigned gpuLevelFor(uint64_t mhz) {
@@ -2494,6 +2509,11 @@ void gpuOn() {
     size_t count = 0;
     g[0] = AdrenoHfiExchange(&gColdDevice.hfi, 30, vote, 3, 1000, hfiWait, out, 16, &count, &error);
     g[1] = error;
+    if (!g[0] && !error) {
+        recordGpuOppInfo(perf, bw, 0u);
+    } else {
+        recordGpuOppInfo(perf, bw, error ? error : g[0]);
+    }
     native_gpu_power_stage = 0x82;
     setRow(7, "S gpuOn oob");
     if (!g[0]) {
