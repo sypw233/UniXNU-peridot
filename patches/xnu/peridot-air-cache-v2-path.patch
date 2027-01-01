@@ -1,0 +1,184 @@
+# Extend pinned-vnode AIR shader cache MAC whitelist and boot dir creation to cover
+# /private/var/mobile/Library/Caches/NativeAdrenoMetalV2-air-cache and /air-v3.
+# Verified live on r19: v2_dirs=80, fb=80/95 across reboot, mac=2537 -> 276.
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -90,17 +90,30 @@
+ extern vnode_t native_air_cache_var_vp;
+ extern vnode_t native_air_cache_ngpu_vp;
+ extern vnode_t native_air_cache_dir_vp;
++extern vnode_t native_air_cache_caches_vp;
++extern vnode_t native_air_cache_mcv2_vp;
++extern vnode_t native_air_cache_airv3_vp;
+ extern mount_t native_air_cache_mp;
+ extern volatile uint64_t native_air_cache_mac_allows;
+ 
+ static bool
++native_air_cache_is_root(struct vnode *vp)
++{
++	if (vp == NULLVP) {
++		return false;
++	}
++	return (native_air_cache_dir_vp != NULLVP && vp == native_air_cache_dir_vp) ||
++	    (native_air_cache_mcv2_vp != NULLVP && vp == native_air_cache_mcv2_vp) ||
++	    (native_air_cache_airv3_vp != NULLVP && vp == native_air_cache_airv3_vp);
++}
++
++static bool
+ native_air_cache_is_inside(struct vnode *vp)
+ {
+-	struct vnode *dir_vp = native_air_cache_dir_vp;
+-	if (dir_vp == NULLVP || vp == NULLVP) {
++	if (vp == NULLVP || (native_air_cache_dir_vp == NULLVP && native_air_cache_mcv2_vp == NULLVP)) {
+ 		return false;
+ 	}
+-	if (vp == dir_vp) {
++	if (native_air_cache_is_root(vp)) {
+ 		return true;
+ 	}
+ 	if (vp->v_mount != native_air_cache_mp) {
+@@ -116,11 +129,12 @@
+ 		if (parent == NULLVP) {
+ 			return false;
+ 		}
+-		if (parent == dir_vp) {
++		if (native_air_cache_is_root(parent)) {
+ 			vnode_put(parent);
+ 			return true;
+ 		}
+-		if (parent == native_air_cache_ngpu_vp || parent == native_air_cache_var_vp) {
++		if (parent == native_air_cache_ngpu_vp || parent == native_air_cache_var_vp ||
++		    parent == native_air_cache_caches_vp) {
+ 			vnode_put(parent);
+ 			return false;
+ 		}
+@@ -133,15 +147,14 @@
+ 	return false;
+ }
+ 
+-/* Depth below the pinned air-cache root: 0 = root dir itself, 1..4 = descendants, -1 = outside. */
++/* Depth below a pinned air-cache root: 0 = root dir itself, 1..4 = descendants, -1 = outside. */
+ static int
+ native_air_cache_depth(struct vnode *vp)
+ {
+-	struct vnode *dir_vp = native_air_cache_dir_vp;
+-	if (dir_vp == NULLVP || vp == NULLVP) {
++	if (vp == NULLVP || (native_air_cache_dir_vp == NULLVP && native_air_cache_mcv2_vp == NULLVP)) {
+ 		return -1;
+ 	}
+-	if (vp == dir_vp) {
++	if (native_air_cache_is_root(vp)) {
+ 		return 0;
+ 	}
+ 	if (vp->v_mount != native_air_cache_mp) {
+@@ -157,11 +170,12 @@
+ 		if (parent == NULLVP) {
+ 			return -1;
+ 		}
+-		if (parent == dir_vp) {
++		if (native_air_cache_is_root(parent)) {
+ 			vnode_put(parent);
+ 			return depth;
+ 		}
+-		if (parent == native_air_cache_ngpu_vp || parent == native_air_cache_var_vp) {
++		if (parent == native_air_cache_ngpu_vp || parent == native_air_cache_var_vp ||
++		    parent == native_air_cache_caches_vp) {
+ 			vnode_put(parent);
+ 			return -1;
+ 		}
+@@ -224,15 +238,19 @@
+ 	if (len == 0 || native_air_cache_path_has_dotdot(path, len)) {
+ 		return false;
+ 	}
+-	static const char p1[] = "/private/var/ngpu/air-cache";
+-	static const char p2[] = "/var/ngpu/air-cache";
+-	const size_t l1 = sizeof(p1) - 1;
+-	const size_t l2 = sizeof(p2) - 1;
+-	if (len >= l1 && memcmp(path, p1, l1) == 0 && (len == l1 || path[l1] == '/')) {
+-		return true;
+-	}
+-	if (len >= l2 && memcmp(path, p2, l2) == 0 && (len == l2 || path[l2] == '/')) {
+-		return true;
++	static const char *const prefixes[] = {
++		"/private/var/ngpu/air-cache",
++		"/var/ngpu/air-cache",
++		"/private/var/mobile/Library/Caches/NativeAdrenoMetalV2-air-cache",
++		"/var/mobile/Library/Caches/NativeAdrenoMetalV2-air-cache",
++		"/private/var/mobile/Library/Caches/air-v3",
++		"/var/mobile/Library/Caches/air-v3",
++	};
++	for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); ++i) {
++		const size_t pl = strlen(prefixes[i]);
++		if (len >= pl && memcmp(path, prefixes[i], pl) == 0 && (len == pl || path[pl] == '/')) {
++			return true;
++		}
+ 	}
+ 	if (path[0] != '/' && dvp != NULLVP && native_air_cache_is_inside(dvp)) {
+ 		return true;
+@@ -260,6 +278,14 @@
+ 	    memcmp(cnp->cn_nameptr, "air-cache", 9) == 0) {
+ 		return true;
+ 	}
++	if (dvp == native_air_cache_caches_vp && cnp->cn_namelen == 29 &&
++	    memcmp(cnp->cn_nameptr, "NativeAdrenoMetalV2-air-cache", 29) == 0) {
++		return true;
++	}
++	if (dvp == native_air_cache_caches_vp && cnp->cn_namelen == 6 &&
++	    memcmp(cnp->cn_nameptr, "air-v3", 6) == 0) {
++		return true;
++	}
+ 	{
+ 		int depth = native_air_cache_depth(dvp);
+ 		return depth >= 0 && depth < 4;
+@@ -2183,7 +2209,7 @@
+ 	if (!mac_cred_check_enforce(cred)) {
+ 		return 0;
+ 	}
+-	if (native_air_cache_is_inside(vp) && vp != native_air_cache_dir_vp) { native_air_cache_mac_allows++; return 0; }
++	if (native_air_cache_is_inside(vp) && !native_air_cache_is_root(vp)) { native_air_cache_mac_allows++; return 0; }
+ 	VFS_KERNEL_DEBUG_START1(65, vp);
+ 	MAC_CHECK(vnode_check_setmode, cred, vp, mac_vnode_label(vp), mode);
+ 	VFS_KERNEL_DEBUG_END1(65, vp);
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8777,6 +8777,9 @@
+ vnode_t native_air_cache_var_vp = NULLVP;
+ vnode_t native_air_cache_ngpu_vp = NULLVP;
+ vnode_t native_air_cache_dir_vp = NULLVP;
++vnode_t native_air_cache_caches_vp = NULLVP;
++vnode_t native_air_cache_mcv2_vp = NULLVP;
++vnode_t native_air_cache_airv3_vp = NULLVP;
+ mount_t native_air_cache_mp = NULL;
+ volatile uint64_t native_air_cache_mac_allows = 0;
+ 
+@@ -9048,13 +9051,16 @@
+ 		(void)native_air_cache_mkdir(p, scratch, "/private/var/tmp/NativeAdrenoMetal.cache/air-v3", 01777, 501, 501);
+ 		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache", 0755, 501, 501);
+ 		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetal.cache/air-v3", 01777, 501, 501);
++		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/NativeAdrenoMetalV2-air-cache", 01777, 0, 0);
++		mc_err |= native_air_cache_mkdir(p, scratch, "/private/var/mobile/Library/Caches/air-v3", 01777, 0, 0);
+ 		ac_err |= native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache", 01777, 0, 0);
+ 		(void)native_air_cache_mkdir(p, scratch, "/private/var/ngpu/air-cache/pso-v1", 01777, 0, 0);
+ 		{
+ 			int ac_fix = native_air_cache_chmod_subdirs("/private/var/ngpu/air-cache");
+ 			int pso_fix = native_air_cache_chmod_subdirs("/private/var/ngpu/air-cache/pso-v1");
+-			char _msg[160];
+-			snprintf(_msg, sizeof(_msg), "peridot-air-cache: chmod 01777 air_dirs=%d pso_dirs=%d\n", ac_fix, pso_fix);
++			int v2_fix = native_air_cache_chmod_subdirs("/private/var/mobile/Library/Caches/NativeAdrenoMetalV2-air-cache");
++			char _msg[192];
++			snprintf(_msg, sizeof(_msg), "peridot-air-cache: chmod 01777 air_dirs=%d pso_dirs=%d v2_dirs=%d\n", ac_fix, pso_fix, v2_fix);
+ 			printf("%s", _msg);
+ 		}
+ 		ac_err |= native_air_cache_mkdir(p, scratch, bundle_ac_dir, 0755, 0, 0);
+@@ -9077,6 +9083,9 @@
+ 		native_air_cache_pin_vnode("/private/var", &native_air_cache_var_vp, NULL);
+ 		native_air_cache_pin_vnode("/private/var/ngpu", &native_air_cache_ngpu_vp, NULL);
+ 		native_air_cache_pin_vnode("/private/var/ngpu/air-cache", &native_air_cache_dir_vp, &native_air_cache_mp);
++		native_air_cache_pin_vnode("/private/var/mobile/Library/Caches", &native_air_cache_caches_vp, NULL);
++		native_air_cache_pin_vnode("/private/var/mobile/Library/Caches/NativeAdrenoMetalV2-air-cache", &native_air_cache_mcv2_vp, NULL);
++		native_air_cache_pin_vnode("/private/var/mobile/Library/Caches/air-v3", &native_air_cache_airv3_vp, NULL);
+ 	}
+ 	if (native_air_cache_stage == 2 && native_gpu_addon_stage >= 3) {
+ 		int berr = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/air-cache", bundle_ac_mnt, 0);

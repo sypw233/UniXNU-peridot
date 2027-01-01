@@ -54,3 +54,5 @@ device/peridot-sensors-probe.patch
 device/peridot-iris-probe.patch
 device/peridot-latch-timer-trace.patch
 peridot-io-unmap-pages.patch
+# Persistent NativeAdrenoMetalV2-air-cache & air-v3 MAC whitelist (r19 live-verified).
+peridot-air-cache-v2-path.patch
