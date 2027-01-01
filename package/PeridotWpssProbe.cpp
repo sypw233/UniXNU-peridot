@@ -2117,15 +2117,18 @@ void ath11kWorker(void *, wait_result_t) {
 
     // Attach all 32 WCN6750 GIC SPIs (800..831, edge-triggered; ARMCPU_SPI_SLOTS=64)
     unsigned attached = 0;
+    uint32_t spiFailMask = 0u;
     for (uint32_t v = 0; v < kWlanIrqCount; ++v) {
         if (armcpu_spi_attach &&
             armcpu_spi_attach(kWlanIrqBase + v, true, wlanMsiIrq, (void *)(uintptr_t)v, nullptr, nullptr) == kIOReturnSuccess) {
             attached++;
+        } else {
+            spiFailMask |= (1u << v);
         }
     }
     gSpiAttached = attached;
-    logf("[ath11k] S2: Attached %u/%u GIC SPIs (%u..%u edge)\n",
-         attached, kWlanIrqCount, kWlanIrqBase, kWlanIrqBase + kWlanIrqCount - 1u);
+    logf("[ath11k] S2: Attached %u/%u GIC SPIs (%u..%u edge failMask=0x%x)\n",
+         attached, kWlanIrqCount, kWlanIrqBase, kWlanIrqBase + kWlanIrqCount - 1u, spiFailMask);
     updateWifiHud();
 
     static const struct lx_platform kPlat = {
@@ -2183,6 +2186,7 @@ void ath11kWorker(void *, wait_result_t) {
     peridot_wifi_ps_stats[0] = wifiPsEnable ? 1u : 0u;
     uint32_t curWifiPs = 0u;
     uint64_t nextPsRetryMs = 0ull;
+    const uint64_t hbEndMs = platNowMs() + 360000ull;
     uint64_t nextHeartbeat = platNowMs() + 5000ull;
     uint64_t nextHudRefresh = platNowMs() + 500ull;
     uint64_t nextHudMinRefresh = 0ull;
@@ -2231,7 +2235,7 @@ void ath11kWorker(void *, wait_result_t) {
             checkSmmuFault();
             updateWifiHud();
         }
-        if (now >= nextHeartbeat && now < 240000ull) {
+        if (now >= nextHeartbeat && now < hbEndMs) {
             nextHeartbeat = now + 5000ull;
             struct nw_control_stats cs = {};
             nw_wifi_control_stats_get(&cs);
