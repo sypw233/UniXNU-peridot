@@ -1,0 +1,12 @@
+--- a/nw_cfg80211_control.c
++++ b/nw_cfg80211_control.c
+@@ -432,7 +432,8 @@
+     wiphy_lock(primary->ieee80211_ptr->wiphy);
+     cfg80211_mlme_unregister_socket(primary->ieee80211_ptr, 1); sa_query_registered = false;
+     wiphy_unlock(primary->ieee80211_ptr->wiphy);
+-    dev_close(primary); rtnl_unlock();
++    if (!radio_enabled) dev_close(primary);
++    rtnl_unlock();
+   }
+ }
+ int nw_cfg80211_begin_attempt(void) {

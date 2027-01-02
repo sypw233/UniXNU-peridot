@@ -1,0 +1,24 @@
+--- a/ce.c
++++ b/ce.c
+@@ -731,6 +731,8 @@
+ }
+ EXPORT_SYMBOL(ath11k_ce_per_engine_service);
+ 
++static void ath11k_ce_tx_process_cb(struct ath11k_ce_pipe *pipe);
++
+ int ath11k_ce_send(struct ath11k_base *ab, struct sk_buff *skb, u8 pipe_id,
+ 		   u16 transfer_id)
+ {
+@@ -743,6 +745,12 @@
+ 	u8 byte_swap_data = 0;
+ 	int num_used;
+ 
++	/* uke/peridot: single-word MSI sink drops CE source completion vector (0x323);
++	 * inline-reap consumed descriptors before requesting a free slot so pipe 3 never
++	 * sticks at hp == reap_hp (-ENOBUFS / -105) after wrap. */
++	if (pipe->src_ring && pipe->src_ring->write_index != pipe->src_ring->sw_index)
++		ath11k_ce_tx_process_cb(pipe);
++
+ 	/* Check if some entries could be regained by handling tx completion if
+ 	 * the CE has interrupts disabled and the used entries is more than the
+ 	 * defined usage threshold.

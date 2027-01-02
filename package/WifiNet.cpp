@@ -2046,6 +2046,23 @@ extern "C" int peridot_wifi_join_ssid(const char *ssid, const char *pass) {
   gAssocResult = kAssocPending;
   gKeyed = hasKey;
   gAuthUpper = 0;
+  if (gLock) {
+    WifiPersistRecord rec{};
+    rec.magic = kWifiPersistMagic;
+    rec.version = kWifiPersistVer;
+    rec.ssid_len = static_cast<uint8_t>(sl);
+    rec.key_len = static_cast<uint8_t>(hasKey ? pl : 0u);
+    rec.keyed = hasKey ? 1u : 0u;
+    rec.auth_upper = gAuthUpper;
+    memcpy(rec.ssid, ssid, sl);
+    if (hasKey) memcpy(rec.key, pass, pl);
+    rec.checksum = wifi_persist_checksum(rec);
+    lck_mtx_lock(gLock);
+    gPendingCred = rec;
+    gPendingCredValid = true;
+    lck_mtx_unlock(gLock);
+    memset(&rec, 0, sizeof rec);
+  }
   __atomic_store_n(&gJoinPending, true, __ATOMIC_RELEASE);
   int r = nw_wifi_connect(reinterpret_cast<const uint8_t *>(ssid), sl, nullptr,
                           hasKey ? pass : nullptr, hasKey ? pl : 0u);
@@ -2054,6 +2071,7 @@ extern "C" int peridot_wifi_join_ssid(const char *ssid, const char *pass) {
   } else {
     gAssocResult = kAssocFailed;
     __atomic_store_n(&gJoinPending, false, __ATOMIC_RELEASE);
+    if (gLock) { lck_mtx_lock(gLock); gPendingCredValid = false; lck_mtx_unlock(gLock); }
   }
   log(6, "wifi-net: serial join ssid='%s' sl=%zu pl=%zu bss=%d found=%d freq=%u rssi=%d rc=%d",
       ssid, sl, pl, cnt, found ? 1 : 0, freq, rssi, r);

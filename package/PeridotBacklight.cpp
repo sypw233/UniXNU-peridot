@@ -718,6 +718,7 @@ public:
         native_backlight_stats[15] = static_cast<int32_t>((enSnap) | ((__atomic_load_n(&gAppleBacklightMeta, __ATOMIC_ACQUIRE) ? 1u : 0u) << 8));
         if (on) {
             /* Wake CPU/GPU/Touch immediately before backlight restore */
+            setProperty("displayOnContinuousTimestamp", static_cast<unsigned long long>(mach_continuous_time()), 64);
             notifyDisplayPowerState(true);
         } else {
             /* Mark display off immediately so PM enters STANDBY cleanly */
@@ -805,6 +806,7 @@ public:
         __atomic_store_n(&gAppleBacklightMeta, meta, __ATOMIC_RELEASE);
         native_backlight_stats[15] = static_cast<int32_t>(1u | ((meta ? 1u : 0u) << 8));
 
+        setProperty("displayOnContinuousTimestamp", static_cast<unsigned long long>(mach_continuous_time()), 64);
         registerService();
         native_backlight_stats[0] = meta ? 3 : 2;
         return true;
