@@ -23,7 +23,14 @@ extern "C" void native_hid_input_static_init(void) __asm__("__GLOBAL__sub_I_Nati
 extern "C" IOService *native_hid_input_allocate(void);
 extern "C" IOService *native_hid_touch_allocate(void);
 extern "C" IOService *native_hid_power_key_allocate(void) __attribute__((weak_import));
+extern "C" void peridot_hid_buttons_static_init(void) __asm__("__GLOBAL__sub_I_PeridotHidButtons.cpp") __attribute__((weak_import));
+extern "C" IOService *peridot_hid_buttons_allocate(void) __attribute__((weak_import));
+extern "C" uint32_t peridot_hid_buttons_ready(void) __attribute__((weak_import));
+extern "C" int peridot_hid_buttons_inject(uint32_t mask) __attribute__((weak_import));
+extern "C" void peridot_buttons_probe(void) __attribute__((weak_import));
 extern "C" void peridot_haptics_probe(void) __attribute__((weak_import));
+extern "C" void peridot_usb_xdci_probe(void) __attribute__((weak_import));
+extern "C" void peridot_ioa2_probe(void) __attribute__((weak_import));
 
 namespace {
 // Return a retained driver so it survives iterator teardown and concurrent detach.
@@ -116,12 +123,19 @@ void native_buttons_set_sink(void (*sink)(void *, uint32_t), void *ctx) {
     __atomic_store_n(&gButtonsSink, sink, __ATOMIC_RELEASE);
 }
 int peridot_remote_button(uint32_t mask) {
+    int ok = 0;
+    if (&peridot_hid_buttons_ready && &peridot_hid_buttons_inject && peridot_hid_buttons_ready()) {
+        ok = peridot_hid_buttons_inject(mask & 0x0eu);
+    }
     void (*sink)(void *, uint32_t) = __atomic_load_n(&gButtonsSink, __ATOMIC_ACQUIRE);
-    if (!sink) return 0;
-    sink(gButtonsSinkCtx, mask);
-    return 1;
+    if (sink && (!ok || (mask & 1u))) {
+        sink(gButtonsSinkCtx, ok ? (mask & 1u) : mask);
+        ok = 1;
+    }
+    return ok;
 }
 uint32_t peridot_remote_button_ready(void) {
+    if (&peridot_hid_buttons_ready && peridot_hid_buttons_ready()) return 1u;
     return (__atomic_load_n(&gButtonsSink, __ATOMIC_ACQUIRE) != nullptr) ? 1u : 0u;
 }
 
@@ -218,7 +232,12 @@ void hidProbeThread(void *, wait_result_t)
         thread_terminate(current_thread());
         return;
     }
+    unsigned buttonsMode = 0;
+    PE_parse_boot_argn("buttons", &buttonsMode, sizeof(buttonsMode));
     native_hid_input_static_init();
+    if (buttonsMode == 1u && &peridot_hid_buttons_static_init) {
+        peridot_hid_buttons_static_init();
+    }
     OSReturn postRc = ukeClassEnd(handle);
     if (postRc != kOSReturnSuccess) {
         printf("peridot-hid: ukeClassEnd failed=%d\n", (int)postRc);
@@ -233,7 +252,19 @@ void hidProbeThread(void *, wait_result_t)
         return;
     }
 
+    if (buttonsMode == 1u && &peridot_hid_buttons_allocate) {
+        IOService *btns = peridot_hid_buttons_allocate();
+        bool bok = false;
+        if (btns && btns->init() && btns->attach(parent)) {
+            if (btns->start(parent)) { btns->registerService(); bok = true; }
+            else btns->detach(parent);
+        }
+        printf("peridot-hid: hardware buttons started=%u\n", bok ? 1u : 0u);
+        if (bok && &peridot_buttons_probe) peridot_buttons_probe();
+    }
     if (&peridot_haptics_probe) peridot_haptics_probe();
+    if (&peridot_usb_xdci_probe) peridot_usb_xdci_probe();
+    if (&peridot_ioa2_probe) peridot_ioa2_probe();
 
     unsigned touchHid = 0;
     PE_parse_boot_argn("touch-hid", &touchHid, sizeof(touchHid));

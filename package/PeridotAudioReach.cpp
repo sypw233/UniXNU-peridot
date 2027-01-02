@@ -542,6 +542,10 @@ WcdProbeState472 gWcd472; /* zero-initialised: lives in __bss, never in __DATA,_
 
 /* Low-DRAM WC shared DMA buffer for ADSP AudioReach (free gap 0xaf000000..0xd8000000) */
 uint64_t          gDmaPhysBase        = 0ULL;
+constexpr uint64_t kAudioIovaBase     = 0x00000000AF400000ULL; /* L1[2]/L1[6], L2[0x17A], L3[0..15] */
+IOBufferMemoryDescriptor *gSmmuL1Md   = nullptr;
+IOBufferMemoryDescriptor *gSmmuL2Md   = nullptr;
+IOBufferMemoryDescriptor *gSmmuL3Md   = nullptr;
 constexpr uint32_t kDmaAddrMsw         = 0x00000001u; /* SM8635 audio-ion SID 0x1001 & 0xf = 1 */
 constexpr uint32_t kDmaTotalBytes      = 0x00010000u; /* 64 KiB */
 constexpr uint32_t kDmaNumSlots        = 8u;
@@ -1118,10 +1122,17 @@ void handleDspBasicRsp(uint32_t token, uint32_t cmdOp, uint32_t st) {
         }
         __atomic_store_n(&gDspWaitTok, 0u, __ATOMIC_RELEASE);
     } else if (token == kTokShmMap || cmdOp == kOpApmShmMap) {
-        native_audio_dsp_stats[3] = st;
+        uint32_t triedMsw = gDmaAddrMswCur;
+        native_audio_dsp_stats[3] = ((triedMsw & 0xFFu) << 24u) | (st & 0xFFFFFFu);
         if (st != 0u) {
-            if (!__atomic_load_n(&gShmMapRetry, __ATOMIC_ACQUIRE) && gDmaAddrMswCur != 0u) {
+            uint32_t r = __atomic_load_n(&gShmMapRetry, __ATOMIC_ACQUIRE);
+            if (r == 0u && triedMsw != 1u) {
                 __atomic_store_n(&gShmMapRetry, 1u, __ATOMIC_RELEASE);
+                gDmaAddrMswCur = 1u;
+                __atomic_store_n(&gDspState, 4u, __ATOMIC_RELEASE);
+                native_audio_dsp_stats[0] = 4u;
+            } else if (r < 2u && triedMsw != 0u) {
+                __atomic_store_n(&gShmMapRetry, 2u, __ATOMIC_RELEASE);
                 gDmaAddrMswCur = 0u;
                 __atomic_store_n(&gDspState, 4u, __ATOMIC_RELEASE);
                 native_audio_dsp_stats[0] = 4u;
@@ -1283,7 +1294,7 @@ void gprRecvCb(void *, const uint8_t *data, uint32_t len) {
         __atomic_fetch_add(&gWcd472.capDoneCnt, 1u, __ATOMIC_RELAXED);
         if (st != 0u) __atomic_fetch_add(&gWcd472.capErrCnt, 1u, __ATOMIC_RELAXED);
         if (st == 0u && dsz >= 4u && gDmaVirt != nullptr) {
-            const uint32_t baseLsw = static_cast<uint32_t>(gDmaPhysBase & 0xFFFFFFFFULL);
+            const uint32_t baseLsw = static_cast<uint32_t>(kAudioIovaBase & 0xFFFFFFFFULL);
             const uint32_t rel = rdShmDoneRelOff491(addrLsw, baseLsw);
             if (rel >= kCapDmaOffset477 && rel <= kDmaTotalBytes && dsz <= (kDmaTotalBytes - rel)) {
                 __asm__ volatile("dsb sy" ::: "memory");
@@ -1309,7 +1320,7 @@ void gprRecvCb(void *, const uint8_t *data, uint32_t len) {
         /* PERIDOT_F495_HAL_MIC_CAPTURE: continuous HAL capture stream refill & mono SPSC write */
         if (__atomic_load_n(&gWcd472.capStreamActive495, __ATOMIC_ACQUIRE) != 0u) {
             if (st == 0u && dsz >= 4u && gDmaVirt != nullptr) {
-                const uint32_t baseLsw = static_cast<uint32_t>(gDmaPhysBase & 0xFFFFFFFFULL);
+                const uint32_t baseLsw = static_cast<uint32_t>(kAudioIovaBase & 0xFFFFFFFFULL);
                 const uint32_t rel = rdShmDoneRelOff491(addrLsw, baseLsw);
                 if (rel >= kCapDmaOffset477 && rel <= kDmaTotalBytes && dsz <= (kDmaTotalBytes - rel)) {
                     __asm__ volatile("dsb sy" ::: "memory");
@@ -1339,7 +1350,7 @@ void gprRecvCb(void *, const uint8_t *data, uint32_t len) {
                 pkt[3] = kCapIidRdShmEp477;
                 pkt[4] = kTokCapDataBase477 + slot;
                 pkt[5] = kOpRdShmDataBufV2_477;
-                pkt[6] = static_cast<uint32_t>(gDmaPhysBase + kCapDmaOffset477 + slot * kCapDmaSlotStride477);
+                pkt[6] = static_cast<uint32_t>(kAudioIovaBase + kCapDmaOffset477 + slot * kCapDmaSlotStride477);
                 pkt[7] = gDmaAddrMswCur;
                 pkt[8] = gDspMemHandle;
                 pkt[9] = kCapReadBytes477;
@@ -1362,7 +1373,7 @@ void gprRecvCb(void *, const uint8_t *data, uint32_t len) {
                 pkt[3] = kCapIidRdShmEp477;
                 pkt[4] = kTokCapDataBase477 + slot;
                 pkt[5] = kOpRdShmDataBufV2_477;
-                pkt[6] = static_cast<uint32_t>(gDmaPhysBase + kCapDmaOffset477 + slot * kCapDmaSlotStride477);
+                pkt[6] = static_cast<uint32_t>(kAudioIovaBase + kCapDmaOffset477 + slot * kCapDmaSlotStride477);
                 pkt[7] = gDmaAddrMswCur;
                 pkt[8] = gDspMemHandle;
                 pkt[9] = kCapReadBytes477;
@@ -1380,21 +1391,8 @@ void gprRecvCb(void *, const uint8_t *data, uint32_t len) {
         uint32_t slot = (h.token >= kTokDataBase) ? ((h.token - kTokDataBase) % kDmaNumSlots) : 0u;
         uint32_t mask = __atomic_fetch_and(&gDspInflightMask, ~(1u << slot), __ATOMIC_ACQ_REL) & ~(1u << slot);
         native_audio_dsp_stats[15] = mask;
-        /* Immediately refill from ADSP thread only when amps are unmuted and full period is ready */
-        if (__atomic_load_n(&gAmpUnmuted, __ATOMIC_ACQUIRE)) {
-            uint32_t submitted = 0u;
-            while (trySubmitNextDmaSlot(false)) { ++submitted; }
-            if (mask == 0u && submitted == 0u) {
-                uint32_t wr = __atomic_load_n(&gPcmFifoWr, __ATOMIC_ACQUIRE);
-                uint32_t rd = __atomic_load_n(&gPcmFifoRd, __ATOMIC_ACQUIRE);
-                if (wr != rd) {
-                    /* Track mid-stream underrun count in upper 16 bits of dsp_stats[11] */
-                    uint32_t cur = __atomic_load_n(&native_audio_dsp_stats[11], __ATOMIC_RELAXED);
-                    uint32_t u = ((cur >> 16u) + 1u) & 0xFFFFu;
-                    native_audio_dsp_stats[11] = (u << 16u) | (cur & 0xFFFFu);
-                }
-            }
-        }
+        /* Defer refill to ioa2MainThread/pumpDspPlayback() (never acquire sleeping IOLock inside GLINK RX!) */
+        (void)mask;
     } else if (h.opcode == kOpGprBasicRsp && len >= 32u) {
         uint32_t cmdOp = 0, st = 0;
         memcpy(&cmdOp, data + 24u, 4u);
@@ -2327,9 +2325,51 @@ bool sendApmSetTdmCfgStep() {
  * Without AArch64 Stage-1 bypass SMRs in apps-smmu@15000000, the first ADSP DMA read to
  * 0xAF400000 (SID=0x1001 via addr_msw=1) hits an Unidentified Stream Fault -> ADSP crash -> reboot!
  */
-static void setupAudioIonSmmuLocked() {
+static void cleanInvalDmaRange(const void *start, size_t length);
+
+static bool allocPtPage(IOBufferMemoryDescriptor *&outMd, uint64_t &outPa, uint64_t *&outVa) {
+    IOBufferMemoryDescriptor *d = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task,
+        static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+        16384u, 0x0000000FFFFFC000ULL);
+    if (!d) return false;
+    if (d->prepare() != kIOReturnSuccess) { d->release(); return false; }
+    uint64_t pa = static_cast<uint64_t>(d->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone));
+    void *va = d->getBytesNoCopy();
+    if (!pa || !va) { d->complete(); d->release(); return false; }
+    bzero(va, 16384u);
+    outMd = d;
+    outPa = pa;
+    outVa = reinterpret_cast<uint64_t *>(va);
+    return true;
+}
+
+static void setupAudioIonSmmuLocked(uint64_t targetPa) {
     if (__atomic_load_n(&gAudioSmmuDone, __ATOMIC_ACQUIRE)) return;
-    __atomic_store_n(&gAudioSmmuDone, 1u, __ATOMIC_RELEASE);
+    if (!targetPa) return;
+
+    uint64_t l1Pa = 0, l2Pa = 0, l3Pa = 0;
+    uint64_t *l1 = nullptr, *l2 = nullptr, *l3 = nullptr;
+    if (!allocPtPage(gSmmuL1Md, l1Pa, l1) ||
+        !allocPtPage(gSmmuL2Md, l2Pa, l2) ||
+        !allocPtPage(gSmmuL3Md, l3Pa, l3)) {
+        __atomic_store_n(&gAudioSmmuPacked, 0xAu << 20u, __ATOMIC_RELEASE);
+        updatePrmPacked();
+        return;
+    }
+    constexpr uint64_t kPtMask  = 0x0000FFFFFFFFF000ULL;
+    constexpr uint64_t kPtTbl   = 0x0000000000000003ULL;
+    constexpr uint64_t kPtPage  = 0x0000000000000743ULL; /* Valid+Page | Attr0(NC via MAIR0=0x44) | AP=01 | SH=IS | AF=1 */
+    /* Map BOTH 0x0_AF400000 (msw=0) and 0x1_AF400000 (msw=1) -> targetPa (64 KiB = 16 x 4 KiB pages) */
+    l1[2]     = (l2Pa & kPtMask) | kPtTbl;
+    l1[6]     = (l2Pa & kPtMask) | kPtTbl;
+    l2[0x17A] = (l3Pa & kPtMask) | kPtTbl;
+    for (uint32_t i = 0; i < (kDmaTotalBytes / 4096u); ++i) {
+        l3[i] = ((targetPa + static_cast<uint64_t>(i) * 4096ULL) & kPtMask) | kPtPage;
+    }
+    cleanInvalDmaRange(l3, 16384u);
+    cleanInvalDmaRange(l2, 16384u);
+    cleanInvalDmaRange(l1, 16384u);
 
     IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
         static_cast<IOPhysicalAddress>(kAppsSmmuBase), kAppsSmmuSize, kIODirectionInOut);
@@ -2340,20 +2380,21 @@ static void setupAudioIonSmmuLocked() {
 
     uint32_t idr0 = mmioRd(smmu, 0x20u);
     uint32_t idr1 = mmioRd(smmu, 0x24u);
+    uint32_t idr2 = mmioRd(smmu, 0x28u);
     uint32_t count = idr0 & 0xFFu;
     uint32_t banks = idr1 & 0xFFu;
     uint32_t pages = 1u << (((idr1 >> 28) & 7u) + 1u);
+    uint32_t oas = (idr2 >> 4) & 0x7u;
     if (count > 128u) count = 128u;
-    if (!count || banks < 2u || banks > 128u || pages > 128u) {
+    if (!count || banks < 6u || banks > 128u || pages > 128u) {
         mm->release(); md->release();
         __atomic_store_n(&gAudioSmmuPacked, 7u << 20u, __ATOMIC_RELEASE);
         updatePrmPacked();
         return;
     }
 
-    /* Find one clean free AArch64 context bank (top-down, unreferenced by any SMR, SCTLR.M=0) */
     uint32_t chosenBank = 0xFFFFFFFFu;
-    for (int b = static_cast<int>(banks) - 1; b >= 1; --b) {
+    for (int b = static_cast<int>(banks) - 2; b >= 4; --b) {
         bool inUse = false;
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t smr = mmioRd(smmu, 0x800u + 4u * i);
@@ -2377,10 +2418,25 @@ static void setupAudioIonSmmuLocked() {
         return;
     }
 
-    /* Program clean AArch64 Stage-1 bypass context bank (same proven recipe as PeridotUsbSerial/ShengUfs) */
-    mmioWr(smmu, 0x1000u + 4u * chosenBank, 0x00010000u); /* CBAR: S1 bypass */
-    mmioWr(smmu, 0x1800u + 4u * chosenBank, 0x00000001u); /* CBA2R: AArch64 */
-    mmioWr(smmu, (pages + chosenBank) * 4096u, 0x00000000u); /* SCTLR: M=0 bypass */
+    /* Program 3-level Stage-1 context bank (exact proven PeridotFastrpc recipe, Attr0=Normal NC) */
+    uint32_t cb = (pages + chosenBank) * 4096u;
+    mmioWr(smmu, cb + 0x00u, 0u);
+    mmioWr(smmu, 0x1800u + 4u * chosenBank, 1u);          /* CBA2R: VA64=1 */
+    mmioWr(smmu, 0x1000u + 4u * chosenBank, 0x0001F300u); /* CBAR: S1_TRANS_S2_BYPASS | MEMATTR=0xf | BPSHCFG=3 */
+    mmioWr(smmu, cb + 0x10u, oas | (1u << 4) | (7u << 15));
+    mmioWr(smmu, cb + 0x30u, (2u << 30) | 28u | (1u << 8) | (1u << 10) | (3u << 12) | (1u << 23));
+    uint64_t ttbr0 = (static_cast<uint64_t>(chosenBank & 0xFFFFu) << 48) | (l1Pa & kPtMask);
+    mmioWr(smmu, cb + 0x20u, static_cast<uint32_t>(ttbr0));
+    mmioWr(smmu, cb + 0x24u, static_cast<uint32_t>(ttbr0 >> 32));
+    mmioWr(smmu, cb + 0x28u, 0u);
+    mmioWr(smmu, cb + 0x2Cu, 0u);
+    mmioWr(smmu, cb + 0x38u, 0x00000044u);                /* MAIR0: Attr0=Normal Non-Cacheable (matches WC gDmaVirt) */
+    mmioWr(smmu, cb + 0x3Cu, 0u);
+    mmioWr(smmu, cb + 0x58u, 0xFFFFFFFFu);                /* clear FSR */
+    mmioWr(smmu, cb + 0x610u, chosenBank & 0xFFFFu);      /* TLBIASID */
+    mmioWr(smmu, cb + 0x7F0u, 0xFFFFFFFFu);               /* TLBSYNC */
+    for (int i = 0; i < 1000 && (mmioRd(smmu, cb + 0x7F4u) & 1u); ++i) IODelay(1);
+    mmioWr(smmu, cb + 0x00u, 0x1107u);                    /* SCTLR: ASIDPNE | HUPCF | AFE | TRE | M */
     __asm__ volatile("dsb sy" ::: "memory");
 
     struct SidSpec { uint16_t sid; uint16_t mask; };
@@ -2414,26 +2470,30 @@ static void setupAudioIonSmmuLocked() {
             continue;
         }
         if (freeSlot == 0xFFFFFFFFu) continue;
-        mmioWr(smmu, 0xC00u + 4u * freeSlot, chosenBank); /* S2CR: type=0, cbndx=chosenBank */
+        mmioWr(smmu, 0xC00u + 4u * freeSlot, chosenBank);
         mmioWr(smmu, 0x800u + 4u * freeSlot, 0x80000000u | (static_cast<uint32_t>(smask) << 16u) | sid);
         if (firstSlot == 0xFFu) firstSlot = freeSlot;
         installed |= (1u << s);
     }
     __asm__ volatile("dsb sy; isb" ::: "memory");
 
+    uint32_t rCtl = mmioRd(smmu, cb + 0x00u);
     mm->release();
     md->release();
 
-    uint32_t state = (installed == 3u) ? 2u : (installed ? 1u : 4u);
+    __atomic_store_n(&gAudioSmmuDone, 1u, __ATOMIC_RELEASE);
+    uint32_t state = (installed == 3u && (rCtl & 1u)) ? 3u : (installed ? 1u : 4u);
     uint32_t packed = ((state & 0xFu) << 20u) | ((chosenBank & 0xFFu) << 12u) | ((firstSlot & 0xFFu) << 4u);
     __atomic_store_n(&gAudioSmmuPacked, packed, __ATOMIC_RELEASE);
     updatePrmPacked();
+    printf("[aud-smmu] S1 bank=%u slot=%u ctl=0x%x iova=0x%llx->pa=0x%llx (state=%u)\n",
+           chosenBank, firstSlot, rCtl, (unsigned long long)kAudioIovaBase, (unsigned long long)targetPa, state);
 }
 
 /* Serialize all apps_smmu SMR/CB programming through the shared PeridotQcomBus lock. */
-static void setupAudioIonSmmu() {
+static void setupAudioIonSmmu(uint64_t targetPa) {
     peridot_qcom_smmu_lock();
-    setupAudioIonSmmuLocked();
+    setupAudioIonSmmuLocked(targetPa);
     peridot_qcom_smmu_unlock();
 }
 
@@ -2449,7 +2509,6 @@ static void cleanInvalDmaRange(const void *start, size_t length) {
 }
 
 bool sendApmShmMap() {
-    setupAudioIonSmmu();
     if (!gDmaVirt) {
         /* Allocate a real XNU-owned physically contiguous 64 KiB DMA buffer below 4 GiB
          * (16 KiB aligned) instead of touching an unreserved hard-coded physical address.
@@ -2460,10 +2519,11 @@ bool sendApmShmMap() {
             static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
             kDmaTotalBytes,
             0x0000000FFFFFC000ULL);
-        if (!bd) return false;
-        if (bd->prepare() != kIOReturnSuccess) { bd->release(); return false; }
+        if (!bd) { native_audio_dsp_stats[3] = 0xEE01u; return false; }
+        if (bd->prepare() != kIOReturnSuccess) { native_audio_dsp_stats[3] = 0xEE02u; bd->release(); return false; }
         const uint64_t pa = static_cast<uint64_t>(bd->getPhysicalSegment(0, nullptr, kIOMemoryMapperNone));
-        if (!pa || pa < 0x1000ULL || (pa + kDmaTotalBytes) > 0x100000000ULL) {
+        if (!pa || pa < 0x1000ULL || pa >= 0x1000000000ULL) {
+            native_audio_dsp_stats[3] = 0xEE03u;
             bd->complete();
             bd->release();
             return false;
@@ -2475,6 +2535,7 @@ bool sendApmShmMap() {
         }
         IOMemoryMap *mm = bd->map(kIOMapAnywhere | kIOMapWriteCombineCache);
         if (!mm || !mm->getVirtualAddress()) {
+            native_audio_dsp_stats[3] = 0xEE04u;
             if (mm) mm->release();
             bd->complete();
             bd->release();
@@ -2488,6 +2549,8 @@ bool sendApmShmMap() {
         gDmaMd = bd;
         gDmaMm = mm;
         gDmaPhysBase = pa;
+        gDmaAddrMswCur = kDmaAddrMsw; /* 1u: both 0x0_AF400000 and 0x1_AF400000 mapped in Stage-1 SMMU */
+        setupAudioIonSmmu(pa);
         gDmaVirt = virt;
         bzero(const_cast<uint8_t *>(gDmaVirt), kDmaTotalBytes);
         __asm__ volatile("dsb sy" ::: "memory");
@@ -2503,14 +2566,16 @@ bool sendApmShmMap() {
     pkt.mem_pool_id      = 3u;
     pkt.num_regions      = 1u;
     pkt.property_flag    = 0u;
-    pkt.shm_addr_lsw     = static_cast<uint32_t>(gDmaPhysBase & 0xFFFFFFFFULL);
+    pkt.shm_addr_lsw     = static_cast<uint32_t>(kAudioIovaBase & 0xFFFFFFFFULL);
     pkt.shm_addr_msw     = gDmaAddrMswCur;
     pkt.mem_size_bytes   = kDmaTotalBytes;
+    native_audio_dsp_stats[3] = (0xA0u << 24) | (pkt.shm_addr_msw << 16) | static_cast<uint32_t>((pkt.shm_addr_lsw >> 20) & 0xFFFFu);
     if (peridot_adsp_send(gGprCh, &pkt, sizeof(pkt)) == 0) {
         __atomic_fetch_add(&native_audio_hw_stats[1], 1, __ATOMIC_RELAXED);
         __atomic_store_n(&gDspWaitTok, kTokShmMap, __ATOMIC_RELEASE);
         return true;
     }
+    native_audio_dsp_stats[3] = 0xEE05u;
     return false;
 }
 
@@ -2755,7 +2820,7 @@ bool trySubmitNextDmaSlot(bool allowPartial) {
     pkt.hdr.dst_port        = kIidWrShmEp;
     pkt.hdr.token           = kTokDataBase + chosenSlot;
     pkt.hdr.opcode          = kOpWrShmDataBufV2;
-    pkt.data_buf_addr_lsw   = static_cast<uint32_t>(gDmaPhysBase + chosenSlot * kDmaSlotStride);
+    pkt.data_buf_addr_lsw   = static_cast<uint32_t>(kAudioIovaBase + chosenSlot * kDmaSlotStride);
     pkt.data_buf_addr_msw   = gDmaAddrMswCur;
     pkt.data_mem_map_handle = gDspMemHandle;
     uint32_t geomSz = __atomic_load_n(&gPcmGeomMode, __ATOMIC_ACQUIRE) % 7u;
@@ -2790,8 +2855,11 @@ void submitSilentPrimeSlot(uint32_t slot) {
     }
     native_audio_dsp_stats[15] = prev | bit;
     int32_t *dst = reinterpret_cast<int32_t *>(const_cast<uint8_t *>(gDmaVirt) + slot * kDmaSlotStride);
+    printf("[aud-dma] 1a bzero slot=%u dst=%p\n", slot, (void*)dst);
     bzero(dst, kDmaPeriodBytes);
     __asm__ volatile("dsb sy" ::: "memory");
+    printf("[aud-dma] 1b pre-send iova=0x%llx msw=%u hdl=0x%x\n",
+           (unsigned long long)(kAudioIovaBase + slot * kDmaSlotStride), gDmaAddrMswCur, gDspMemHandle);
     WrShmDataBufV2Pkt pkt;
     bzero(&pkt, sizeof(pkt));
     pkt.hdr.version_size    = gprVerSize(sizeof(pkt));
@@ -2800,7 +2868,7 @@ void submitSilentPrimeSlot(uint32_t slot) {
     pkt.hdr.dst_port        = kIidWrShmEp;
     pkt.hdr.token           = kTokDataBase + slot;
     pkt.hdr.opcode          = kOpWrShmDataBufV2;
-    pkt.data_buf_addr_lsw   = static_cast<uint32_t>(gDmaPhysBase + slot * kDmaSlotStride);
+    pkt.data_buf_addr_lsw   = static_cast<uint32_t>(kAudioIovaBase + slot * kDmaSlotStride);
     pkt.data_buf_addr_msw   = gDmaAddrMswCur;
     pkt.data_mem_map_handle = gDspMemHandle;
     uint32_t geomSz = __atomic_load_n(&gPcmGeomMode, __ATOMIC_ACQUIRE) % 7u;
@@ -2855,15 +2923,42 @@ void pumpDspPlayback() {
     if (hasAny || pre) {
         gLastActiveAbs = mach_absolute_time();
         if (!__atomic_load_n(&gAmpUnmuted, __ATOMIC_ACQUIRE)) {
-            /* Prime TDM BCLK/WS with silence first, then power up & lock AW88261 PLL BEFORE draining real PCM */
-            if (__atomic_load_n(&gDspInflightMask, __ATOMIC_ACQUIRE) == 0u) {
+            static uint32_t sPrimeStage = 0u;
+            static uint32_t sPrimeTick = 0u;
+            if (sPrimeStage == 0u) {
+                printf("[aud-dma] 1 pre-prime pa=0x%llx msw=%u hdl=0x%x smmu=0x%x\n",
+                       (unsigned long long)gDmaPhysBase, gDmaAddrMswCur, gDspMemHandle, gAudioSmmuPacked);
+                IOSleep(40);
                 submitSilentPrimeSlot(0u);
-                submitSilentPrimeSlot(1u);
-                submitSilentPrimeSlot(2u);
-                submitSilentPrimeSlot(3u);
-                gNextDmaSlot = 4u;
+                gNextDmaSlot = 1u;
+                printf("[aud-dma] 2 prime0-sent tx=%u dn=%u msk=0x%x\n",
+                       native_audio_dsp_stats[8], native_audio_dsp_stats[9], native_audio_dsp_stats[15]);
+                sPrimeStage = 1u;
+                sPrimeTick = gPollTicks;
+                return;
+            } else if (sPrimeStage == 1u) {
+                if (native_audio_dsp_stats[9] > 0u) {
+                    printf("[aud-dma] 3 prime0-ack dn=%u er=%u -> wait 120ms before amp unmute\n",
+                           native_audio_dsp_stats[9], native_audio_dsp_stats[10]);
+                    IOSleep(120);
+                    sPrimeStage = 2u;
+                } else if ((gPollTicks - sPrimeTick) < 100u) {
+                    return;
+                } else {
+                    printf("[aud-dma] 3 prime0-tmo dn=0 er=%u dst=0x%x msk=0x%x (holding amp muted)\n",
+                           native_audio_dsp_stats[10], native_audio_dsp_stats[13], native_audio_dsp_stats[15]);
+                    sPrimeTick = gPollTicks;
+                    return;
+                }
             }
-            setAw88261MuteLocked(false);
+            if (sPrimeStage == 2u) {
+                printf("[aud-dma] 4 pre-amp-unmute\n");
+                IOSleep(40);
+                setAw88261MuteLocked(false);
+                printf("[aud-dma] 5 amp-unmuted err=%x/%x\n",
+                       native_audio_amp_stats[10], native_audio_amp_stats[11]);
+                sPrimeStage = 3u;
+            }
         } else {
             const uint32_t wantMode = wantAw88261RouteMode();
             if (wantMode != __atomic_load_n(&gAmpCurRcvMode, __ATOMIC_ACQUIRE)) {
@@ -2872,6 +2967,17 @@ void pumpDspPlayback() {
             }
         }
         while (trySubmitNextDmaSlot(false)) {}
+        {
+            static uint64_t sLogAbs = 0ULL;
+            const uint64_t nowAbs = mach_absolute_time();
+            if (sLogAbs == 0ULL || (nowAbs - sLogAbs) >= (19200000ULL * 5ULL)) {
+                sLogAbs = nowAbs;
+                printf("[aud-dma] stream tx=%u dn=%u er=%u msk=0x%x amp=%x/%x\n",
+                       native_audio_dsp_stats[8], native_audio_dsp_stats[9],
+                       native_audio_dsp_stats[10], native_audio_dsp_stats[15],
+                       native_audio_amp_stats[10], native_audio_amp_stats[11]);
+            }
+        }
         if (fl) {
             while (trySubmitNextDmaSlot(true)) {}
         }
@@ -3601,7 +3707,7 @@ bool submitCapReadBuf477(uint32_t slot) {
     pkt[3] = kCapIidRdShmEp477;
     pkt[4] = kTokCapDataBase477 + slot;
     pkt[5] = kOpRdShmDataBufV2_477;
-    pkt[6] = static_cast<uint32_t>(gDmaPhysBase + kCapDmaOffset477 + slot * kCapDmaSlotStride477);
+    pkt[6] = static_cast<uint32_t>(kAudioIovaBase + kCapDmaOffset477 + slot * kCapDmaSlotStride477);
     pkt[7] = gDmaAddrMswCur;
     pkt[8] = gDspMemHandle;
     pkt[9] = kCapReadBytes477;
