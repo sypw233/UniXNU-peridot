@@ -104,7 +104,7 @@ extern "C" const OSMetaClass *native_source_storage_parent(void)
 
 // The Data seed the loader placed in /chosen/memory-map. Its disk starts after UFS, whose store window
 // keeps the changed pages of the seed when the board enables persistence.
-static bool wait_for_disk_media(IOService *disk, unsigned timeout_ms)
+[[maybe_unused]] static bool wait_for_disk_media(IOService *disk, unsigned timeout_ms)
 {
     for (unsigned waited = 0; waited < timeout_ms; waited += 10) {
         OSDictionary *match = IOService::serviceMatching("IOMedia");
@@ -135,12 +135,7 @@ static void start_data_disk(IOService *provider)
     if (!disk) panic("SourceStorage: cannot allocate the Data disk");
     const char *step = !disk->init() ? "init" : !disk->attach(provider) ? "attach" : !disk->start(provider) ? "start" : nullptr;
     if (step) panic("SourceStorage: Data disk %s failed", step);
-    unsigned waited = 0;
-    bool ready = false;
-    for (; waited < 5000; waited += 25) {
-        if (wait_for_disk_media(disk, 25)) { ready = true; break; }
-    }
-    printf("SourceStorage: Data disk started before UFS (media=%d waited=%ums)\n", ready ? 1 : 0, waited);
+    printf("SourceStorage: Data disk started before UFS (async matching)\n");
 }
 
 extern "C" void native_source_storage_start(void)

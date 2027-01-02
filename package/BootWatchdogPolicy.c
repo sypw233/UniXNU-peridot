@@ -22,7 +22,7 @@ static const char policy_tail[]="</dict></plist>\n";
 // all of which start at the first boot of a fresh Data and compete with SpringBoard for the CPU and for memory. The first four are the
 // cycle of synchronous XPC waits the isolation work found. Labels are the ones in the target's own LaunchDaemons.
 static const char lite_jobs[]=
- "com.apple.identityservicesd,com.apple.locationd,com.apple.CommCenter,com.apple.bluetoothd,"
+ "com.apple.identityservicesd,com.apple.locationd,com.apple.CommCenter,"
  "com.apple.photoanalysisd,com.apple.mediaanalysisd,com.apple.mediastream.mstreamd,com.apple.icloud.searchpartyd,"
  "com.apple.findmy.findmybeaconingd,com.apple.familycircled,com.apple.financed,com.apple.softwareupdateservicesd,"
  "com.apple.ndoagent,com.apple.biomesyncd,com.apple.email.maild,com.apple.amsengagementd,com.apple.adid,com.apple.eyereliefd,"
@@ -44,7 +44,7 @@ static const char lite_jobs[]=
 // it held a GPU client and wrote denied trace files every 5 s). The scheduler hygiene checks of a development kernel trace instead
 // of panicking, as a shipping (release) kernel has none: an interrupts-off window of 786 us in a work queue thread's priority change
 // panicked the board (untagged-203fd45bf).
-char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default armcpu-edge=1 peridot-backlight=1 peridot-sensor-hid=1 peridot-iris=1 buttons=0 peridot-haptics=1 peridot-ioa2=1";
+char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default armcpu-edge=1 peridot-backlight=1 peridot-sensor-hid=1 peridot-iris=1 buttons=1 peridot-haptics=1 peridot-ioa2=1";
 static char policy[4096],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
 

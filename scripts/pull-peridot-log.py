@@ -157,14 +157,19 @@ def main():
     checked = validate_layout(layout, args.root_report)
     su = root_mode(args.serial)
     size = device_size(args.serial, su, args.device)
-    if size is not None and size != layout['blocks'] * BLOCK:
-        raise SystemExit(
-            f'{args.device} is {size} bytes, expected {layout["blocks"] * BLOCK}'
-        )
+    total_blocks = layout['blocks']
+    if size is not None and size != total_blocks * BLOCK:
+        if size % BLOCK == 0 and size >= total_blocks * BLOCK:
+            print(f'note: {args.device} resized to {size} bytes ({size // BLOCK} blocks); using actual tail')
+            total_blocks = size // BLOCK
+        else:
+            raise SystemExit(
+                f'{args.device} is {size} bytes, expected {total_blocks * BLOCK}'
+            )
     raw = out / 'window.bin'
     copy_region(
         args.serial, su, args.device,
-        layout['blocks'] - LOG_BLOCKS, LOG_BLOCKS,
+        total_blocks - LOG_BLOCKS, LOG_BLOCKS,
         raw, '/tmp/peridot-log.bin',
     )
     reader = reader_module()

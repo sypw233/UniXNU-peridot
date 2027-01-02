@@ -288,6 +288,11 @@ extern uint32_t peridot_wpss_status_text(char *buf, uint32_t cap) __attribute__(
 extern uint32_t peridot_sensor_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern uint32_t peridot_fastrpc_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern volatile uint32_t native_bt_stats[16] __attribute__((weak_import));
+extern volatile uint32_t native_usb_stats[54] __attribute__((weak_import));
+extern volatile uint32_t peridot_xdci_diag[10] __attribute__((weak_import));
+extern volatile int32_t peridot_ioa2_stats[12] __attribute__((weak_import));
+extern volatile uint32_t native_audio_dsp_stats[16] __attribute__((weak_import));
+extern volatile uint32_t native_audio_amp_stats[16] __attribute__((weak_import));
 extern uint32_t peridot_bt_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern uint32_t peridot_iris_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
 extern uint32_t peridot_sensor_hid_status_text(char *buf, uint32_t cap) __attribute__((weak_import));
@@ -1149,6 +1154,41 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now,
              (&native_hid_accel_reports) ? native_hid_accel_reports : 0u,
              (&native_hid_gyro_reports) ? native_hid_gyro_reports : 0u,
              (&native_hid_als_reports) ? native_hid_als_reports : 0u);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&peridot_xdci_diag && peridot_xdci_diag[7] != 0u) {
+    char row[240];
+    snprintf(row, sizeof row, "[xdci] step=%x st=%d id=%x smmu=%x irq=%u pwr=%u/%u rst=%x dsts=%x dcfg=%x gctl=%x g2=%x load=%x/%x sz=%x gfsr=%x cbfsr=%x dg=%x/%x/%x/%x/%x",
+             peridot_xdci_diag[7],
+             (&native_usb_stats) ? (int)native_usb_stats[0] : 0,
+             (&native_usb_stats) ? native_usb_stats[1] : 0u,
+             (&native_usb_stats) ? native_usb_stats[7] : 0u,
+             (&native_usb_stats) ? native_usb_stats[11] : 0u,
+             (&native_usb_stats) ? native_usb_stats[12] : 0u,
+             (&native_usb_stats) ? native_usb_stats[13] : 0u,
+             (&native_usb_stats) ? native_usb_stats[14] : 0u,
+             (&native_usb_stats) ? native_usb_stats[15] : 0u,
+             (&native_usb_stats) ? native_usb_stats[16] : 0u,
+             (&native_usb_stats) ? native_usb_stats[17] : 0u,
+             (&native_usb_stats) ? native_usb_stats[18] : 0u,
+             (&native_usb_stats) ? native_usb_stats[21] : 0u,
+             peridot_xdci_diag[8], peridot_xdci_diag[9],
+             peridot_xdci_diag[0], peridot_xdci_diag[1],
+             peridot_xdci_diag[2], peridot_xdci_diag[3], peridot_xdci_diag[4],
+             peridot_xdci_diag[5], peridot_xdci_diag[6]);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&peridot_ioa2_stats && peridot_ioa2_stats[0] != 0) {
+    char row[200];
+    snprintf(row, sizeof row, "[ioa2] st=%d err=%d spk=%d outk=%d wd=%d pk=%d dsp=%u tx=%u dn=%u er=%u amp=%x/%x",
+             peridot_ioa2_stats[0], peridot_ioa2_stats[1], peridot_ioa2_stats[2],
+             peridot_ioa2_stats[6], peridot_ioa2_stats[8], peridot_ioa2_stats[11],
+             (&native_audio_dsp_stats) ? native_audio_dsp_stats[0] : 0u,
+             (&native_audio_dsp_stats) ? native_audio_dsp_stats[8] : 0u,
+             (&native_audio_dsp_stats) ? native_audio_dsp_stats[9] : 0u,
+             (&native_audio_dsp_stats) ? native_audio_dsp_stats[10] : 0u,
+             (&native_audio_amp_stats) ? native_audio_amp_stats[10] : 0u,
+             (&native_audio_amp_stats) ? native_audio_amp_stats[11] : 0u);
     at = put(out, at, cap, row, sizeof row);
   }
   if (&sheng_sigp_recovered) {

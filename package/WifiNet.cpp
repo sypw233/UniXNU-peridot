@@ -96,7 +96,7 @@ enum {
   kCardCaps = 12, kState = 13, kPhyMode = 14, kOpMode = 15, kRssi = 16, kNoise = 17, kPower = 19, kAssociate = 20, kAssociateResult = 21,
   kDisassociate = 22, kSupportedChannels = 27, kLocale = 28, kDeauth = 29, kDriverVersion = 43, kHardwareVersion = 44, kCountryCode = 51,
   kRadioInfo = 54, kScanReqMultiple = 86, kScanCacheClear = 90, kCurrentNetwork = 103, kChannelsInfo = 207, kHwSupportedChannels = 254,
-  kAbortScan = 382,
+  kAbortScan = 382, kVirtualIfState = 503, kEventFilter = 564,
 };
 // The scan request's type field (offset 0x34): 3 asks for the results already held; the framework reads them at once, without waiting
 // for the scan-done event.
@@ -1176,6 +1176,33 @@ int apple80211(bool set, apple80211req &rq) {
       return r ? EINVAL : 0; }
     case kDisassociate: case kDeauth: log(6, "wifi-net: leave"); disconnect_user(); return 0;
     case kScanCacheClear: case kLocale: case kCountryCode: case kPowerSave: case kAuthType: case kCipherKey: return 0;
+    case kVirtualIfState: {
+      uint8_t vif[20] = {};
+      if (rq.req_len == sizeof(vif) && rq.req_data) {
+        if (copy_in(rq, vif, sizeof(vif))) return EFAULT;
+      }
+      log(6, "wifi-net: virtual-if-state (503) accepted len=%u val=%d", rq.req_len, rq.req_val);
+      return 0;
+    }
+    case kEventFilter: {
+      uint8_t ef[33] = {};
+      if (rq.req_len != sizeof(ef) || !rq.req_data) return EINVAL;
+      if (copy_in(rq, ef, sizeof(ef))) return EFAULT;
+      unsigned bits = 0;
+      for (unsigned i = 1; i < sizeof(ef); ++i) { uint8_t b = ef[i]; while (b) { b &= (uint8_t)(b - 1u); ++bits; } }
+      log(6, "wifi-net: event filter (564) set enable=%u bits=%u", (unsigned)ef[0], bits);
+      return 0;
+    }
+    case 545: case 571: case 572: {
+      static unsigned seen545, seen571, seen572;
+      unsigned *cnt = (type == 545) ? &seen545 : (type == 571) ? &seen571 : &seen572;
+      if ((*cnt)++ < 6) {
+        uint32_t w0 = 0, w1 = 0;
+        if (rq.req_data && rq.req_len >= 4u) { uint8_t tmp[8] = {}; const uint32_t n = rq.req_len < 8u ? rq.req_len : 8u; if (!copy_in(rq, tmp, n)) { memcpy(&w0, tmp, 4); memcpy(&w1, tmp + 4, 4); } }
+        log(6, "wifi-net: diag SET type=%d len=%u val=%d w=%x/%x", type, rq.req_len, rq.req_val, w0, w1);
+      }
+      return EOPNOTSUPP;
+    }
     case 383: case 481: case 483: case 485: {
       // BootLog shows wifid/wifip2pd repeatedly sending these SET types; their exact
       // Apple80211 semantics are unknown. hakios.apple80211.c accepts the same numeric
