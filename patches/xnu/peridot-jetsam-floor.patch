@@ -1,0 +1,28 @@
+--- a/bsd/kern/kern_memorystatus.c
++++ b/bsd/kern/kern_memorystatus.c
+@@ -3310,6 +3310,14 @@
+ 	}
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++	/* UniXNU peridot: prevent 6-15 MB InactiveHard/ActiveSoft corpse storms & respawn churn on 12/16 GiB RAM */
++	if (active_limit > 0 && active_limit < 96) {
++		active_limit = 96;
++	}
++	if (inactive_limit > 0 && inactive_limit < 96) {
++		inactive_limit = 96;
++	}
++
+ 	/*
+ 	 * Work around a bug in JetsamProperties whereby processes may mistakenly receive
+ 	 * ActiveSoftMemoryLimit := -1 by forcing the default task limit to be fatal.
+@@ -5209,6 +5217,10 @@
+ #endif /* VM_PRESSURE_EVENTS */
+ 
+ 	if (memlimit_is_fatal) {
++		if (!memlimit_is_active &&
++		    os_atomic_load(&memorystatus_available_pages, relaxed) > ((2ULL << 30) >> PAGE_SHIFT)) {
++			return;
++		}
+ 		/*
+ 		 * If this process has no high watermark or has a fatal task limit, then we have been invoked because the task
+ 		 * has violated either the system-wide per-task memory limit OR its own task limit.

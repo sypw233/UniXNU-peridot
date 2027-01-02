@@ -95,7 +95,7 @@ enum {
   kSsid = 1, kAuthType = 2, kCipherKey = 3, kChannel = 4, kPowerSave = 5, kTxPower = 7, kRate = 8, kBssid = 9, kScanReq = 10, kScanResult = 11,
   kCardCaps = 12, kState = 13, kPhyMode = 14, kOpMode = 15, kRssi = 16, kNoise = 17, kPower = 19, kAssociate = 20, kAssociateResult = 21,
   kDisassociate = 22, kSupportedChannels = 27, kLocale = 28, kDeauth = 29, kDriverVersion = 43, kHardwareVersion = 44, kCountryCode = 51,
-  kRadioInfo = 54, kScanReqMultiple = 86, kScanCacheClear = 90, kCurrentNetwork = 103, kChannelsInfo = 207, kHwSupportedChannels = 254,
+  kRadioInfo = 54, kScanReqMultiple = 86, kScanCacheClear = 90, kCurrentNetwork = 103, kRssiBounds = 106, kChannelsInfo = 207, kHwSupportedChannels = 254,
   kAbortScan = 382, kVirtualIfState = 503, kEventFilter = 564,
 };
 // The scan request's type field (offset 0x34): 3 asks for the results already held; the framework reads them at once, without waiting
@@ -1244,6 +1244,10 @@ int apple80211(bool set, apple80211req &rq) {
   case kSsid: if (st.state < NW_STA_ASSOC) return ENOENT; return answer_bytes(rq, st.ssid, st.ssid_len);
   case kBssid: if (st.state < NW_STA_ASSOC) return ENOENT; return answer_bytes(rq, st.bssid, 6);
   case kChannel: if (st.state < NW_STA_AUTH) return ENOENT; w[0] = 1; fill_channel(*reinterpret_cast<channel *>(out.raw + 4), st.freq_mhz); return copy_out(rq, w, 16);
+  case kRssiBounds: {
+    uint32_t bounds[4] = { 1u, static_cast<uint32_t>(-100), 0u, static_cast<uint32_t>(-80) };
+    return copy_out(rq, bounds, sizeof(bounds));
+  }
   case kRssi: case kNoise: {   // {version, radios, unit (0: dBm), per chain[4], aggregate, extension per chain[4], its aggregate}
     if (type == kRssi && st.state != NW_STA_UP) return ENOENT;
     const uint32_t v = static_cast<uint32_t>(type == kRssi ? resolve_rssi(st) : -95);
@@ -2006,6 +2010,72 @@ void persistWifiThread(void *, wait_result_t) {
 }
 
 }  // namespace
+
+extern "C" int peridot_wifi_scan_now(void) {
+  int rc = nw_wifi_scan(nullptr, 0);
+  sheng_wifi_wake();
+  log(6, "wifi-net: serial scan requested rc=%d bss=%d", rc, nw_wifi_bss_count());
+  return rc;
+}
+
+extern "C" int peridot_wifi_join_ssid(const char *ssid, const char *pass) {
+  if (!ssid || !ssid[0]) return -1;
+  const size_t sl = strnlen(ssid, 32);
+  const size_t pl = (pass && pass[0]) ? strnlen(pass, 64) : 0u;
+  const bool hasKey = (pl > 0u);
+  int cnt = nw_wifi_bss_count();
+  bool found = false;
+  uint32_t freq = 0;
+  int32_t rssi = 0;
+  nw_bss_info b{};
+  for (int i = 0; i < cnt; ++i) {
+    if (!nw_wifi_bss_get(i, &b) && b.ssid_len == sl && !memcmp(b.ssid, ssid, sl)) {
+      found = true;
+      freq = b.freq_mhz;
+      rssi = b.signal_dbm;
+      break;
+    }
+  }
+  gPower = true;
+  gUserJoin = true;
+  gLinkSuppressed = false;
+  gAutoJoined = false;
+  gAutoJoinInFlight = false;
+  gUserExplicitLeave = false;
+  gUserDisabledRadio = false;
+  gAssocResult = kAssocPending;
+  gKeyed = hasKey;
+  gAuthUpper = 0;
+  __atomic_store_n(&gJoinPending, true, __ATOMIC_RELEASE);
+  int r = nw_wifi_connect(reinterpret_cast<const uint8_t *>(ssid), sl, nullptr,
+                          hasKey ? pass : nullptr, hasKey ? pl : 0u);
+  if (!r) {
+    sheng_wifi_wake();
+  } else {
+    gAssocResult = kAssocFailed;
+    __atomic_store_n(&gJoinPending, false, __ATOMIC_RELEASE);
+  }
+  log(6, "wifi-net: serial join ssid='%s' sl=%zu pl=%zu bss=%d found=%d freq=%u rssi=%d rc=%d",
+      ssid, sl, pl, cnt, found ? 1 : 0, freq, rssi, r);
+  return r;
+}
+
+extern "C" void peridot_wifi_stat_line(char *buf, size_t cap) {
+  if (!buf || cap == 0) return;
+  nw_wifi_status st{};
+  nw_wifi_status_get(&st);
+  char ssid[33] = {};
+  size_t sl = st.ssid_len < 32 ? st.ssid_len : 32;
+  if (sl > 0) memcpy(ssid, st.ssid, sl);
+  ssid[sl] = '\0';
+  char link[48] = {};
+  nw_wifi_link_state(link, static_cast<int>(sizeof(link)));
+  snprintf(buf, cap,
+           "pwr=%u st=%d assoc=%d key=%u bss=%d freq=%u rssi=%d ssid=%s link=[%s]",
+           gPower ? 1u : 0u, static_cast<int>(st.state), gAssocResult,
+           gKeyed ? 1u : 0u, nw_wifi_bss_count(), st.freq_mhz,
+           static_cast<int>(st.signal_dbm), ssid[0] ? ssid : "-", link);
+}
 
 extern "C" void peridot_wifi_persist_stats(uint32_t out[8], char *ssidBuf, uint32_t ssidCap) {
   if (out) {

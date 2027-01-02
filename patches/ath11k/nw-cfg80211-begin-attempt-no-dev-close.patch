@@ -1,0 +1,16 @@
+--- a/src/nw_cfg80211_control.c
++++ b/src/nw_cfg80211_control.c
+@@ -438,8 +438,11 @@
+ int nw_cfg80211_begin_attempt(void) {
+   if (!owner || !primary) return -ENOTCONN;
+   if (!radio_enabled) return -ERFKILL;
+-  rtnl_lock(); dev_close(primary); generation++; snapshot_free();
+-  int result = dev_open(primary, NULL); rtnl_unlock();
++  rtnl_lock();
++  generation++;
++  snapshot_free();
++  int result = netif_running(primary) ? 0 : dev_open(primary, NULL);
++  rtnl_unlock();
+   return result;
+ }
+ int nw_cfg80211_prepare_scan(void) {

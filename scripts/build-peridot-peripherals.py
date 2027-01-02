@@ -58,6 +58,8 @@ BATCH_UNITS: dict[str, tuple[str, tuple[Unit, ...]]] = {
             Unit('PeridotBacklightProbe', 'PeridotBacklightProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotPowerGov', 'PeridotPowerGov.cpp', c_mode=False, late_init=False, record_kind='cpp'),
             Unit('PeridotUsbSerial', 'PeridotUsbSerial.cpp', c_mode=False, late_init=False, record_kind='cpp'),
+            Unit('QcomCamCci', 'QcomCamCci.c', c_mode=True, late_init=False, record_kind='c'),
+            Unit('PeridotCameraProbe', 'PeridotCameraProbe.cpp', c_mode=False, late_init=False, record_kind='cpp'),
         ),
     ),
     'batch4': (
@@ -178,6 +180,8 @@ def build_compile_command(
         cmd.extend(['-I', str(inc)])
     cmd.extend(['-MMD', '-MF', str(depfile)])
     cmd.extend(['-Os', '-Wno-missing-designated-field-initializers', '-Wno-unused-command-line-argument'])
+    if cmd and cmd[0] == '/opt/unixnu-linux/llvm/bin/clang-24':
+        cmd[0] = os.environ.get('WIFINET_CLANG', cmd[0])
     return Path(record['directory']), cmd
 
 

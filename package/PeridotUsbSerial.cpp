@@ -52,6 +52,8 @@ extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern volatile uint32_t peridot_buttons_hid_events __attribute__((weak_import));
 extern volatile uint32_t peridot_buttons_hid_trace[4] __attribute__((weak_import));
 extern volatile int32_t native_haptics_stats[10] __attribute__((weak_import));
+extern volatile uint32_t native_cam_stats[24] __attribute__((weak_import));
+extern unsigned boot_ui_trace_hot_rows(char rows[][120], unsigned max) __attribute__((weak_import));
 extern volatile int32_t peridot_ioa2_stats[12] __attribute__((weak_import));
 extern int peridot_haptics_tap(uint32_t gain, uint32_t loops) __attribute__((weak_import));
 extern volatile int32_t boot_reset_wdt_stats[8] __attribute__((weak_import));
@@ -210,6 +212,9 @@ extern volatile uint32_t native_gpu_opp_info[4] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_reasons[9] __attribute__((weak_import));
 extern void peridot_wifi_persist_stats(uint32_t out[8], char *ssidBuf, uint32_t ssidCap) __attribute__((weak_import));
+extern int  peridot_wifi_join_ssid(const char *ssid, const char *pass) __attribute__((weak_import));
+extern int  peridot_wifi_scan_now(void) __attribute__((weak_import));
+extern void peridot_wifi_stat_line(char *buf, size_t cap) __attribute__((weak_import));
 extern volatile int32_t native_adsp_stats[16] __attribute__((weak_import));
 extern char native_adsp_text[96] __attribute__((weak_import));
 extern volatile int32_t native_battery_stats[16] __attribute__((weak_import));
@@ -2238,6 +2243,30 @@ static void handleStage2Command(UsbConsoleState *u, const char *cmd) {
         u->scrReq = true;
         u->scrNextMs = 0ULL;
         ringStr(u, "\r\n[PUSB] screen.raw queued\r\n");
+    } else if (!strcmp(cmd, "wifi.scan")) {
+        int rc = (&peridot_wifi_scan_now) ? peridot_wifi_scan_now() : -99;
+        usb_snprintf(out, sizeof(out), "\r\n[PUSB] wifi.scan rc=%d\r\n", rc);
+        ringStr(u, out);
+    } else if (!strcmp(cmd, "wifi.stat")) {
+        char stbuf[192] = "-";
+        if (&peridot_wifi_stat_line) peridot_wifi_stat_line(stbuf, sizeof(stbuf));
+        usb_snprintf(out, sizeof(out), "\r\n[PUSB] WIFI: %s\r\n", stbuf);
+        ringStr(u, out);
+    } else if (!strncmp(cmd, "wifi.join ", 10)) {
+        char ssid[36] = {}, pass[68] = {};
+        const char *q = cmd + 10;
+        while (*q == ' ') ++q;
+        size_t si = 0;
+        while (*q && *q != ' ' && si + 1 < sizeof(ssid)) ssid[si++] = *q++;
+        while (*q == ' ') ++q;
+        size_t pi = 0;
+        while (*q && *q != ' ' && pi + 1 < sizeof(pass)) pass[pi++] = *q++;
+        int rc = (&peridot_wifi_join_ssid) ? peridot_wifi_join_ssid(ssid, pi ? pass : nullptr) : -99;
+        char stbuf[160] = "-";
+        if (&peridot_wifi_stat_line) peridot_wifi_stat_line(stbuf, sizeof(stbuf));
+        usb_snprintf(out, sizeof(out), "\r\n[PUSB] wifi.join ssid=%s plen=%u rc=%d %s\r\n",
+                     ssid, (unsigned)pi, rc, stbuf);
+        ringStr(u, out);
     } else if (!strcmp(cmd, "screen.snap")) {
         u->scrNoDirectSnap = false;
         u->scrReq = true;
@@ -2775,6 +2804,26 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
                              (&native_audio_dsp_stats) ? (unsigned)native_audio_dsp_stats[0] : 0u);
                 ringStr(u, ln);
             }
+            if (&boot_ui_trace_hot_rows) {
+                static char hotRows[8][120];
+                unsigned hn = boot_ui_trace_hot_rows(hotRows, 8u);
+                for (unsigned hi = 0; hi < hn; ++hi) {
+                    usb_snprintf(ln, sizeof(ln), "HOT: %s\r\n", hotRows[hi]);
+                    ringStr(u, ln);
+                }
+            }
+            if (&native_cam_stats) {
+                usb_snprintf(ln, sizeof(ln),
+                             "CAM: st=0x%x cci=0x%x/0x%x geni=0x%x w=%u(0x%x,e=0x%x) u=%u(0x%x,e=0x%x) f=%u(0x%x,e=0x%x) r=0x%x/0x%x gdsc=0x%x/0x%x clk=0x%x/0x%x/0x%x halt=0x%x c68=0x%x err=0x%x\r\n",
+                             native_cam_stats[0], native_cam_stats[1], native_cam_stats[2], native_cam_stats[3],
+                             native_cam_stats[4], native_cam_stats[5], native_cam_stats[6],
+                             native_cam_stats[7], native_cam_stats[8], native_cam_stats[9],
+                             native_cam_stats[10], native_cam_stats[11], native_cam_stats[12],
+                             native_cam_stats[13], native_cam_stats[14], native_cam_stats[15], native_cam_stats[22],
+                             native_cam_stats[16], native_cam_stats[17], native_cam_stats[18],
+                             native_cam_stats[19], native_cam_stats[20], native_cam_stats[23]);
+                ringStr(u, ln);
+            }
             if (&native_haptics_stats) {
                 usb_snprintf(ln, sizeof(ln),
                              "HAPT: st=%d id=0x%x taps=%d err=%d last=0x%x fw=0x%x glb=0x%x int=0x%x gain=0x%x irq=%d\r\n",
@@ -2799,7 +2848,13 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
                              (&peridot_buttons_hid_trace) ? peridot_buttons_hid_trace[2] : 0u);
                 ringStr(u, ln);
             }
-            if (&peridot_wifi_persist_stats) {
+            if (&peridot_wifi_stat_line) {
+                char stbuf[192] = "-";
+                peridot_wifi_stat_line(stbuf, sizeof(stbuf));
+                usb_snprintf(ln, sizeof(ln), "WSTAT: %s\r\n", stbuf);
+                ringStr(u, ln);
+            }
+                        if (&peridot_wifi_persist_stats) {
                 uint32_t wps[8] = {};
                 char wssid[36] = {};
                 peridot_wifi_persist_stats(wps, wssid, sizeof(wssid));

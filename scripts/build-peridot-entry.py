@@ -93,6 +93,9 @@ def normalize_kernel_args(values):
     index_by_key = {}
     for value in values:
         key = value.split('=', 1)[0]
+        if key == 'bt-transport-override':
+            normalized.append(value)
+            continue
         if key in index_by_key:
             normalized[index_by_key[key]] = value
         else:

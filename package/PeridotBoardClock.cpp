@@ -172,6 +172,7 @@ void unixToUtc(uint64_t secs, unsigned &Y, unsigned &M, unsigned &D, unsigned &h
 
 extern "C" void peridot_usb_probe(void) __attribute__((weak_import));
 extern "C" void peridot_bt_probe(void) __attribute__((weak_import));
+extern "C" void peridot_camera_probe(void) __attribute__((weak_import));
 
 extern "C" void peridot_board_clock_probe(void) {
     registerClock();
@@ -181,6 +182,9 @@ extern "C" void peridot_board_clock_probe(void) {
     }
     if (&peridot_bt_probe) {
         peridot_bt_probe();
+    }
+    if (&peridot_camera_probe) {
+        peridot_camera_probe();
     }
 }
 

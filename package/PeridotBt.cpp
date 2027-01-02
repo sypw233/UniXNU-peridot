@@ -4142,7 +4142,7 @@ extern "C" uint32_t peridot_bt_status_text(char *buf, uint32_t cap) {
     }
     BtHciBridge *br = st->bridge;
     int n = snprintf(buf, cap,
-        "BT-f334: stg=%u err=%d b=%u soc=%x p=%x bd=%02X:%02X:%02X:%02X:%02X:%02X fw=%s(%u/%u) tx=%u rx=%u ble=%u(%u) uc=%u/%u/%u/%u/%u/%u mg=%u vs=%u qd=%u mod=%u/%u ac=%u/%u/%u/%u bs=%u/%u/%u/%02x acl=%u/%u drp=%u ar=%u",
+        "BT-f334: stg=%u err=%d b=%u soc=%x p=%x bd=%02X:%02X:%02X:%02X:%02X:%02X fw=%s(%u/%u) tx=%u rx=%u ble=%u(%u) uc=%u/%u/%u/%u/%u/%u mg=%u vs=%u qd=%u mod=%u/%u ac=%u/%u/%u/%u bs=%u/%u/%u/%02x acl=%u/%u drp=%u ar=%u u=%u/%u",
         st->stage, st->lastErr, st->curBaud,
         st->socId, st->patchVer,
         st->bdAddr[5], st->bdAddr[4], st->bdAddr[3], st->bdAddr[2], st->bdAddr[1], st->bdAddr[0],
@@ -4158,7 +4158,7 @@ extern "C" uint32_t peridot_bt_status_text(char *buf, uint32_t cap) {
         br ? br->bleBridgeOnCnt : 0u, br ? (uint32_t)br->bleExtScanEnabled : 0u,
         br ? br->bleAdvRxCnt : 0u, br ? (uint32_t)br->bleExtScanLastSt : 0u,
         br ? br->aclTxCnt : 0u, br ? br->aclRxCnt : 0u, br ? br->hciRxDrops : 0u,
-        br ? br->advRandReplayCnt : 0u);
+        br ? br->advRandReplayCnt : 0u, br ? br->uartCmdCnt : 0u, br ? br->pwrDevOpens : 0u);
     if (n <= 0) return 0u;
     return ((uint32_t)n >= cap) ? (cap - 1u) : (uint32_t)n;
 }

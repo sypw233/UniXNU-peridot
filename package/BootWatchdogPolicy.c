@@ -44,7 +44,7 @@ static const char lite_jobs[]=
 // it held a GPU client and wrote denied trace files every 5 s). The scheduler hygiene checks of a development kernel trace instead
 // of panicking, as a shipping (release) kernel has none: an interrupts-off window of 786 us in a work queue thread's priority change
 // panicked the board (untagged-203fd45bf).
-char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default armcpu-edge=1 peridot-backlight=1 peridot-sensor-hid=1 peridot-iris=1 buttons=1 peridot-haptics=1 peridot-ioa2=1";
+char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 vsync-fixed=1 boot-ui-trace=1 boot-ui-focus3=WidgetRenderer_Default armcpu-edge=1 peridot-backlight=1 peridot-sensor-hid=1 peridot-iris=1 buttons=1 peridot-haptics=1 peridot-ioa2=1 peridot-adsp=2 peridot-thermal=1 peridot-battery=1 peridot-audio=1 peridot-bt=1";
 static char policy[4096],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
 
