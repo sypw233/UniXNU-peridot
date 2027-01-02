@@ -11,6 +11,7 @@
  */
 
 #include "PeridotBt.h"
+#include "qbt_transport.h"
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
@@ -417,6 +418,10 @@ struct BtState {
 /* Strictly zero-initialized -> __bss */
 static BtState      *gBt = nullptr;
 static uint32_t      gBtProbed = 0u;
+static uint32_t      gQcaBtMode = 0u;
+static volatile uint32_t gQbtPowerReq = 0u;
+static uint32_t      gQbtTxBytes = 0u;
+static uint32_t      gQbtRxBytes = 0u;
 static kern_ctl_ref  gBtUartCtlRef = nullptr;
 static uint32_t      gBtPwrDevReg = 0u;
 
@@ -1988,6 +1993,14 @@ static void hciBridgeEnqueuePkt(BtState *st, BtHciBridge *br, const uint8_t *pkt
     }
     bool enq = false;
 
+    if (gQcaBtMode == 1u && qbt_transport_active()) {
+        uint32_t sent = qbt_transport_receive(pkt, len);
+        gQbtRxBytes += sent;
+        br->hciRxPkts++;
+        btRecordTrace(br, 1u, pkt, len);
+        return;
+    }
+
     IOLockLock(br->rxLock);
     if (ptype == kH4Event && len >= 7u && pkt[1] == 0x0Eu && br->suppressCcOp != 0u) {
         uint16_t ccOp = (uint16_t)pkt[4] | ((uint16_t)pkt[5] << 8);
@@ -2142,10 +2155,13 @@ static void btH4RxThread(void *arg, wait_result_t) {
 
     __atomic_store_n(&br->rxThreadRunning, 1u, __ATOMIC_RELEASE);
     uint8_t chunk[512];
+    uint8_t txBuf[512];
     uint32_t idlePolls = 0u;
 
     while (true) {
-        if (__atomic_load_n(&br->hciOpen, __ATOMIC_ACQUIRE) == 0u || st->stage < 5u || !st->se) {
+        const bool skActive = (gQcaBtMode == 1u && qbt_transport_active());
+        if ((__atomic_load_n(&br->hciOpen, __ATOMIC_ACQUIRE) == 0u && !skActive) ||
+            st->stage < 5u || !st->se) {
             idlePolls = 0u;
             br->asmPos = 0u;
             br->asmNeed = 0u;
@@ -2153,6 +2169,18 @@ static void btH4RxThread(void *arg, wait_result_t) {
                 (__atomic_load_n(&peridot_display_off, __ATOMIC_ACQUIRE) != 0u);
             IOSleep(dispOff ? 250u : 15u);
             continue;
+        }
+
+        if (skActive) {
+            for (int iter = 0; iter < 8; ++iter) {
+                uint32_t txN = qbt_transport_tx_take(txBuf, sizeof(txBuf));
+                if (!txN) break;
+                if (hciBridgeWriteUart(st, txBuf, txN, 500u)) {
+                    gQbtTxBytes += txN;
+                    br->hciTxPkts++;
+                    if (txN >= 4u) btRecordTrace(br, 0u, txBuf, txN);
+                }
+            }
         }
 
         uint32_t n = 0u;
@@ -2454,13 +2482,26 @@ static void btDumpCrashReports(BtState *st, const char *why) {
 
 static void btRegisterAllServices(BtState *st);
 
+static void qbtWakeCb(void *) {
+}
+
+static int qbtPowerCb(void *, bool enable) {
+    __atomic_store_n(&gQbtPowerReq, enable ? 1u : 2u, __ATOMIC_RELEASE);
+    return 0;
+}
+
 static void btWorker(void *arg, wait_result_t) {
     /* Wait for bsd_init to finish kern_control_init() and devfs_init() before
      * registering com.apple.uart.bluetooth, /dev/bt*, and BT IORegistry services. */
     IOSleep(4000);
-    btRegisterAllServices(reinterpret_cast<BtState *>(arg));
     BtState *st = reinterpret_cast<BtState *>(arg);
-    btLogf(st, "[bt] ========== PERIDOT SM8635 WCN6750 (Moselle) BT f334 START ==========\n");
+    if (gQcaBtMode == 1u) {
+        static const struct qbt_transport_ops kQbtOps = { nullptr, qbtWakeCb, qbtPowerCb };
+        int qe = qbt_transport_init(&kQbtOps);
+        btLogf(st, "[bt] qbt_transport_init rc=%d\n", qe);
+    }
+    btRegisterAllServices(st);
+    btLogf(st, "[bt] ========== PERIDOT SM8635 WCN6750 (Moselle) BT f334 START (qca=%u) ==========\n", gQcaBtMode);
 
     /* Keep /defaults/vmm-present unchanged: sysctl_vmm_present() reads it live via
      * IODTGetDefault(), and clearing it also flips MobileGestalt/QuartzCore into the
@@ -2475,32 +2516,41 @@ static void btWorker(void *arg, wait_result_t) {
 
     if (!enableBtPowerAndGpios(st)) {
         btLogf(st, "[bt] ABORT at stage 1 (power/gpio) err=%d\n", st->lastErr);
+        if (gQcaBtMode == 1u) qbt_transport_power_result(false, EIO, "pwr-fail", 0u);
         syncStats(st);
         return;
     }
     if (!initGeniUart(st)) {
         btLogf(st, "[bt] ABORT at stage 2 (uart) err=%d\n", st->lastErr);
+        if (gQcaBtMode == 1u) qbt_transport_power_result(false, EIO, "uart-fail", 0u);
         syncStats(st);
         return;
     }
     if (!qcaReadSocVersion(st)) {
         btLogf(st, "[bt] ABORT at stage 3 (EDL ver) err=%d\n", st->lastErr);
+        if (gQcaBtMode == 1u) qbt_transport_power_result(false, EIO, "edl-fail", 0u);
         syncStats(st);
         return;
     }
     if (!downloadFirmware(st)) {
         btLogf(st, "[bt] ABORT at stage 4 (firmware) err=%d\n", st->lastErr);
+        if (gQcaBtMode == 1u) qbt_transport_power_result(false, EIO, "fw-fail", 0u);
         syncStats(st);
         return;
     }
     if (!hciInitController(st)) {
         btLogf(st, "[bt] ABORT at stage 5 (HCI init) err=%d\n", st->lastErr);
+        if (gQcaBtMode == 1u) qbt_transport_power_result(false, EIO, "hci-fail", 0u);
         syncStats(st);
         return;
     }
 
     BtHciBridge *br = st->bridge;
-    if (!br || (__atomic_load_n(&br->ucOpenWaiters, __ATOMIC_ACQUIRE) == 0u &&
+    if (gQcaBtMode == 1u) {
+        st->stage = 6u;
+        btLogf(st, "[bt] QcaBluetooth mode: skipping boot BLE scan, publishing UART.SK\n");
+        qbt_transport_power_result(true, 0, st->fwPart[0] ? st->fwPart : "bluetooth_a", st->curBaud);
+    } else if (!br || (__atomic_load_n(&br->ucOpenWaiters, __ATOMIC_ACQUIRE) == 0u &&
                 __atomic_load_n(&br->hciOpen, __ATOMIC_ACQUIRE) == 0u)) {
         runBleScan(st, 800u);
     } else {
@@ -2520,6 +2570,13 @@ static void btWorker(void *arg, wait_result_t) {
 
     /* f317: deep-standby safe worker loop — no background VFS scans; [Z] triggers crash dump + BLE scan on demand. */
     while (true) {
+        if (gQcaBtMode == 1u) {
+            uint32_t preq = __atomic_exchange_n(&gQbtPowerReq, 0u, __ATOMIC_ACQ_REL);
+            if (preq != 0u) {
+                qbt_transport_power_result(preq == 1u, (st->stage >= 5u) ? 0 : EIO,
+                                           st->fwPart[0] ? st->fwPart : "bluetooth_a", st->curBaud);
+            }
+        }
         const bool dispOff = (&peridot_display_off) &&
             (__atomic_load_n(&peridot_display_off, __ATOMIC_ACQUIRE) != 0u);
         uint32_t req = __atomic_exchange_n(&st->scanReqMs, 0u, __ATOMIC_ACQ_REL);
@@ -3968,12 +4025,23 @@ static void registerAppleBTHciServices(BtState *st) {
         btNub->setName("bluetooth");
         btNub->setName("bluetooth", gIODTPlane);
         if (macData) btNub->setProperty("local-mac-address", macData);
-        if (pipesDict) btNub->setProperty("pipes", pipesDict);
+        if (gQcaBtMode == 1u) {
+            const uint32_t enc = 1u;
+            const uint32_t spd = 3200000u;
+            OSData *dtData = OSData::withBytes("bluetooth", 10u);
+            OSData *encData = OSData::withBytes(&enc, 4u);
+            OSData *spdData = OSData::withBytes(&spd, 4u);
+            if (dtData) { btNub->setProperty("device_type", dtData); dtData->release(); }
+            if (encData) { btNub->setProperty("transport-encoding", encData); encData->release(); }
+            if (spdData) { btNub->setProperty("transport-speed", spdData); spdData->release(); }
+        }
+        if (pipesDict && gQcaBtMode == 0u) btNub->setProperty("pipes", pipesDict);
         if (platform) btNub->attach(platform);
         if (armIo) btNub->attachToParent(armIo, gIODTPlane);
         btNub->registerService();
 
-        AppleBTHci *hciSvc = new AppleBTHci;
+        if (gQcaBtMode == 0u) {
+            AppleBTHci *hciSvc = new AppleBTHci;
         if (hciSvc && hciSvc->init()) {
             hciSvc->setName("AppleBTHci");
             hciSvc->setName("AppleBTHci", gIODTPlane);
@@ -4008,6 +4076,9 @@ static void registerAppleBTHciServices(BtState *st) {
         } else if (mgmtSvc) {
             mgmtSvc->release();
         }
+        } else {
+            btLogf(st, "[bt-qca] Registered IORegistry /arm-io/bluetooth (enc=1 spd=3200000)\n");
+        }
         btNub->release();
     } else if (btNub) {
         btNub->release();
@@ -4032,7 +4103,7 @@ static void registerAppleBTHciServices(BtState *st) {
         }
     }
 
-    /* PERIDOT_F324_BT_ACIPC_HANDOFF: virtual BCM PCIe stack for BlueTool transport=7. */
+    /* PERIDOT_F324_BT_ACIPC_HANDOFF: keep AppleOLYHAL/Module/ACIPC published so MobileGestalt/daemons never abort. */
     if (platform) {
         IOService *olySvc = new IOService;
         if (olySvc && olySvc->init()) {
@@ -4096,13 +4167,19 @@ static void registerAppleBTHciServices(BtState *st) {
 namespace {
 static void btRegisterAllServices(BtState *st) {
     registerAppleBTHciServices(st);
-    registerBtUartControl(st);
-    registerBtPowerDevices(st);
+    if (gQcaBtMode == 0u) {
+        registerBtUartControl(st);
+        registerBtPowerDevices(st);
+    }
 }
 } /* namespace */
 
 extern "C" void peridot_bt_start(void) {
     if (__atomic_exchange_n(&gBtProbed, 1u, __ATOMIC_ACQ_REL) != 0u) return;
+    uint32_t qcaArg = 0u;
+    if (PE_parse_boot_argn("bluetooth", &qcaArg, sizeof(qcaArg)) && qcaArg == 1u) {
+        gQcaBtMode = 1u;
+    }
 
     BtState *st = reinterpret_cast<BtState *>(IOMallocData(sizeof(BtState)));
     if (!st) {
@@ -4142,7 +4219,7 @@ extern "C" uint32_t peridot_bt_status_text(char *buf, uint32_t cap) {
     }
     BtHciBridge *br = st->bridge;
     int n = snprintf(buf, cap,
-        "BT-f334: stg=%u err=%d b=%u soc=%x p=%x bd=%02X:%02X:%02X:%02X:%02X:%02X fw=%s(%u/%u) tx=%u rx=%u ble=%u(%u) uc=%u/%u/%u/%u/%u/%u mg=%u vs=%u qd=%u mod=%u/%u ac=%u/%u/%u/%u bs=%u/%u/%u/%02x acl=%u/%u drp=%u ar=%u u=%u/%u",
+        "BT-f334: stg=%u err=%d b=%u soc=%x p=%x bd=%02X:%02X:%02X:%02X:%02X:%02X fw=%s(%u/%u) tx=%u rx=%u ble=%u(%u) uc=%u/%u/%u/%u/%u/%u mg=%u vs=%u qd=%u mod=%u/%u ac=%u/%u/%u/%u bs=%u/%u/%u/%02x acl=%u/%u drp=%u ar=%u u=%u/%u qbt=%u/%u/%u,%u,%u,%u",
         st->stage, st->lastErr, st->curBaud,
         st->socId, st->patchVer,
         st->bdAddr[5], st->bdAddr[4], st->bdAddr[3], st->bdAddr[2], st->bdAddr[1], st->bdAddr[0],
@@ -4158,7 +4235,10 @@ extern "C" uint32_t peridot_bt_status_text(char *buf, uint32_t cap) {
         br ? br->bleBridgeOnCnt : 0u, br ? (uint32_t)br->bleExtScanEnabled : 0u,
         br ? br->bleAdvRxCnt : 0u, br ? (uint32_t)br->bleExtScanLastSt : 0u,
         br ? br->aclTxCnt : 0u, br ? br->aclRxCnt : 0u, br ? br->hciRxDrops : 0u,
-        br ? br->advRandReplayCnt : 0u, br ? br->uartCmdCnt : 0u, br ? br->pwrDevOpens : 0u);
+        br ? br->advRandReplayCnt : 0u, br ? br->uartCmdCnt : 0u, br ? br->pwrDevOpens : 0u,
+        gQbtTxBytes, gQbtRxBytes,
+        qbt_transport_activity[0], qbt_transport_activity[1],
+        qbt_transport_activity[2], qbt_transport_activity[3]);
     if (n <= 0) return 0u;
     return ((uint32_t)n >= cap) ? (cap - 1u) : (uint32_t)n;
 }
