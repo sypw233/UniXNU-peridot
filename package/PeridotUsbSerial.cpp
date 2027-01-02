@@ -50,9 +50,11 @@ extern uint32_t peridot_remote_touch_ready(void) __attribute__((weak_import));
 extern int peridot_remote_button(uint32_t mask) __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern volatile uint32_t peridot_buttons_hid_events __attribute__((weak_import));
+extern volatile uint32_t peridot_buttons_hid_trace[4] __attribute__((weak_import));
 extern volatile int32_t native_haptics_stats[10] __attribute__((weak_import));
+extern volatile int32_t peridot_ioa2_stats[12] __attribute__((weak_import));
 extern int peridot_haptics_tap(uint32_t gain, uint32_t loops) __attribute__((weak_import));
-extern volatile int32_t boot_reset_wdt_stats[4] __attribute__((weak_import));
+extern volatile int32_t boot_reset_wdt_stats[8] __attribute__((weak_import));
 extern uint32_t peridot_remote_button_ready(void) __attribute__((weak_import));
 void native_hid_hud_set_line(unsigned idx, const char *text, uint32_t bgraColor) __attribute__((weak_import));
 
@@ -2753,10 +2755,24 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
             }
             if (&boot_reset_wdt_stats) {
                 usb_snprintf(ln, sizeof(ln),
-                             "WDT: st=%d tmo_rc=%d en_rc=%d pings=%d snap_step=%u\r\n",
+                             "WDT: st=%d tmo_rc=%d en_rc=%d pings=%d prc=%d wst=%d ws=%d wcpu=0x%x snap_step=%u\r\n",
                              boot_reset_wdt_stats[0], boot_reset_wdt_stats[1],
                              boot_reset_wdt_stats[2], boot_reset_wdt_stats[3],
+                             boot_reset_wdt_stats[4], boot_reset_wdt_stats[5],
+                             boot_reset_wdt_stats[6], (unsigned)boot_reset_wdt_stats[7],
                              (&native_legacy_snap_step) ? native_legacy_snap_step : 0u);
+                ringStr(u, ln);
+            }
+            if (&peridot_ioa2_stats) {
+                usb_snprintf(ln, sizeof(ln),
+                             "IOA2: st=%d err=%d spk=%d rcv=%d mic=%d act=%d outk=%d ink=%d wd=%d tap=%d vol=%d pk=%d dsp=%u\r\n",
+                             peridot_ioa2_stats[0], peridot_ioa2_stats[1],
+                             peridot_ioa2_stats[2], peridot_ioa2_stats[3],
+                             peridot_ioa2_stats[4], peridot_ioa2_stats[5],
+                             peridot_ioa2_stats[6], peridot_ioa2_stats[7],
+                             peridot_ioa2_stats[8], peridot_ioa2_stats[9],
+                             peridot_ioa2_stats[10], peridot_ioa2_stats[11],
+                             (&native_audio_dsp_stats) ? (unsigned)native_audio_dsp_stats[0] : 0u);
                 ringStr(u, ln);
             }
             if (&native_haptics_stats) {
@@ -2771,13 +2787,16 @@ static void handleRxBytes(UsbConsoleState *u, const uint8_t *buf, uint32_t len) 
             }
             if (&native_buttons_stats) {
                 usb_snprintf(ln, sizeof(ln),
-                             "BTN: st=%d irq=%d rep=%d mask=0x%x apid=%d/%d off=%d pdc=0x%x err=%d spur=%d hid=%u\r\n",
+                             "BTN: st=%d irq=%d rep=%d mask=0x%x apid=%d/%d off=%d pdc=0x%x err=%d spur=%d hid=%u last=0x%x/0x%x/%u\r\n",
                              native_buttons_stats[0], native_buttons_stats[1],
                              native_buttons_stats[2], native_buttons_stats[3],
                              native_buttons_stats[4], native_buttons_stats[5],
                              native_buttons_stats[6], (unsigned)native_buttons_stats[7],
                              native_buttons_stats[8], native_buttons_stats[9],
-                             (&peridot_buttons_hid_events) ? peridot_buttons_hid_events : 0u);
+                             (&peridot_buttons_hid_events) ? peridot_buttons_hid_events : 0u,
+                             (&peridot_buttons_hid_trace) ? peridot_buttons_hid_trace[0] : 0u,
+                             (&peridot_buttons_hid_trace) ? peridot_buttons_hid_trace[1] : 0u,
+                             (&peridot_buttons_hid_trace) ? peridot_buttons_hid_trace[2] : 0u);
                 ringStr(u, ln);
             }
             if (&peridot_wifi_persist_stats) {
@@ -4530,7 +4549,7 @@ extern "C" uint32_t peridot_usb_take_apsd_rerun_hint(void) {
 extern "C" void peridot_usb_probe(void) {
     if (__atomic_exchange_n(&gUsbStarted, 1u, __ATOMIC_ACQ_REL) != 0u) return;
     uint32_t mode = 0;
-    if (!PE_parse_boot_argn("peridot-usb", &mode, sizeof(mode)) || mode == 0u) return;
+    if (!PE_parse_boot_argn("peridot-usb", &mode, sizeof(mode)) || mode == 0u || mode >= 4u) return;
     gUsb = static_cast<UsbConsoleState *>(IOMallocZero(sizeof(UsbConsoleState)));
     if (!gUsb) return;
     gUsb->mode = mode;

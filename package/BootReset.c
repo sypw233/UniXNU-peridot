@@ -106,17 +106,30 @@ int boot_reset_mark_bootloader(char *text, unsigned cap) {
 // stops pinging: the hypervisor restarts the tablet even when the kernel hangs or panics, and the cell above makes that restart fastboot.
 enum {GunyahWdtControl = 0x86000005u, GunyahWdtStatus = 0x86000006u, GunyahWdtPing = 0x86000007u, GunyahWdtSetTime = 0x86000008u,
       GunyahWdtEnable = 3, GunyahWdtDisable = 2, GunyahWdtTimeoutMs = 60000};
-volatile int32_t boot_reset_wdt_stats[4];   // [0] status call result, [1] set-time result, [2] enable result, [3] pings sent
+// [0] status rc, [1] set-time rc, [2] enable rc, [3] pings done, [4] last ping smc rc,
+// [5] stage (1=pre_smc, 2=post_smc, 3=pre_sleep, 4=woke, 5=loop_exit), [6] last elapsed s, [7] mpidr&0xffff.
+volatile int32_t boot_reset_wdt_stats[8];
 static uint32_t wdt_deadline;
 static void wdt_thread(void *arg, wait_result_t wr) {
   (void)arg; (void)wr;
   uint64_t f = 0; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f)); if (!f) f = 19200000;
   const uint64_t start = mach_absolute_time();
-  while ((mach_absolute_time() - start) / f < wdt_deadline) {
-    smc2(GunyahWdtPing, 0, 0, NULL);
-    boot_reset_wdt_stats[3] = boot_reset_wdt_stats[3] + 1;
+  for (;;) {
+    const uint64_t elapsed = (mach_absolute_time() - start) / f;
+    if (elapsed >= wdt_deadline) break;
+    uint64_t mp = 0; __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mp));
+    __atomic_store_n(&boot_reset_wdt_stats[6], (int32_t)elapsed, __ATOMIC_RELEASE);
+    __atomic_store_n(&boot_reset_wdt_stats[7], (int32_t)(mp & 0xffffu), __ATOMIC_RELEASE);
+    __atomic_store_n(&boot_reset_wdt_stats[5], 1, __ATOMIC_RELEASE);
+    const int32_t prc = (int32_t)smc2(GunyahWdtPing, 0, 0, NULL);
+    __atomic_store_n(&boot_reset_wdt_stats[4], prc, __ATOMIC_RELEASE);
+    __atomic_store_n(&boot_reset_wdt_stats[5], 2, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&boot_reset_wdt_stats[3], 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&boot_reset_wdt_stats[5], 3, __ATOMIC_RELEASE);
     IOSleep(10000);
+    __atomic_store_n(&boot_reset_wdt_stats[5], 4, __ATOMIC_RELEASE);
   }
+  __atomic_store_n(&boot_reset_wdt_stats[5], 5, __ATOMIC_RELEASE);
 }
 int boot_reset_watchdog(uint32_t deadline, char *text, unsigned cap) {
   uint64_t since = 0;

@@ -104,6 +104,27 @@ extern "C" const OSMetaClass *native_source_storage_parent(void)
 
 // The Data seed the loader placed in /chosen/memory-map. Its disk starts after UFS, whose store window
 // keeps the changed pages of the seed when the board enables persistence.
+static bool wait_for_disk_media(IOService *disk, unsigned timeout_ms)
+{
+    for (unsigned waited = 0; waited < timeout_ms; waited += 10) {
+        OSDictionary *match = IOService::serviceMatching("IOMedia");
+        OSIterator *it = match ? IOService::getMatchingServices(match) : nullptr;
+        OSSafeReleaseNULL(match);
+        if (it) {
+            while (OSObject *obj = it->getNextObject()) {
+                IOService *m = OSDynamicCast(IOService, obj);
+                if (!m) continue;
+                for (IOService *p = m; p; p = p->getProvider()) {
+                    if (p == disk) { it->release(); return true; }
+                }
+            }
+            it->release();
+        }
+        IOSleep(10);
+    }
+    return false;
+}
+
 static void start_data_disk(IOService *provider)
 {
     IORegistryEntry *map = IORegistryEntry::fromPath("/chosen/memory-map", gIODTPlane);
@@ -114,7 +135,12 @@ static void start_data_disk(IOService *provider)
     if (!disk) panic("SourceStorage: cannot allocate the Data disk");
     const char *step = !disk->init() ? "init" : !disk->attach(provider) ? "attach" : !disk->start(provider) ? "start" : nullptr;
     if (step) panic("SourceStorage: Data disk %s failed", step);
-    printf("SourceStorage: Data disk started\n");
+    unsigned waited = 0;
+    bool ready = false;
+    for (; waited < 5000; waited += 25) {
+        if (wait_for_disk_media(disk, 25)) { ready = true; break; }
+    }
+    printf("SourceStorage: Data disk started before UFS (media=%d waited=%ums)\n", ready ? 1 : 0, waited);
 }
 
 extern "C" void native_source_storage_start(void)
@@ -152,6 +178,8 @@ extern "C" void native_source_storage_start(void)
     OSDictionary *matching = IOService::serviceMatching("IOPlatformExpertDevice");
     IOService *provider = matching ? IOService::waitForMatchingService(matching, 5000000000ULL) : nullptr;
     if (!provider) panic("SourceStorage: platform root unavailable");
+    // Claim disk0 for the 46 GiB persistent Data volume before UFS registers OS windows.
+    start_data_disk(provider);
     storageDriver = native_ufs_source_create();
     if (!storageDriver) panic("SourceStorage: cannot allocate UFS service");
     const char *step = !storageDriver->init() ? "init" : !storageDriver->attach(provider) ? "attach" :
@@ -165,7 +193,6 @@ extern "C" void native_source_storage_start(void)
     // it stalls, delaying this call would leave the previous boot's log on
     // disk and remove the only durable evidence for the current boot.
     if (&boot_log_tick) boot_log_tick(0);
-    start_data_disk(provider);
     unsigned log = 0;
     thread_t check;
     if (PE_parse_boot_argn("sheng-log", &log, sizeof(log)) && log == 1 &&

@@ -62,9 +62,11 @@ extern "C" bool native_dpu_ubwc_companion_matches(void *,void *) {return false;}
 extern "C" bool native_dpu_ubwc_ready(void) {return false;}
 extern "C" void native_legacy_gpu_fence_irq(uint32_t) {}
 extern "C" OSObject *native_legacy_surface_copy_value(OSObject *,const char *,uint32_t *) {return nullptr;}
-extern "C" void qcom_dsi_backlight_set_level(uint32_t) {}
-extern "C" void qcom_dsi_backlight_set_nits(uint32_t) {}
-extern "C" void sheng_backlight_set_level(uint32_t) {}
+extern "C" void peridot_backlight_set_level(uint32_t raw) __attribute__((weak_import));
+extern "C" void peridot_backlight_set_nits(uint32_t nits_q16) __attribute__((weak_import));
+extern "C" void qcom_dsi_backlight_set_level(uint32_t raw) { if (&peridot_backlight_set_level) peridot_backlight_set_level(raw); }
+extern "C" void qcom_dsi_backlight_set_nits(uint32_t nits_q16) { if (&peridot_backlight_set_nits) peridot_backlight_set_nits(nits_q16); }
+extern "C" void sheng_backlight_set_level(uint32_t raw) { if (&peridot_backlight_set_level) peridot_backlight_set_level(raw); }
 extern "C" void sheng_display_standby_notify(bool) {}
 extern "C" void sheng_display_standby_wait_awake(uint32_t) {}
 extern "C" void sheng_dpu_vblank_arm(bool) {}

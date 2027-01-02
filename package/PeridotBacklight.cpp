@@ -826,6 +826,35 @@ public:
 static PeridotBacklight *gPeridotBacklightInstance = nullptr;
 static uint32_t gPeridotBacklightTestIdx = 0;
 
+extern "C" void peridot_backlight_set_level(uint32_t raw) {
+    PeridotBacklight *bl = __atomic_load_n(&gPeridotBacklightInstance, __ATOMIC_ACQUIRE);
+    if (!bl) return;
+    uint32_t dbv = (raw > 4095u && raw <= 65536u)
+        ? static_cast<uint32_t>((static_cast<uint64_t>(raw) * 4095u + 32767u) / 65535u)
+        : raw;
+    OSDictionary *dict = OSDictionary::withCapacity(2);
+    if (!dict) return;
+    if (OSNumber *bn = OSNumber::withNumber(dbv, 32)) {
+        dict->setObject("brightness", bn);
+        bn->release();
+    }
+    bl->setProperties(dict);
+    dict->release();
+}
+
+extern "C" void peridot_backlight_set_nits(uint32_t nits_q16) {
+    PeridotBacklight *bl = __atomic_load_n(&gPeridotBacklightInstance, __ATOMIC_ACQUIRE);
+    if (!bl) return;
+    OSDictionary *dict = OSDictionary::withCapacity(2);
+    if (!dict) return;
+    if (OSNumber *bn = OSNumber::withNumber(nits_q16, 32)) {
+        dict->setObject("brightness-nits", bn);
+        bn->release();
+    }
+    bl->setProperties(dict);
+    dict->release();
+}
+
 extern "C" int peridot_backlight_test_step(void) {
     PeridotBacklight *bl = __atomic_load_n(&gPeridotBacklightInstance, __ATOMIC_ACQUIRE);
     if (!bl) return -1;
